@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:18.4
+    environment:
+      POSTGRES_USER: medical_owner
+      POSTGRES_PASSWORD: medical_owner_dev
+      POSTGRES_DB: medical_portal
+    ports:
+      - '127.0.0.1:55433:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./infra/postgres/01-runtime-role.sql:/docker-entrypoint-initdb.d/01-runtime-role.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U medical_owner -d medical_portal']
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+
+volumes:
+  postgres-data:

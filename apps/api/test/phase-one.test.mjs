@@ -1,0 +1,344 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer as httpServer } from 'node:http';
+import { createServer as tcpServer } from 'node:net';
+import { test } from 'node:test';
+import { SignJWT, exportJWK, generateKeyPair } from 'jose';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { createApp } from '../../../dist/http.js';
+import { PrismaClient } from '../../../dist/generated/prisma/client.js';
+import { ExtractionWorker, workerDatabase } from '../../../dist/extraction.js';
+import { safeImage, sha256 } from '../../../dist/storage.js';
+import sharp from 'sharp';
+
+async function listen(server, context) {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  context.after(() => new Promise((resolve) => server.close(resolve)));
+  return server.address().port;
+}
+
+function captureMail(messages) {
+  return tcpServer((socket) => {
+    socket.setEncoding('utf8');
+    let buffer = '';
+    let data = null;
+    socket.write('220 local test SMTP\r\n');
+    socket.on('error', () => socket.destroy());
+    socket.on('data', (chunk) => {
+      buffer += chunk;
+      let end;
+      while ((end = buffer.indexOf('\r\n')) !== -1) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (data) {
+          if (line === '.') {
+            messages.push(data.join('\n'));
+            data = null;
+            socket.write('250 queued\r\n');
+          } else data.push(line);
+        } else if (line === 'DATA') {
+          data = [];
+          socket.write('354 End with .\r\n');
+        } else if (line === 'QUIT') {
+          socket.end('221 Bye\r\n');
+        } else socket.write('250 OK\r\n');
+      }
+    });
+  });
+}
+
+test('membership and medical API on PostgreSQL, with signed identities and local SMTP', async (context) => {
+  const ownerUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+  const runtimeUrl = process.env.TEST_DATABASE_URL;
+  assert.ok(ownerUrl && runtimeUrl, 'Set both test database URLs to an isolated migrated database');
+  assert.notEqual(ownerUrl, runtimeUrl, 'Tests require the restricted runtime role');
+
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  const jwk = { ...await exportJWK(publicKey), kid: 'test', alg: 'RS256', use: 'sig' };
+  let issuer;
+  let browserAccessToken;
+  let challenge;
+  const jwksPort = await listen(httpServer(async (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/realm/.well-known/openid-configuration') {
+      res.end(JSON.stringify({ issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token` }));
+      return;
+    }
+    if (req.url === '/realm/token') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const params = new URLSearchParams(Buffer.concat(chunks).toString());
+      const verifier = params.get('code_verifier');
+      if (params.get('code') !== 'browser-test' || !verifier || createHash('sha256').update(verifier).digest('base64url') !== challenge) {
+        res.statusCode = 400;
+        res.end('{}');
+        return;
+      }
+      res.end(JSON.stringify({ access_token: browserAccessToken, token_type: 'Bearer', expires_in: 300 }));
+      return;
+    }
+    res.end(JSON.stringify({ keys: [jwk] }));
+  }), context);
+  const messages = [];
+  const smtpPort = await listen(captureMail(messages), context);
+  issuer = `http://127.0.0.1:${jwksPort}/realm`;
+  const imageDir = await mkdtemp(join(tmpdir(), 'medical-test-images-'));
+  context.after(() => rm(imageDir, { recursive: true, force: true }));
+  Object.assign(process.env, {
+    NODE_ENV: 'test', DATABASE_URL: runtimeUrl, OIDC_ISSUER: issuer,
+    OIDC_AUDIENCE: 'medical-api', OIDC_JWKS_URL: `${issuer}/jwks`, OIDC_MFA_ACR: 'mfa',
+    SMTP_URL: `smtp://127.0.0.1:${smtpPort}`, SMTP_FROM: 'portal@example.test',
+    WEB_SESSION_KEY: '29'.repeat(32), WEB_OIDC_CLIENT_ID: 'test-web', EMERGENCY_KEY: '17'.repeat(32), PRIVATE_UPLOAD_DIR: imageDir,
+  });
+  const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: ownerUrl }) });
+  const runtime = new PrismaClient({ adapter: new PrismaPg({ connectionString: runtimeUrl }) });
+  context.after(async () => { await owner.$disconnect(); await runtime.$disconnect(); });
+  const app = await createApp(true);
+  context.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+  process.env.WEB_ORIGIN = origin;
+  const base = `${origin}/v1`;
+  const tag = randomUUID();
+
+  function identity(name) {
+    return { subject: `${tag}-${name}`, email: `${name}-${tag}@example.test` };
+  }
+
+  async function token(user, { mfa = false, verified = true, audience = 'medical-api', age = 0 } = {}) {
+    return new SignJWT({ email: user.email, email_verified: verified, acr: mfa ? 'mfa' : 'password',
+      auth_time: Math.floor(Date.now() / 1000) - age })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test' }).setSubject(user.subject)
+      .setIssuer(issuer).setAudience(audience).setIssuedAt().setExpirationTime('5 minutes').sign(privateKey);
+  }
+
+  async function api(method, path, bearer, status, body) {
+    const headers = {};
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    if (body) headers['Content-Type'] = 'application/json';
+    const response = await fetch(`${base}${path}`, { method, headers, body: body && JSON.stringify(body) });
+    const json = await response.json();
+    assert.equal(response.status, status, `${method} ${path}: ${JSON.stringify(json)}`);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return json;
+  }
+
+  function lastCode() {
+    const code = messages.at(-1)?.match(/^[\w-]{43}$/m)?.[0];
+    assert.ok(code, 'Invitation code must be delivered via SMTP');
+    return code;
+  }
+
+  const operator = identity('operator');
+  const alice = identity('alice');
+  const bob = identity('bob');
+  const member = identity('member');
+  const stranger = identity('stranger');
+  const credentials = await Promise.all([operator, alice, bob, member, stranger].map((user, index) => token(user, { mfa: index < 3 })));
+  const [ops, adminA, adminB, person, outsider] = credentials;
+
+  await context.test('verified registration, wrong audience and anonymous access', async () => {
+    await api('GET', '/health', null, 200);
+    const contract = await api('GET', '/openapi.json', null, 200);
+    assert.ok(contract.paths['/invitations/accept'].post);
+    await api('GET', '/me', null, 401);
+    await api('POST', '/individuals/register', await token(alice, { verified: false }), 401);
+    await api('POST', '/individuals/register', await token(alice, { audience: 'other-client' }), 401);
+    for (const bearer of credentials) await api('POST', '/individuals/register', bearer, 201);
+    const account = await api('POST', '/individuals/register', person, 201);
+    assert.equal((await api('GET', '/me', person, 200)).patientId, account.patientId);
+    await api('POST', '/company-requests', person, 400, { name: 'Good name', role: 'ADMIN' });
+    await owner.user.update({ where: { subject: operator.subject }, data: { platformRole: 'OPERATOR' } });
+  });
+
+  await context.test('browser sign-in uses PKCE, verifies state, and enforces CSRF', async () => {
+    browserAccessToken = person;
+    const login = await fetch(`${base}/auth/login?mode=individual`, { redirect: 'manual' });
+    assert.equal(login.status, 302);
+    const authorization = new URL(login.headers.get('location'));
+    challenge = authorization.searchParams.get('code_challenge');
+    assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+    const state = authorization.searchParams.get('state');
+    const loginCookie = login.headers.getSetCookie()[0].split(';', 1)[0];
+    const callback = (stateValue) => fetch(`${base}/auth/callback?code=browser-test&state=${stateValue}`, {
+      redirect: 'manual', headers: { Cookie: loginCookie },
+    });
+    assert.equal((await callback('wrong-state')).status, 401);
+    const result = await callback(state);
+    assert.equal(result.status, 302);
+    const sessionCookie = result.headers.getSetCookie().find((item) => item.startsWith('medical_session='));
+    assert.ok(sessionCookie.includes('HttpOnly') && !sessionCookie.includes(person));
+    const cookie = sessionCookie.split(';', 1)[0];
+    assert.equal((await fetch(`${base}/me`, { headers: { Cookie: cookie } })).status, 200);
+    const write = (requestOrigin) => fetch(`${base}/individuals/register`, { method: 'POST',
+      headers: { Cookie: cookie, Origin: requestOrigin, 'X-Portal-Request': '1' },
+    });
+    assert.equal((await write('http://another.example')).status, 403);
+    assert.equal((await write(origin)).status, 201);
+  });
+
+  let companyA;
+  let companyB;
+
+  await context.test('two company activations require operator and fresh admin MFA', async () => {
+    companyA = await api('POST', '/company-requests', adminA, 201, { name: 'شركة ألف التجريبية' });
+    companyB = await api('POST', '/company-requests', adminB, 201, { name: 'شركة باء التجريبية' });
+    assert.equal(companyA.status, 'PENDING');
+    assert.deepEqual((await api('GET', '/company-requests', adminA, 200)).map(({ id }) => id), [companyA.id]);
+    await api('GET', '/operations/company-requests', adminA, 403);
+    await api('POST', `/operations/companies/${companyA.id}/activate`, await token(operator, { mfa: true, age: 400 }), 403);
+    const issued = await api('POST', `/operations/companies/${companyA.id}/activate`, ops, 201);
+    assert.ok(!Object.hasOwn(issued, 'tokenHash') && !Object.hasOwn(issued, 'token'));
+    assert.ok((await api('GET', '/operations/company-requests', ops, 200)).some((item) => item.id === companyA.id));
+    await api('POST', '/invitations/accept', await token(alice), 403, { token: lastCode() });
+    await api('POST', '/invitations/accept', adminA, 201, { token: lastCode() });
+    assert.ok(!(await api('GET', '/operations/company-requests', ops, 200)).some((item) => item.id === companyA.id));
+    await api('POST', `/operations/companies/${companyB.id}/activate`, ops, 201);
+    await api('POST', '/invitations/accept', adminB, 201, { token: lastCode() });
+    assert.deepEqual((await api('GET', '/company-workspace', adminA, 200)).map(({ companyId }) => companyId), [companyA.id]);
+    assert.deepEqual((await api('GET', '/company-workspace', adminB, 200)).map(({ companyId }) => companyId), [companyB.id]);
+  });
+
+  await context.test('tenant isolation, replay prevention, expiration and immediate access revocation', async () => {
+    const routeA = `/companies/${companyA.id}`;
+    const routeB = `/companies/${companyB.id}`;
+    const originalProfile = (await api('GET', '/me', person, 200)).patientId;
+    await api('GET', `${routeB}/memberships`, adminA, 404);
+    await api('POST', `${routeB}/invitations`, adminA, 404, { email: member.email });
+    await api('GET', `${routeA}/memberships`, await token(stranger, { mfa: true }), 404);
+    await api('POST', `${routeA}/invitations`, adminA, 201, { email: member.email });
+    const replacedCode = lastCode();
+    await api('POST', `${routeA}/invitations`, adminA, 201, { email: member.email });
+    const code = lastCode();
+    await api('POST', '/invitations/accept', person, 404, { token: replacedCode });
+    await api('POST', '/invitations/accept', outsider, 404, { token: code });
+    const membership = await api('POST', '/invitations/accept', person, 201, { token: code });
+    await api('POST', '/invitations/accept', person, 404, { token: code });
+    await api('POST', `${routeB}/invitations`, adminB, 201, { email: member.email });
+    const secondCode = lastCode();
+    await api('POST', '/invitations/accept', person, 409, { token: secondCode });
+    await api('POST', `${routeB}/memberships/${membership.id}/end`, adminB, 404);
+    assert.equal((await api('GET', '/me', person, 200)).membership.companyId, companyA.id);
+    await api('POST', `${routeA}/memberships/${membership.id}/end`, adminA, 201);
+    const independent = await api('GET', '/me', person, 200);
+    assert.equal(independent.membership, null);
+    assert.equal(independent.patientId, originalProfile);
+    await api('POST', '/invitations/accept', person, 201, { token: secondCode });
+
+    const expiring = await api('POST', `${routeA}/invitations`, adminA, 201, { email: stranger.email });
+    await owner.invitation.update({ where: { id: expiring.id }, data: { expiresAt: new Date(0) } });
+    await api('POST', '/invitations/accept', outsider, 404, { token: lastCode() });
+    await owner.user.update({ where: { subject: alice.subject }, data: { disabledAt: new Date() } });
+    await api('GET', `${routeA}/memberships`, adminA, 403);
+    await assert.rejects(runtime.$executeRaw`UPDATE "AuditEvent" SET action = 'changed' WHERE false`);
+    await assert.rejects(runtime.$executeRaw`UPDATE "User" SET "platformRole" = 'OPERATOR' WHERE false`);
+  });
+
+  await context.test('medical RLS, verified upload, worker review and immediate QR revocation', async () => {
+    assert.ok(process.env.WORKER_DATABASE_URL, 'Set WORKER_DATABASE_URL to the restricted worker login');
+    const workerDb = workerDatabase();
+    context.after(() => workerDb.$disconnect());
+    const auth = await token(member, { mfa: true });
+    const allergy = await api('POST', '/me/medical-entries', person, 201, { kind: 'ALLERGY', title: 'حساسية تجريبية' });
+    await api('POST', '/me/medical-entries', person, 400, { kind: 'ALLERGY', title: 'Example', occurredOn: '2026-02-30' });
+    assert.deepEqual((await api('GET', '/me/medical-entries', adminB, 200)).items, []);
+    assert.deepEqual(await runtime.medicalEntry.findMany(), [], 'Row-level security needs explicit ownership scope');
+    await assert.rejects(workerDb.medicalEntry.findMany(), 'OCR worker must have no timeline access');
+
+    const image = await sharp({ create: { width: 72, height: 72, channels: 3, background: 'white' } }).png().toBuffer();
+    process.env.OCR_PROVIDER = 'mock';
+    process.env.OCR_MOCK_FIXTURE_SHA256 = sha256(await safeImage(image, 'image/png'));
+    const worker = new ExtractionWorker(workerDb);
+    async function upload(bytes, status) {
+      const response = await fetch(`${base}/me/documents?kind=LAB_REPORT`, { method: 'POST',
+        headers: { authorization: `Bearer ${person}`, 'content-type': 'image/png' }, body: bytes });
+      const body = await response.json();
+      assert.equal(response.status, status, JSON.stringify(body));
+      return body;
+    }
+    await upload(Buffer.from('not an image'), 400);
+    const document = await upload(image, 201);
+    assert.equal(document.status, 'QUEUED');
+    assert.equal((await upload(image, 201)).id, document.id);
+    await api('GET', `/me/documents/${document.id}/image`, adminB, 404);
+    await api('POST', `/me/extractions/${document.id}/reject`, outsider, 404, { version: 0 });
+    const original = await fetch(`${base}/me/documents/${document.id}/image`, { headers: { authorization: `Bearer ${person}` } });
+    assert.equal(original.status, 200);
+    assert.equal(original.headers.get('content-type'), 'image/jpeg');
+    for (let i = 0; i < 10; i++) {
+      if ((await api('GET', '/me/documents', person, 200))[0].status === 'REVIEW') break;
+      await worker.tick();
+    }
+    const draft = (await api('GET', '/me/documents', person, 200))[0];
+    assert.equal(draft.status, 'REVIEW');
+    assert.equal(draft.draft.rows[0].details.unit, 'g/dL');
+    assert.equal((await api('GET', '/me/medical-entries', person, 200)).items.length, 1);
+    const approval = { version: draft.version, rows: [{ kind: 'LAB_RESULT', title: 'فحص تجريبي', details: { value: '12.7', unit: 'g/dL' } }] };
+    await api('POST', `/me/extractions/${document.id}/approve`, person, 201, approval);
+    await api('POST', `/me/extractions/${document.id}/approve`, person, 201, approval);
+    const rows = (await api('GET', '/me/medical-entries', person, 200)).items;
+    assert.equal(rows.length, 2);
+    assert.equal(rows.find((row) => row.kind === 'LAB_RESULT').details.value, '12.7');
+
+    const selection = { ids: [allergy.id], name: '<اسم تجريبي>', consent: true };
+    await api('POST', '/me/emergency', person, 403, selection);
+    await api('POST', '/me/emergency', auth, 400, { ...selection, ids: [rows.find((row) => row.kind === 'LAB_RESULT').id] });
+    await api('POST', '/me/emergency', adminB, 400, selection);
+    const card = await api('POST', '/me/emergency', auth, 201, selection);
+    const codeOf = (url) => new URL(url).hash.slice(1);
+    const publicCard = await api('POST', '/emergency/lookup', null, 201, { token: codeOf(card.url) });
+    assert.deepEqual(publicCard.summary.entries.map((row) => row.kind), ['ALLERGY']);
+    assert.deepEqual(Object.keys(publicCard).sort(), ['publishedAt', 'summary']);
+    const reprint = await api('GET', '/me/emergency', person, 200);
+    assert.equal(reprint.url, card.url);
+    const rotated = await api('POST', '/me/emergency', auth, 201, { ...selection, rotate: true });
+    assert.notEqual(card.url, rotated.url);
+    await api('POST', '/emergency/lookup', null, 404, { token: codeOf(card.url) });
+    await api('POST', '/me/emergency/revoke', person, 201, {});
+    await api('POST', '/emergency/lookup', null, 404, { token: codeOf(rotated.url) });
+  });
+
+  await context.test('personal planning, record filters and organization settings remain isolated', async () => {
+    const routeB = `/companies/${companyB.id}`;
+    const branding = { portalLabel: 'مساحة شركة باء', supportEmail: 'support@example.test', accentColor: '#317a73' };
+    await api('GET', `/companies/${companyA.id}/overview`, adminB, 404);
+    await api('POST', `/companies/${companyA.id}/settings`, adminB, 404, branding);
+    await api('POST', `${routeB}/settings`, await token(bob, { mfa: true, age: 400 }), 403, branding);
+    await api('POST', `${routeB}/settings`, adminB, 400, { ...branding, accentColor: 'transparent' });
+    await api('POST', `${routeB}/settings`, adminB, 201, branding);
+    const organization = await api('GET', `${routeB}/overview`, adminB, 200);
+    assert.equal(organization.active, 1);
+    assert.equal(organization.company.portalLabel, branding.portalLabel);
+    assert.ok(organization.activity.some((event) => event.action === 'company.settings.updated'));
+    assert.equal((await api('GET', '/me', person, 200)).membership.company.supportEmail, branding.supportEmail);
+
+    const task = await api('POST', '/me/tasks', person, 201, { title: 'موعد متابعة تجريبي', kind: 'APPOINTMENT', dueAt: '2030-01-01T12:00:00+02:00' });
+    assert.equal(task.dueAt, '2030-01-01T10:00:00.000Z');
+    assert.equal((await api('GET', '/me/tasks', person, 200)).open[0].id, task.id);
+    assert.deepEqual(await api('GET', '/me/tasks', adminB, 200), { open: [], completed: [] });
+    assert.deepEqual(await runtime.personalTask.findMany(), []);
+    await api('POST', `/me/tasks/${task.id}/state`, adminB, 404, { completed: true });
+    await api('POST', `/me/tasks/${task.id}/state`, person, 201, { completed: true });
+    await api('POST', `/me/tasks/${task.id}/state`, person, 201, { completed: true });
+    const events = await api('GET', '/me/activity', person, 200);
+    assert.equal(events.filter((event) => event.action === 'medical.task.completed').length, 1);
+    assert.ok(events.some((event) => event.action === 'medical.emergency.scanned'));
+    assert.ok(!(await api('GET', '/me/activity', adminB, 200)).some((event) => event.action === 'medical.emergency.scanned'));
+    await api('POST', `/me/tasks/${task.id}/state`, person, 201, { completed: false });
+    const overview = await api('GET', '/me/overview', person, 200);
+    assert.equal(overview.openTasks, 1);
+    assert.equal(overview.entries.ALLERGY, 1);
+    assert.equal(overview.documents.APPROVED, 1);
+    const search = (q, kind) => `/me/medical-entries?${new URLSearchParams({ q, kind })}`;
+    assert.equal((await api('GET', search('حساسية', 'ALLERGY'), person, 200)).items.length, 1);
+    assert.equal((await api('GET', search('حساسية', 'LAB_RESULT'), person, 200)).items.length, 0);
+    assert.equal((await api('GET', search('%', 'ALLERGY'), person, 200)).items.length, 0);
+  });
+});

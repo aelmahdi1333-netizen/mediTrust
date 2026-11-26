@@ -1,0 +1,90 @@
+import {
+  createParamDecorator, ForbiddenException, Injectable, UnauthorizedException,
+  type CanActivate, type ExecutionContext,
+} from '@nestjs/common';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { Db, required } from './db.js';
+import type { User } from './generated/prisma/client.js';
+import { webAccessToken, type WebRequest } from './web-auth.js';
+
+export interface Identity {
+  subject: string;
+  email: string;
+  mfa: boolean;
+  authTime: number | undefined;
+}
+
+interface AuthenticatedRequest extends WebRequest {
+  identity: Identity;
+}
+
+@Injectable()
+export class OidcGuard implements CanActivate {
+  private readonly issuer = required('OIDC_ISSUER');
+  private readonly audience = required('OIDC_AUDIENCE');
+  private readonly jwks = createRemoteJWKSet(new URL(required('OIDC_JWKS_URL')), { timeoutDuration: 4000 });
+  private readonly mfaAcr = required('OIDC_MFA_ACR');
+
+  constructor() {
+    if (process.env.NODE_ENV === 'production') {
+      for (const url of [this.issuer, required('OIDC_JWKS_URL')]) {
+        if (new URL(url).protocol !== 'https:') throw new Error('Production OIDC requires HTTPS');
+      }
+    }
+  }
+
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const header = request.headers.authorization;
+    const token = header ? /^Bearer ([\w.-]+)$/i.exec(header)?.[1] : webAccessToken(request);
+    if (!token) throw new UnauthorizedException();
+
+    try {
+      const { payload } = await jwtVerify(token, this.jwks, {
+        issuer: this.issuer,
+        audience: this.audience,
+        algorithms: ['RS256'],
+        requiredClaims: ['exp', 'iat', 'sub'],
+        maxTokenAge: '10 minutes',
+        clockTolerance: 5,
+      });
+      const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+      if (!payload.sub || payload.sub.length > 255 || payload.email_verified !== true ||
+          !email || email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(email)) {
+        throw new Error('Invalid identity');
+      }
+      request.identity = {
+        subject: payload.sub,
+        email,
+        mfa: payload.acr === this.mfaAcr,
+        authTime: typeof payload.auth_time === 'number' ? payload.auth_time : undefined,
+      };
+      return true;
+    } catch {
+      throw new UnauthorizedException('A valid access token with a verified email is required');
+    }
+  }
+}
+
+export const CurrentIdentity = createParamDecorator(
+  (_: unknown, context: ExecutionContext): Identity =>
+    context.switchToHttp().getRequest<AuthenticatedRequest>().identity,
+);
+
+export function requireMfa(identity: Identity, recent = false) {
+  const now = Math.floor(Date.now() / 1000);
+  if (!identity.mfa || (recent && (!identity.authTime || identity.authTime > now + 5 || now - identity.authTime > 300))) {
+    throw new ForbiddenException(recent ? 'Recent MFA required' : 'MFA required');
+  }
+}
+
+@Injectable()
+export class Accounts {
+  constructor(private readonly db: Db) {}
+
+  async current(identity: Identity): Promise<User> {
+    const user = await this.db.user.findUnique({ where: { subject: identity.subject } });
+    if (!user || user.disabledAt || user.email !== identity.email) throw new ForbiddenException();
+    return user;
+  }
+}

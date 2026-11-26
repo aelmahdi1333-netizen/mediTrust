@@ -1,0 +1,121 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { Controller, Get, Post, Req, Res, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { required } from './db.js';
+
+export type WebRequest = {
+  headers: { cookie?: string; origin?: string; authorization?: string; 'x-portal-request'?: string };
+  query: Record<string, unknown>;
+  method: string;
+};
+type WebResponse = { setHeader(name: string, value: string | string[]): void; redirect(url: string): void };
+const session = 'medical_session';
+const transaction = 'medical_login';
+
+function key() {
+  const value = process.env.WEB_SESSION_KEY;
+  if (!value || !/^[a-f\d]{64}$/i.test(value)) throw new ServiceUnavailableException('Web sign-in is not configured');
+  return Buffer.from(value, 'hex');
+}
+
+function seal(value: string, purpose: string) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key(), nonce);
+  cipher.setAAD(Buffer.from(purpose));
+  return Buffer.concat([nonce, cipher.update(value), cipher.final(), cipher.getAuthTag()]).toString('base64url');
+}
+
+function open(value: string, purpose: string) {
+  const data = Buffer.from(value, 'base64url');
+  const decipher = createDecipheriv('aes-256-gcm', key(), data.subarray(0, 12));
+  decipher.setAAD(Buffer.from(purpose));
+  decipher.setAuthTag(data.subarray(-16));
+  return Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]).toString('utf8');
+}
+
+function cookie(request: WebRequest, name: string) {
+  return request.headers.cookie?.split(';').map((item) => item.trim()).find((item) => item.startsWith(`${name}=`))?.slice(name.length + 1);
+}
+
+function webOrigin() {
+  const url = new URL(required('WEB_ORIGIN'));
+  if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:') throw new Error('WEB_ORIGIN must use HTTPS');
+  return url.origin;
+}
+
+function cookieHeader(name: string, value: string, age: number) {
+  return `${name}=${value}; Path=/v1; Max-Age=${age}; HttpOnly; SameSite=Lax${webOrigin().startsWith('https:') ? '; Secure' : ''}`;
+}
+
+export function csrfAllowed(req: WebRequest) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.headers.authorization || !cookie(req, session)) return true;
+  return req.headers.origin === webOrigin() && req.headers['x-portal-request'] === '1';
+}
+
+export function webAccessToken(req: WebRequest) {
+  const value = cookie(req, session);
+  if (!value) return undefined;
+  try { return open(value, session); } catch { return undefined; }
+}
+
+async function metadata() {
+  const issuer = required('OIDC_ISSUER');
+  const result = await fetch(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
+  if (!result.ok) throw new ServiceUnavailableException('Identity provider unavailable');
+  const data = await result.json() as { issuer?: string; authorization_endpoint?: string; token_endpoint?: string };
+  if (data.issuer !== issuer || !data.authorization_endpoint || !data.token_endpoint) throw new ServiceUnavailableException('Invalid identity provider');
+  for (const endpoint of [data.authorization_endpoint, data.token_endpoint]) {
+    const protocol = new URL(endpoint).protocol;
+    if (protocol !== 'https:' && (protocol !== 'http:' || process.env.NODE_ENV === 'production')) throw new ServiceUnavailableException('Invalid identity endpoint');
+  }
+  return { authorization: data.authorization_endpoint, token: data.token_endpoint };
+}
+
+@Controller('auth')
+export class BrowserAuth {
+  @Get('login')
+  async login(@Req() request: WebRequest, @Res() response: WebResponse) {
+    const workspace = request.query.mode === 'company' ? 'company' : request.query.mode === 'operations' ? 'operations' : 'individual';
+    const verifier = randomBytes(32).toString('base64url');
+    const state = randomBytes(32).toString('base64url');
+    const url = new URL((await metadata()).authorization);
+    for (const [name, value] of Object.entries({ response_type: 'code', client_id: required('WEB_OIDC_CLIENT_ID'),
+      redirect_uri: `${webOrigin()}/v1/auth/callback`, scope: 'openid email profile', state,
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    })) url.searchParams.set(name, value);
+    if (workspace !== 'individual' || request.query.stepup === '1') {
+      url.searchParams.set('acr_values', required('OIDC_MFA_ACR'));
+      url.searchParams.set('max_age', '0');
+    }
+    response.setHeader('Set-Cookie', cookieHeader(transaction, seal(JSON.stringify({ state, verifier, workspace, at: Date.now() }), transaction), 300));
+    response.redirect(url.href);
+  }
+
+  @Get('callback')
+  async callback(@Req() request: WebRequest, @Res() response: WebResponse) {
+    response.setHeader('Set-Cookie', cookieHeader(transaction, '', 0));
+    try {
+      const { state, verifier, workspace, at } = JSON.parse(open(cookie(request, transaction) ?? '', transaction));
+      const { code, state: returnedState, iss } = request.query;
+      if (Date.now() - at > 300_000 || state !== returnedState || typeof code !== 'string' ||
+          (iss !== undefined && iss !== required('OIDC_ISSUER')) || !['individual', 'company', 'operations'].includes(workspace)) throw new Error();
+      const body = new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier,
+        client_id: required('WEB_OIDC_CLIENT_ID'), redirect_uri: `${webOrigin()}/v1/auth/callback` });
+      if (process.env.WEB_OIDC_CLIENT_SECRET) body.set('client_secret', process.env.WEB_OIDC_CLIENT_SECRET);
+      const exchange = await fetch((await metadata()).token, { method: 'POST', body, signal: AbortSignal.timeout(7000), redirect: 'error' });
+      if (!exchange.ok) throw new Error();
+      const result = await exchange.json() as { access_token?: unknown; token_type?: string; expires_in?: number };
+      if (result.token_type?.toLowerCase() !== 'bearer' || typeof result.access_token !== 'string' || result.access_token.length > 2700) throw new Error();
+      const expires = typeof result.expires_in === 'number' && result.expires_in > 0 ? Math.min(600, Math.floor(result.expires_in)) : 300;
+      response.setHeader('Set-Cookie', [cookieHeader(transaction, '', 0), cookieHeader(session, seal(result.access_token, session), expires)]);
+      response.redirect(`/?workspace=${workspace}`);
+    } catch {
+      throw new UnauthorizedException('Sign-in could not be completed. Start a new sign-in.');
+    }
+  }
+
+  @Post('logout')
+  logout(@Res({ passthrough: true }) response: WebResponse) {
+    response.setHeader('Set-Cookie', cookieHeader(session, '', 0));
+    return { signedOut: true };
+  }
+}

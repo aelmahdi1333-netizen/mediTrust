@@ -1,0 +1,197 @@
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PlatformRole {
+  USER
+  OPERATOR
+}
+
+enum CompanyStatus {
+  PENDING
+  ACTIVE
+}
+
+enum MembershipRole {
+  ADMIN
+  MEMBER
+}
+
+model User {
+  id             String         @id @default(uuid()) @db.Uuid
+  subject        String         @unique
+  email          String         @unique
+  platformRole   PlatformRole   @default(USER)
+  disabledAt     DateTime?
+  createdAt      DateTime       @default(now())
+  patientProfile PatientProfile?
+  memberships    Membership[]
+  requests       Company[]
+}
+
+model PatientProfile {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  user      User     @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+  entries   MedicalEntry[]
+  documents Document[]
+  emergency EmergencyProfile?
+  tasks     PersonalTask[]
+}
+
+enum TaskKind {
+  APPOINTMENT
+  FOLLOW_UP
+  DOCUMENT
+  OTHER
+}
+
+model PersonalTask {
+  id          String         @id @default(uuid()) @db.Uuid
+  patientId   String         @db.Uuid
+  patient     PatientProfile @relation(fields: [patientId], references: [id], onDelete: NoAction)
+  kind        TaskKind
+  title       String
+  dueAt       DateTime       @db.Timestamptz(3)
+  completedAt DateTime?      @db.Timestamptz(3)
+  createdAt   DateTime       @default(now())
+
+  @@index([patientId, dueAt, id])
+}
+
+enum EntryKind {
+  ALLERGY
+  CONDITION
+  MEDICATION
+  LAB_RESULT
+}
+
+enum DocumentKind {
+  PRESCRIPTION
+  LAB_REPORT
+}
+
+enum DocumentStatus {
+  QUEUED
+  PROCESSING
+  REVIEW
+  APPROVED
+  REJECTED
+  FAILED
+}
+
+model MedicalEntry {
+  id          String         @id @default(uuid()) @db.Uuid
+  patientId   String         @db.Uuid
+  patient     PatientProfile @relation(fields: [patientId], references: [id], onDelete: NoAction)
+  kind        EntryKind
+  title       String
+  details     Json
+  occurredOn  DateTime?      @db.Date
+  documentId  String?        @db.Uuid
+  document    Document?      @relation(fields: [documentId, patientId], references: [id, patientId], onDelete: NoAction)
+  reviewedBy  String         @db.Uuid
+  createdAt   DateTime       @default(now())
+
+  @@index([patientId, createdAt, id])
+}
+
+model Document {
+  id          String         @id @default(uuid()) @db.Uuid
+  patientId   String         @db.Uuid
+  patient     PatientProfile @relation(fields: [patientId], references: [id], onDelete: NoAction)
+  kind        DocumentKind
+  status      DocumentStatus @default(QUEUED)
+  objectKey   String         @unique
+  sha256      String
+  createdAt   DateTime       @default(now())
+  attempts    Int            @default(0)
+  availableAt DateTime       @default(now())
+  leaseId     String?        @db.Uuid
+  leaseUntil  DateTime?
+  draft       Json?
+  provider    String?
+  version     Int            @default(0)
+  entries     MedicalEntry[]
+
+  @@unique([patientId, kind, sha256])
+  @@unique([id, patientId])
+  @@index([status, availableAt])
+  @@index([patientId, createdAt, id])
+}
+
+model EmergencyProfile {
+  patientId      String         @id @db.Uuid
+  patient        PatientProfile @relation(fields: [patientId], references: [id], onDelete: NoAction)
+  summary        Json
+  publishedAt    DateTime
+  tokenHash      String?        @unique
+  tokenEncrypted String?
+}
+
+model Company {
+  id            String        @id @default(uuid()) @db.Uuid
+  name          String
+  status        CompanyStatus @default(PENDING)
+  requesterId   String        @db.Uuid
+  requester     User          @relation(fields: [requesterId], references: [id])
+  createdAt     DateTime      @default(now())
+  activatedAt   DateTime?
+  portalLabel   String?
+  supportEmail  String?
+  accentColor   String?
+  memberships   Membership[]
+  invitations   Invitation[]
+
+  @@index([requesterId, createdAt])
+}
+
+model Membership {
+  id        String         @id @default(uuid()) @db.Uuid
+  companyId String         @db.Uuid
+  userId    String         @db.Uuid
+  role      MembershipRole
+  joinedAt  DateTime       @default(now())
+  endedAt   DateTime?
+  company   Company        @relation(fields: [companyId], references: [id])
+  user      User           @relation(fields: [userId], references: [id])
+
+  @@index([companyId, role, endedAt])
+  @@index([userId, endedAt])
+}
+
+model Invitation {
+  id         String         @id @default(uuid()) @db.Uuid
+  companyId  String         @db.Uuid
+  email      String
+  role       MembershipRole
+  tokenHash  String         @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime       @default(now())
+  company    Company        @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, email, role])
+}
+
+model AuditEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String   @db.Uuid
+  companyId  String?  @db.Uuid
+  resourceId String   @db.Uuid
+  action     String
+  createdAt  DateTime @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([action, resourceId, createdAt])
+}

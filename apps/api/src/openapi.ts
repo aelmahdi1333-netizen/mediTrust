@@ -1,0 +1,136 @@
+const uuid = { type: 'string', format: 'uuid' };
+const date = { type: 'string', format: 'date-time' };
+const nullableDate = { ...date, nullable: true };
+const email = { type: 'string', format: 'email' };
+const membershipRole = { type: 'string', enum: ['ADMIN', 'MEMBER'] };
+const string = { type: 'string' };
+const object = (properties: Record<string, unknown>) => ({ type: 'object', required: Object.keys(properties), properties });
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const rows = (schema: object) => ({ type: 'array', items: schema });
+const json = (schema: object) => ({ 'application/json': { schema } });
+const pathId = (name: string) => ({ name, in: 'path', required: true, schema: uuid });
+const errors = Object.fromEntries(Object.entries({
+  400: 'Invalid request', 401: 'Valid access token required', 403: 'Permission or MFA required',
+  404: 'Resource unavailable', 409: 'Conflict with the current resource state', 503: 'Invitation delivery unavailable',
+}).map(([status, description]) => [status, { description }]));
+
+function operation(summary: string, schema: object, options: {
+  created?: boolean; body?: object; params?: string[]; public?: boolean;
+} = {}) {
+  return {
+    summary,
+    ...(options.public ? { security: [] } : {}),
+    ...(options.params ? { parameters: options.params.map(pathId) } : {}),
+    ...(options.body ? { requestBody: { required: true, content: json(options.body) } } : {}),
+    responses: { [options.created ? '201' : '200']: { description: 'Success', content: json(schema) }, ...errors },
+  };
+}
+
+const account = { id: uuid, email, patientId: uuid };
+const membership = { id: uuid, companyId: uuid, role: membershipRole, joinedAt: date, endedAt: nullableDate };
+const invitation = { id: uuid, role: membershipRole, expiresAt: date, consumedAt: nullableDate, revokedAt: nullableDate };
+const entry = object({ kind: { ...string, enum: ['ALLERGY', 'CONDITION', 'MEDICATION', 'LAB_RESULT'] }, title: { ...string, maxLength: 180 },
+  details: { type: 'object', additionalProperties: { ...string, nullable: true } }, occurredOn: { ...string, format: 'date' } });
+entry.required = ['kind', 'title'];
+const version = { type: 'integer', minimum: 0 };
+const tokenPattern = { ...string, pattern: '^[A-Za-z0-9_-]{43}$' };
+const count = { type: 'integer', minimum: 0 };
+const totals = { type: 'object', additionalProperties: count };
+const eventItem = object({ id: uuid, action: string, createdAt: date });
+const taskKind = { ...string, enum: ['APPOINTMENT', 'FOLLOW_UP', 'DOCUMENT', 'OTHER'] };
+const taskInput = { kind: taskKind, title: { ...string, minLength: 1, maxLength: 180 }, dueAt: date };
+const task = object({ id: uuid, ...taskInput, completedAt: nullableDate });
+const branding = { portalLabel: { ...string, nullable: true, maxLength: 100 }, supportEmail: { ...email, nullable: true },
+  accentColor: { ...string, nullable: true, pattern: '^#[0-9a-fA-F]{6}$' } };
+const brandedCompany = object({ id: uuid, name: string, ...branding });
+const summary = object({ name: { ...string, nullable: true }, entries: rows(object({ kind: string, title: string,
+  dose: { ...string, nullable: true }, reviewedAt: date, source: string })) });
+const card = { type: 'object', required: ['active'], properties: { active: { type: 'boolean' }, url: { ...string, format: 'uri' }, summary, publishedAt: date } };
+const document = object({ id: uuid, kind: { ...string, enum: ['PRESCRIPTION', 'LAB_REPORT'] }, status: string, version, createdAt: date,
+  draft: { type: 'object', nullable: true }, provider: { ...string, nullable: true } });
+const emergencySelection = object({ ids: { ...rows(uuid), minItems: 1, maxItems: 20, uniqueItems: true }, name: { ...string, maxLength: 120 },
+  consent: { type: 'boolean', enum: [true] }, rotate: { type: 'boolean' } });
+emergencySelection.required = ['ids', 'consent'];
+
+export const openApi = {
+  openapi: '3.0.3',
+  info: { title: 'Medical Insurance Portal API', version: '0.1.0' },
+  servers: [{ url: '/v1' }],
+  security: [{ oidcBearer: [] }],
+  components: {
+    securitySchemes: { oidcBearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
+    schemas: {
+      Account: object(account),
+      Company: object({ id: uuid, name: string, status: { type: 'string', enum: ['PENDING', 'ACTIVE'] }, createdAt: date, activatedAt: nullableDate }),
+      Membership: object(membership),
+      Invitation: object(invitation),
+    },
+  },
+  paths: {
+    '/health': { get: operation('API and database readiness', object({ status: { type: 'string', enum: ['ok'] } }), { public: true }) },
+    '/auth/login': { get: { summary: 'Begin browser OIDC and PKCE sign-in', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors },
+      parameters: [{ name: 'mode', in: 'query', schema: { ...string, enum: ['individual', 'company', 'operations'] } },
+        { name: 'stepup', in: 'query', schema: { ...string, enum: ['1'] } }] } },
+    '/auth/callback': { get: { summary: 'Complete browser OIDC and set the session cookie', security: [], responses: { 302: { description: 'Redirect to the portal' }, ...errors } } },
+    '/auth/logout': { post: operation('Clear the browser session', object({ signedOut: { type: 'boolean' } }), { created: true }) },
+    '/individuals/register': { post: operation('Register a verified individual', ref('Account'), { created: true }) },
+    '/me': { get: operation('Get the current individual and active membership', object({ ...account,
+      membership: { ...object({ id: uuid, companyId: uuid, joinedAt: date, company: object({ name: string, ...branding }) }), nullable: true },
+    })) },
+    '/company-requests': {
+      get: operation('List your company requests', rows(ref('Company'))),
+      post: operation('Request company registration', ref('Company'), { created: true, body: object({ name: { ...string, minLength: 2, maxLength: 120 } }) }),
+    },
+    '/operations/company-requests': { get: operation('List company requests and companies still waiting for an administrator', rows(ref('Company'))) },
+    '/operations/companies/{companyId}/activate': { post: operation('Activate a company and invite its first admin', ref('Invitation'), { created: true, params: ['companyId'] }) },
+    '/company-workspace': { get: operation('List companies you administer', rows(object({ ...membership, company: ref('Company') }))) },
+    '/companies/{companyId}/overview': { get: operation('Company membership metrics and administrative activity',
+      object({ company: brandedCompany, active: count, ended: count, pending: count, activity: rows(eventItem) }), { params: ['companyId'] }) },
+    '/companies/{companyId}/settings': { post: operation('Replace company branding and support settings with recent MFA', brandedCompany,
+      { params: ['companyId'], body: { type: 'object', properties: branding }, created: true }) },
+    '/companies/{companyId}/memberships': { get: operation('List company members', rows(object({ ...membership, user: object({ email }) })), { params: ['companyId'] }) },
+    '/companies/{companyId}/invitations': {
+      get: operation('List company member invitations', rows(object({ ...invitation, email })), { params: ['companyId'] }),
+      post: operation('Email a member invitation', ref('Invitation'), { params: ['companyId'], created: true, body: object({ email }) }),
+    },
+    '/invitations/accept': { post: operation('Accept your verified email invitation', ref('Membership'), {
+      created: true, body: object({ token: { ...string, pattern: '^[A-Za-z0-9_-]{43}$' } }),
+    }) },
+    '/companies/{companyId}/memberships/{membershipId}/end': { post: operation('End a membership in your company', ref('Membership'), { params: ['companyId', 'membershipId'], created: true }) },
+    '/me/medical-entries': {
+      get: { ...operation('Read private timeline', object({ items: rows(object({ ...entry.properties, id: uuid, createdAt: date,
+        documentId: { ...uuid, nullable: true }, occurredOn: nullableDate })), next: { ...uuid, nullable: true } })),
+        parameters: [{ name: 'after', in: 'query', schema: uuid }, { name: 'q', in: 'query', schema: { ...string, maxLength: 120 } },
+          { name: 'kind', in: 'query', schema: entry.properties.kind }] },
+      post: operation('Add a self-reported entry', { type: 'object' }, { body: entry, created: true }),
+    },
+    '/me/overview': { get: operation('Counts for the individual dashboard', object({ entries: totals, documents: totals, openTasks: count })) },
+    '/me/activity': { get: operation('My recent account actions and emergency summary opens', rows(eventItem)) },
+    '/me/tasks': { get: operation('Private appointment and follow-up lists', object({ open: rows(task), completed: rows(task) })),
+      post: operation('Create a private appointment or follow-up', task, { body: object(taskInput), created: true }) },
+    '/me/tasks/{id}/state': { post: operation('Complete or reopen a private follow-up', task, {
+      params: ['id'], body: object({ completed: { type: 'boolean' } }), created: true,
+    }) },
+    '/me/documents': {
+      get: operation('List private documents and extraction drafts', rows(document)),
+      post: { ...operation('Upload a prescription or lab image', document, { created: true }),
+        parameters: [{ name: 'kind', in: 'query', required: true, schema: { ...string, enum: ['PRESCRIPTION', 'LAB_REPORT'] } }],
+        requestBody: { required: true, content: { 'image/jpeg': { schema: { ...string, format: 'binary' } }, 'image/png': { schema: { ...string, format: 'binary' } } } } },
+    },
+    '/me/documents/{id}/image': { get: { ...operation('Read a verified private source image', string, { params: ['id'] }), responses: {
+      200: { description: 'Verified JPEG image', content: { 'image/jpeg': { schema: { ...string, format: 'binary' } } } }, ...errors,
+    } } },
+    '/me/extractions/{id}/approve': { post: operation('Approve corrected extracted entries', document, {
+      params: ['id'], created: true, body: object({ version, rows: { ...rows(entry), minItems: 1, maxItems: 16 } }),
+    }) },
+    '/me/extractions/{id}/reject': { post: operation('Reject the current extraction draft', document, { params: ['id'], created: true, body: object({ version }) }) },
+    '/me/emergency': {
+      get: operation('Read the current printable emergency card', card),
+      post: operation('Publish or rotate a consented emergency card with recent MFA', card, { created: true, body: emergencySelection }),
+    },
+    '/me/emergency/revoke': { post: operation('Immediately revoke the emergency link', card, { created: true }) },
+    '/emergency/lookup': { post: operation('Open just the consented emergency summary', object({ summary, publishedAt: date }), {
+      public: true, created: true, body: object({ token: tokenPattern }),
+    }) },
+  },
+};

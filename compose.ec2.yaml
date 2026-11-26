@@ -1,0 +1,87 @@
+name: medical-portal
+
+x-service-defaults: &service-defaults
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  tmpfs: ['/tmp']
+  logging:
+    driver: local
+    options: { max-size: '10m', max-file: '3' }
+
+services:
+  proxy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    environment:
+      PORTAL_DOMAIN: ${PORTAL_DOMAIN:?Set PORTAL_DOMAIN in .env.ec2}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env.ec2}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./infra/ec2/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [ingress]
+    depends_on:
+      api:
+        condition: service_healthy
+    logging:
+      driver: local
+      options: { max-size: '10m', max-file: '3' }
+
+  api:
+    <<: *service-defaults
+    image: ${PORTAL_IMAGE:?Set PORTAL_IMAGE in .env.ec2}
+    env_file: ./infra/ec2/env/api.env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: '3000'
+      TRUST_PROXY_HOPS: '1'
+      WEB_ORIGIN: https://${PORTAL_DOMAIN:?Set PORTAL_DOMAIN in .env.ec2}
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes:
+      - ./infra/ec2/certs/rds-ca.pem:/run/portal/rds-ca.pem:ro
+    networks: [ingress]
+    healthcheck:
+      test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:3000/v1/health").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))']
+      interval: 10s
+      timeout: 4s
+      retries: 10
+      start_period: 10s
+
+  worker:
+    <<: *service-defaults
+    image: ${PORTAL_IMAGE:?Set PORTAL_IMAGE in .env.ec2}
+    command: ['node', 'dist/worker.js']
+    env_file: ./infra/ec2/env/worker.env
+    environment:
+      NODE_ENV: production
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes:
+      - ./infra/ec2/certs/rds-ca.pem:/run/portal/rds-ca.pem:ro
+    networks: [worker]
+    stop_grace_period: 55s
+
+  migrate:
+    image: ${PORTAL_MIGRATION_IMAGE:?Set PORTAL_MIGRATION_IMAGE in .env.ec2}
+    profiles: [migration]
+    env_file: ./infra/ec2/env/migration.env
+    volumes:
+      - ./infra/ec2/certs/rds-ca.pem:/run/portal/rds-ca.pem:ro
+    networks: [migration]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+networks:
+  ingress:
+  worker:
+  migration:
+
+volumes:
+  caddy-data:
+  caddy-config:

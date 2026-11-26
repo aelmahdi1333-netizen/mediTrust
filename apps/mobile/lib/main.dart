@@ -1,0 +1,1149 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_appauth/flutter_appauth.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:share_plus/share_plus.dart';
+
+const apiOrigin = String.fromEnvironment('PORTAL_API_ORIGIN');
+const oidcIssuer = String.fromEnvironment('PORTAL_OIDC_ISSUER');
+const clientId = String.fromEnvironment('PORTAL_OIDC_CLIENT_ID');
+const mfaAcr = String.fromEnvironment(
+  'PORTAL_MFA_ACR',
+  defaultValue: 'medical-mfa',
+);
+const redirect = 'com.medicalportal.mobile:/oauth2redirect';
+const kinds = {
+  'CONDITION': 'حالة مرضية',
+  'ALLERGY': 'حساسية',
+  'MEDICATION': 'دواء',
+  'LAB_RESULT': 'نتيجة تحليل',
+};
+const fields = {
+  'dose': 'الجرعة',
+  'strength': 'التركيز',
+  'frequency': 'التكرار',
+  'duration': 'المدة',
+  'value': 'القيمة',
+  'unit': 'الوحدة',
+  'range': 'المدى المرجعي',
+  'note': 'ملاحظات',
+};
+const statuses = {
+  'QUEUED': 'بانتظار المعالجة',
+  'PROCESSING': 'قيد القراءة',
+  'REVIEW': 'جاهز للمراجعة',
+  'APPROVED': 'معتمَد',
+  'REJECTED': 'مرفوض',
+  'FAILED': 'تعذّرت القراءة',
+};
+
+void main() => runApp(const MedicalPortal());
+
+class MedicalPortal extends StatelessWidget {
+  const MedicalPortal({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'ملفي',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff117861)),
+    ),
+    builder: (_, child) =>
+        Directionality(textDirection: TextDirection.rtl, child: child!),
+    home: const Home(),
+  );
+}
+
+class RequestError implements Exception {
+  const RequestError(this.status, this.message);
+  final int status;
+  final String message;
+}
+
+class PortalApi {
+  static const storage = FlutterSecureStorage();
+  static const auth = FlutterAppAuth();
+  String? token;
+
+  Uri uri(String path) {
+    final origin = Uri.tryParse(apiOrigin);
+    if (origin == null ||
+        origin.scheme != 'https' ||
+        origin.host.isEmpty ||
+        origin.userInfo.isNotEmpty) {
+      throw const RequestError(0, 'اضبط عنوان API آمن يبدأ بـ HTTPS.');
+    }
+    return origin.resolve('/v1$path');
+  }
+
+  Future<void> login({bool fresh = false}) async {
+    uri('/health');
+    if (!oidcIssuer.startsWith('https://') || clientId.isEmpty) {
+      throw const RequestError(0, 'اضبط مزوّد الهوية ومعرّف تطبيق الموبايل.');
+    }
+    final response = await auth.authorizeAndExchangeCode(
+      AuthorizationTokenRequest(
+        clientId,
+        redirect,
+        issuer: oidcIssuer,
+        scopes: const ['openid', 'email', 'profile'],
+        additionalParameters: fresh
+            ? {'acr_values': mfaAcr, 'max_age': '0'}
+            : null,
+      ),
+    );
+    final access = response.accessToken;
+    if (access == null || access.isEmpty) {
+      throw const RequestError(401, 'تعذّر تسجيل الدخول.');
+    }
+    await storage.write(key: 'medical_access', value: access);
+    token = access;
+  }
+
+  Future<void> restore() async =>
+      token = await storage.read(key: 'medical_access');
+
+  Future<void> logout() async {
+    token = null;
+    await storage.delete(key: 'medical_access');
+  }
+
+  Future<http.Response> send(
+    String path, {
+    Object? body,
+    String type = 'application/json',
+  }) async {
+    final request = http.Request(body == null ? 'GET' : 'POST', uri(path))
+      ..followRedirects = false;
+    request.headers['Authorization'] = 'Bearer ${token ?? ''}';
+    if (body != null) {
+      request.headers['Content-Type'] = type;
+      request.bodyBytes = body is Uint8List
+          ? body
+          : utf8.encode(jsonEncode(body));
+    }
+    final client = http.Client();
+    try {
+      final response = await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw RequestError(response.statusCode, switch (response.statusCode) {
+          401 => 'انتهت الجلسة. سجّل الدخول مرة أخرى.',
+          403 => 'الصلاحية غير متاحة أو تحتاج إعادة التحقق.',
+          404 => 'العنصر غير متاح أو الدعوة غير صالحة.',
+          409 => 'الحالة اتغيّرت. حدّث الصفحة وحاول مرة أخرى.',
+          _ => 'تعذّر إتمام الطلب. راجع البيانات وحاول مرة أخرى.',
+        });
+      }
+      return response;
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<dynamic> json(String path, {Object? body}) async =>
+      jsonDecode(utf8.decode((await send(path, body: body)).bodyBytes));
+
+  Future<Map<String, dynamic>> account() async {
+    try {
+      return await json('/me') as Map<String, dynamic>;
+    } on RequestError catch (error) {
+      if (error.status != 403) rethrow;
+      await json('/individuals/register', body: {});
+      return await json('/me') as Map<String, dynamic>;
+    }
+  }
+}
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  final api = PortalApi();
+  final picker = ImagePicker();
+  final qrKey = GlobalKey();
+  List<dynamic> entries = [], documents = [];
+  List<dynamic> openTasks = [], completedTasks = [];
+  Map<String, dynamic>? account, card;
+  bool showCompleted = false;
+  Uint8List? pendingImage;
+  String uploadKind = 'PRESCRIPTION';
+  String? error, next;
+  bool busy = false;
+  int tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {
+      await api.restore();
+      if (api.token != null) await refresh();
+    });
+  }
+
+  Future<void> refresh() async {
+    final current = await api.account();
+    final result = await Future.wait([
+      api.json('/me/medical-entries'),
+      api.json('/me/documents'),
+      api.json('/me/emergency'),
+      api.json('/me/tasks'),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      account = current;
+      entries = result[0]['items'] as List;
+      next = result[0]['next'] as String?;
+      documents = result[1] as List;
+      card = result[2] as Map<String, dynamic>;
+      openTasks = result[3]['open'] as List;
+      completedTasks = result[3]['completed'] as List;
+    });
+  }
+
+  void clear() {
+    account = null;
+    card = null;
+    entries = [];
+    documents = [];
+    openTasks = [];
+    completedTasks = [];
+    showCompleted = false;
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    pendingImage = null;
+    next = null;
+    tab = 0;
+  }
+
+  Future<void> run(Future<void> Function() task) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await task();
+    } on FlutterAppAuthUserCancelledException {
+      /* Closing the sign-in sheet leaves the current session unchanged. */
+    } on RequestError catch (issue) {
+      if (issue.status == 401) {
+        await api.logout();
+        if (mounted) setState(clear);
+      }
+      if (mounted) setState(() => error = issue.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error =
+              'تعذّر إتمام العملية. راجع الاتصال والأذونات وحاول مرة أخرى.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> pick(ImageSource source) async {
+    final file = await picker.pickImage(
+      source: source,
+      maxWidth: 2400,
+      maxHeight: 2400,
+      imageQuality: 90,
+      requestFullMetadata: false,
+    );
+    if (file == null) return;
+    if (await file.length() > 6 * 1024 * 1024) {
+      throw const RequestError(400, 'الصورة أكبر من 6 ميجابايت.');
+    }
+    final bytes = await file.readAsBytes();
+    if (mounted) setState(() => pendingImage = bytes);
+  }
+
+  Future<void> upload() async {
+    final bytes = pendingImage;
+    if (bytes == null || bytes.length < 8) return;
+    final isPng =
+        bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71;
+    final isJpeg = bytes[0] == 255 && bytes[1] == 216;
+    if (!isPng && !isJpeg) {
+      throw const RequestError(400, 'اختَر صورة JPG أو PNG.');
+    }
+    await api.send(
+      '/me/documents?kind=$uploadKind',
+      body: bytes,
+      type: isPng ? 'image/png' : 'image/jpeg',
+    );
+    if (mounted) setState(() => pendingImage = null);
+    await refresh();
+  }
+
+  Future<void> showEntry() async {
+    final result = await showDialog<List<Map<String, dynamic>>>(
+      context: context,
+      builder: (_) => const EditEntries(),
+    );
+    if (result != null) {
+      await run(() async {
+        await api.json('/me/medical-entries', body: result.single);
+        await refresh();
+      });
+    }
+  }
+
+  Future<void> review(Map<String, dynamic> doc) async {
+    final response = await api.send('/me/documents/${doc['id']}/image');
+    if (!mounted) return;
+    if (doc['status'] != 'REVIEW') {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => Dialog(
+          child: InteractiveViewer(child: Image.memory(response.bodyBytes)),
+        ),
+      );
+      return;
+    }
+    final result = await showDialog<List<Map<String, dynamic>>>(
+      context: context,
+      builder: (_) => EditEntries(
+        kind: doc['kind'] == 'PRESCRIPTION' ? 'MEDICATION' : 'LAB_RESULT',
+        image: response.bodyBytes,
+        extracted: (doc['draft']?['rows'] as List?) ?? [],
+      ),
+    );
+    if (result != null) {
+      final action = result.isEmpty ? 'reject' : 'approve';
+      await api.json(
+        '/me/extractions/${doc['id']}/$action',
+        body: {
+          'version': doc['version'],
+          if (result.isNotEmpty) 'rows': result,
+        },
+      );
+      await refresh();
+    }
+  }
+
+  Future<void> publish() async {
+    final eligible = entries.where((e) => e['kind'] != 'LAB_RESULT').toList();
+    final selection = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) =>
+          ChooseSummary(entries: eligible, active: card?['active'] == true),
+    );
+    if (selection == null) return;
+    await run(() async {
+      await api.login(fresh: true);
+      await api.json('/me/emergency', body: selection);
+      await refresh();
+    });
+  }
+
+  Future<void> shareCard(BuildContext anchor) async {
+    final boundary =
+        qrKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+    final box = anchor.findRenderObject() as RenderBox?;
+    final origin = box == null
+        ? null
+        : box.localToGlobal(Offset.zero) & box.size;
+    if (boundary == null) return;
+    final image = await boundary.toImage(pixelRatio: 3);
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    if (data == null) return;
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [
+          XFile.fromData(data.buffer.asUint8List(), mimeType: 'image/png'),
+        ],
+        fileNameOverrides: ['medical-emergency-card.png'],
+        sharePositionOrigin: origin,
+      ),
+    );
+  }
+
+  List<Widget> body() {
+    if (account == null) {
+      return [
+        Text(
+          'ملفك الطبي في مكان واحد',
+          style: Theme.of(context).textTheme.headlineMedium,
+        ),
+        const SizedBox(height: 12),
+        const Text('احتفظ بروشتاتك وتحاليلك، وشارك ملخص الطوارئ اللي تختاره.'),
+        const SizedBox(height: 22),
+        FilledButton(
+          onPressed: busy
+              ? null
+              : () => run(() async {
+                  await api.login();
+                  await refresh();
+                }),
+          child: const Text('دخول الأفراد'),
+        ),
+      ];
+    }
+    switch (tab) {
+      case 1:
+        return [
+          const Text('رفع روشتة أو تحليل'),
+          DropdownButtonFormField<String>(
+            initialValue: uploadKind,
+            items: const [
+              DropdownMenuItem(value: 'PRESCRIPTION', child: Text('روشتة')),
+              DropdownMenuItem(value: 'LAB_REPORT', child: Text('تحليل')),
+            ],
+            onChanged: busy
+                ? null
+                : (value) => setState(() => uploadKind = value!),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: busy
+                    ? null
+                    : () => run(() => pick(ImageSource.camera)),
+                child: const Text('الكاميرا'),
+              ),
+              OutlinedButton(
+                onPressed: busy
+                    ? null
+                    : () => run(() => pick(ImageSource.gallery)),
+                child: const Text('المعرض'),
+              ),
+              FilledButton(
+                onPressed: busy || pendingImage == null
+                    ? null
+                    : () => run(upload),
+                child: const Text('رفع الصورة'),
+              ),
+            ],
+          ),
+          if (pendingImage != null)
+            Image.memory(pendingImage!, height: 120, fit: BoxFit.contain),
+          for (final item in documents)
+            Card(
+              child: ListTile(
+                title: Text(item['kind'] == 'PRESCRIPTION' ? 'روشتة' : 'تحليل'),
+                subtitle: Text(statuses[item['status']] ?? '—'),
+                onTap: busy
+                    ? null
+                    : () => run(
+                        () => review(Map<String, dynamic>.from(item as Map)),
+                      ),
+              ),
+            ),
+          OutlinedButton(
+            onPressed: busy ? null : () => run(refresh),
+            child: const Text('تحديث حالة المستندات'),
+          ),
+        ];
+      case 2:
+        final url = card?['url'] as String?;
+        return [
+          const Text(
+            'أي شخص معاه نسخة من البطاقة يقدر يفتح الملخص اللي اخترته.',
+          ),
+          if (url != null) ...[
+            Center(
+              child: RepaintBoundary(
+                key: qrKey,
+                child: ColoredBox(
+                  color: Colors.white,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: Text(
+                          'ملفي · بطاقة طوارئ',
+                          style: TextStyle(color: Colors.black),
+                        ),
+                      ),
+                      QrImageView(
+                        data: url,
+                        size: 230,
+                        backgroundColor: Colors.white,
+                        padding: const EdgeInsets.all(20),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Builder(
+              builder: (anchor) => OutlinedButton(
+                onPressed: busy ? null : () => run(() => shareCard(anchor)),
+                child: const Text('مشاركة البطاقة للطباعة'),
+              ),
+            ),
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (dialog) => AlertDialog(
+                          title: const Text('إيقاف المشاركة؟'),
+                          content: const Text(
+                            'النسخ المطبوعة من الكود الحالي هتتوقف.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(dialog, false),
+                              child: const Text('رجوع'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(dialog, true),
+                              child: const Text('إيقاف'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed == true) {
+                        await run(() async {
+                          await api.json('/me/emergency/revoke', body: {});
+                          await refresh();
+                        });
+                      }
+                    },
+              child: const Text('إيقاف المشاركة'),
+            ),
+          ],
+          FilledButton(
+            onPressed: busy ? null : publish,
+            child: Text(
+              url == null ? 'اختيار ملخص الطوارئ' : 'تعديل أو استبدال البطاقة',
+            ),
+          ),
+        ];
+      case 3:
+        return [
+          Text(
+            account!['membership'] == null
+                ? 'تقدر تنضم لشركة باستخدام دعوة البريد.'
+                : 'عضوية نشطة في ${account!['membership']['company']?['portalLabel'] ?? account!['membership']['company']?['name'] ?? 'شركتك'}.',
+          ),
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () async {
+                    final code = await showDialog<String>(
+                      context: context,
+                      builder: (_) => const InvitationDialog(),
+                    );
+                    if (code != null) {
+                      await run(() async {
+                        await api.json(
+                          '/invitations/accept',
+                          body: {'token': code},
+                        );
+                        await refresh();
+                      });
+                    }
+                  },
+            child: const Text('قبول دعوة'),
+          ),
+        ];
+      default:
+        if (tab == 4) return taskBody();
+        return [
+          Text('ملفك الطبي', style: Theme.of(context).textTheme.headlineMedium),
+          Wrap(
+            spacing: 8,
+            children: [
+              ActionChip(
+                label: Text('المستندات · ${documents.length}'),
+                onPressed: () => setState(() => tab = 1),
+              ),
+              ActionChip(
+                label: Text('المتابعات · ${openTasks.length}'),
+                onPressed: () => setState(() => tab = 4),
+              ),
+            ],
+          ),
+          FilledButton(
+            onPressed: busy ? null : showEntry,
+            child: const Text('إضافة للسجل'),
+          ),
+          if (entries.isEmpty) const Text('لسه ما أضفتش أي بنود للسجل.'),
+          for (final item in entries)
+            Card(
+              child: ListTile(
+                title: Text(item['title'] as String),
+                subtitle: Text(
+                  [
+                    kinds[item['kind']],
+                    (item['occurredOn'] ?? item['createdAt'])
+                        .toString()
+                        .split('T')
+                        .first,
+                    for (final field in (item['details'] as Map).entries)
+                      if (field.value != null)
+                        '${fields[field.key]} ${field.value}',
+                  ].whereType<String>().join(' · '),
+                ),
+              ),
+            ),
+          if (next != null)
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => run(() async {
+                      final result = await api.json(
+                        '/me/medical-entries?after=$next',
+                      );
+                      if (mounted) {
+                        setState(() {
+                          entries = [...entries, ...(result['items'] as List)];
+                          next = result['next'] as String?;
+                        });
+                      }
+                    }),
+              child: const Text('عرض المزيد'),
+            ),
+        ];
+    }
+  }
+
+  List<Widget> taskBody() {
+    final rows = showCompleted ? completedTasks : openTasks;
+    return [
+      Text(
+        'المواعيد والمتابعات',
+        style: Theme.of(context).textTheme.headlineMedium,
+      ),
+      FilledButton(
+        onPressed: busy ? null : addTask,
+        child: const Text('إضافة متابعة'),
+      ),
+      SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(value: false, label: Text('مفتوحة')),
+          ButtonSegment(value: true, label: Text('مكتملة')),
+        ],
+        selected: {showCompleted},
+        onSelectionChanged: (value) =>
+            setState(() => showCompleted = value.single),
+      ),
+      if (rows.isEmpty) const Text('مفيش متابعات في الحالة دي.'),
+      for (final task in rows)
+        Card(
+          child: ListTile(
+            title: Text(task['title'] as String),
+            subtitle: Text(
+              DateTime.parse(task['dueAt'] as String)
+                  .toLocal()
+                  .toString()
+                  .substring(0, 16),
+            ),
+            trailing: TextButton(
+              onPressed: busy
+                  ? null
+                  : () => run(() async {
+                      await api.json(
+                        '/me/tasks/${task['id']}/state',
+                        body: {'completed': task['completedAt'] == null},
+                      );
+                      await refresh();
+                    }),
+              child: Text(task['completedAt'] == null ? 'تمت' : 'إعادة الفتح'),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  Future<void> addTask() async {
+    final task = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (_) => const AddTaskDialog(),
+    );
+    if (task != null) {
+      await run(() async {
+        await api.json('/me/tasks', body: task);
+        await refresh();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('ملفي'),
+      actions: [
+        if (account != null)
+          IconButton(
+            tooltip: 'تسجيل الخروج',
+            onPressed: busy
+                ? null
+                : () => run(() async {
+                    await api.logout();
+                    if (mounted) setState(clear);
+                  }),
+            icon: const Icon(Icons.logout),
+          ),
+      ],
+    ),
+    bottomNavigationBar: account == null
+        ? null
+        : NavigationBar(
+            selectedIndex: tab,
+            onDestinationSelected: (index) => setState(() => tab = index),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.medical_information_outlined),
+                label: 'السجل',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.description_outlined),
+                label: 'المستندات',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.qr_code),
+                label: 'الطوارئ',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.apartment),
+                label: 'العضوية',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.event_note_outlined),
+                label: 'المتابعات',
+              ),
+            ],
+          ),
+    body: SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (busy) const LinearProgressIndicator(),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          ...body().map(
+            (item) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: item,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class AddTaskDialog extends StatefulWidget {
+  const AddTaskDialog({super.key});
+  @override
+  State<AddTaskDialog> createState() => _AddTaskDialogState();
+}
+
+class _AddTaskDialogState extends State<AddTaskDialog> {
+  final title = TextEditingController();
+  String kind = 'APPOINTMENT';
+  DateTime? due;
+  @override
+  void dispose() {
+    title.dispose();
+    super.dispose();
+  }
+
+  Future<void> chooseDate() async {
+    final today = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      firstDate: DateTime(today.year, today.month, today.day),
+      lastDate: DateTime(today.year + 10),
+      initialDate: today,
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.now(),
+    );
+    if (time == null || !mounted) return;
+    setState(
+      () => due = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('إضافة متابعة'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: kind,
+          items: const [
+            DropdownMenuItem(value: 'APPOINTMENT', child: Text('موعد')),
+            DropdownMenuItem(value: 'FOLLOW_UP', child: Text('متابعة')),
+            DropdownMenuItem(value: 'DOCUMENT', child: Text('مستند مطلوب')),
+            DropdownMenuItem(value: 'OTHER', child: Text('مهمة شخصية')),
+          ],
+          onChanged: (value) => setState(() => kind = value!),
+        ),
+        TextField(
+          controller: title,
+          maxLength: 180,
+          decoration: const InputDecoration(labelText: 'عنوان المتابعة'),
+          onChanged: (_) => setState(() {}),
+        ),
+        OutlinedButton(
+          onPressed: chooseDate,
+          child: Text(
+            due?.toString().substring(0, 16) ?? 'اختيار اليوم والوقت',
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('رجوع'),
+      ),
+      FilledButton(
+        onPressed: due == null || title.text.trim().isEmpty
+            ? null
+            : () => Navigator.pop(context, {
+                'kind': kind,
+                'title': title.text.trim(),
+                'dueAt': due!.toUtc().toIso8601String(),
+              }),
+        child: const Text('حفظ'),
+      ),
+    ],
+  );
+}
+
+class EntryRow {
+  EntryRow(Map initial)
+    : title = TextEditingController(text: initial['title'] as String?),
+      values = {
+        for (final key in fields.keys)
+          key: TextEditingController(text: initial['details']?[key] as String?),
+      };
+  final TextEditingController title;
+  final TextEditingController date = TextEditingController();
+  final Map<String, TextEditingController> values;
+  void dispose() {
+    title.dispose();
+    date.dispose();
+    for (final input in values.values) {
+      input.dispose();
+    }
+  }
+}
+
+class EditEntries extends StatefulWidget {
+  const EditEntries({
+    super.key,
+    this.kind,
+    this.image,
+    this.extracted = const [],
+  });
+  final String? kind;
+  final Uint8List? image;
+  final List<dynamic> extracted;
+  @override
+  State<EditEntries> createState() => _EditEntriesState();
+}
+
+class _EditEntriesState extends State<EditEntries> {
+  final form = GlobalKey<FormState>();
+  late String kind = widget.kind ?? 'CONDITION';
+  late final rows = (widget.extracted.isEmpty ? [{}] : widget.extracted)
+      .map((entry) => EntryRow(entry as Map))
+      .toList();
+  bool checked = false;
+  List<String> get visibleFields => switch (kind) {
+    'MEDICATION' => ['dose', 'strength', 'frequency', 'duration', 'note'],
+    'LAB_RESULT' => ['value', 'unit', 'range', 'note'],
+    _ => ['note'],
+  };
+  @override
+  void dispose() {
+    for (final row in rows) {
+      row.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.image == null ? 'إضافة للسجل' : 'مراجعة المسودة'),
+    content: SizedBox(
+      width: 480,
+      child: Form(
+        key: form,
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            if (widget.image != null) ...[
+              InteractiveViewer(
+                child: Image.memory(
+                  widget.image!,
+                  height: 180,
+                  fit: BoxFit.contain,
+                ),
+              ),
+              const Text(
+                'راجع القراءة والوحدات على الصورة. الحقول غير المقروءة ممكن تسيبها فاضية.',
+              ),
+            ],
+            if (widget.kind == null)
+              DropdownButtonFormField<String>(
+                initialValue: kind,
+                items: kinds.entries
+                    .map(
+                      (e) =>
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                    )
+                    .toList(),
+                onChanged: (value) => setState(() => kind = value!),
+              ),
+            for (final row in rows) ...[
+              TextFormField(
+                controller: row.title,
+                maxLength: 180,
+                decoration: const InputDecoration(labelText: 'الاسم أو الوصف'),
+                validator: (value) =>
+                    value?.trim().isEmpty ?? true ? 'أدخل الاسم' : null,
+              ),
+              for (final key in visibleFields)
+                TextFormField(
+                  controller: row.values[key],
+                  maxLength: 500,
+                  decoration: InputDecoration(labelText: fields[key]),
+                ),
+              TextFormField(
+                controller: row.date,
+                decoration: const InputDecoration(
+                  labelText: 'التاريخ (YYYY-MM-DD)',
+                ),
+                validator: (value) =>
+                    (value?.isNotEmpty ?? false) &&
+                        !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value!)
+                    ? 'اكتب التاريخ بالصيغة الظاهرة'
+                    : null,
+              ),
+              const Divider(),
+            ],
+            if (widget.image != null) ...[
+              OutlinedButton(
+                onPressed: rows.length < 16
+                    ? () => setState(() => rows.add(EntryRow({})))
+                    : null,
+                child: const Text('إضافة بند'),
+              ),
+              if (rows.length > 1)
+                TextButton(
+                  onPressed: () => setState(() => rows.removeLast().dispose()),
+                  child: const Text('حذف آخر بند'),
+                ),
+              CheckboxListTile(
+                value: checked,
+                title: const Text('راجعت البنود على الصورة'),
+                onChanged: (value) => setState(() => checked = value!),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('رجوع'),
+      ),
+      if (widget.image != null)
+        TextButton(
+          onPressed: () => Navigator.pop(context, <Map<String, dynamic>>[]),
+          child: const Text('رفض المسودة'),
+        ),
+      FilledButton(
+        onPressed: widget.image != null && !checked
+            ? null
+            : () {
+                if (!form.currentState!.validate()) return;
+                Navigator.pop(
+                  context,
+                  rows
+                      .map(
+                        (row) => <String, dynamic>{
+                          'kind': kind,
+                          'title': row.title.text.trim(),
+                          if (row.date.text.isNotEmpty)
+                            'occurredOn': row.date.text,
+                          'details': {
+                            for (final field in visibleFields)
+                              if (row.values[field]!.text.trim().isNotEmpty)
+                                field: row.values[field]!.text.trim(),
+                          },
+                        },
+                      )
+                      .toList(),
+                );
+              },
+        child: Text(widget.image != null ? 'اعتماد في السجل' : 'حفظ'),
+      ),
+    ],
+  );
+}
+
+class ChooseSummary extends StatefulWidget {
+  const ChooseSummary({super.key, required this.entries, required this.active});
+  final List<dynamic> entries;
+  final bool active;
+  @override
+  State<ChooseSummary> createState() => _ChooseSummaryState();
+}
+
+class _ChooseSummaryState extends State<ChooseSummary> {
+  final name = TextEditingController();
+  final ids = <String>{};
+  bool consent = false, rotate = false;
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('ملخص الطوارئ'),
+    content: SizedBox(
+      width: 440,
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          const Text(
+            'البنود المختارة والجرعة المسجلة للدواء ممكن يشوفها أي شخص معاه الكود.',
+          ),
+          TextField(
+            controller: name,
+            maxLength: 120,
+            decoration: const InputDecoration(labelText: 'اسم للعرض (اختياري)'),
+          ),
+          if (widget.entries.isEmpty)
+            const Text('أضف حالة مرضية أو حساسية أو دواء إلى السجل.'),
+          for (final entry in widget.entries)
+            CheckboxListTile(
+              value: ids.contains(entry['id']),
+              title: Text(entry['title'] as String),
+              subtitle: Text(
+                [
+                  kinds[entry['kind']],
+                  if (entry['kind'] == 'MEDICATION') entry['details']?['dose'],
+                ].whereType<String>().join(' · '),
+              ),
+              onChanged: (value) => setState(() {
+                final id = entry['id'] as String;
+                if (value != true) {
+                  ids.remove(id);
+                } else if (ids.length < 20) {
+                  ids.add(id);
+                }
+              }),
+            ),
+          if (widget.active)
+            CheckboxListTile(
+              value: rotate,
+              title: const Text('استبدال الكود الحالي'),
+              onChanged: (value) => setState(() => rotate = value!),
+            ),
+          CheckboxListTile(
+            value: consent,
+            title: const Text('أوافق على مشاركة البنود المحددة'),
+            onChanged: (value) => setState(() => consent = value!),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('رجوع'),
+      ),
+      FilledButton(
+        onPressed: !consent || ids.isEmpty
+            ? null
+            : () => Navigator.pop(context, <String, dynamic>{
+                'ids': ids.toList(),
+                'name': name.text,
+                'consent': true,
+                'rotate': rotate,
+              }),
+        child: const Text('تحقق وانشر'),
+      ),
+    ],
+  );
+}
+
+class InvitationDialog extends StatefulWidget {
+  const InvitationDialog({super.key});
+  @override
+  State<InvitationDialog> createState() => _InvitationDialogState();
+}
+
+class _InvitationDialogState extends State<InvitationDialog> {
+  final input = TextEditingController();
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('دعوة الشركة'),
+    content: TextField(
+      controller: input,
+      textDirection: TextDirection.ltr,
+      maxLength: 43,
+      autocorrect: false,
+      onChanged: (_) => setState(() {}),
+      decoration: const InputDecoration(labelText: 'الكود من البريد'),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('رجوع'),
+      ),
+      FilledButton(
+        onPressed: RegExp(r'^[\w-]{43}$').hasMatch(input.text.trim())
+            ? () => Navigator.pop(context, input.text.trim())
+            : null,
+        child: const Text('قبول'),
+      ),
+    ],
+  );
+}

@@ -1,0 +1,1675 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import QRCode from "qrcode";
+import "./styles.css";
+import "./workspace.css";
+import {
+  Activity,
+  PersonalOverview,
+  SectionTitle,
+  Stat,
+  TaskCenter,
+  WorkspaceShell,
+} from "./workspace.jsx";
+
+const label = {
+  ALLERGY: "حساسية",
+  CONDITION: "حالة مرضية",
+  MEDICATION: "دواء",
+  LAB_RESULT: "نتيجة تحليل",
+  PRESCRIPTION: "روشتة",
+  LAB_REPORT: "تحليل",
+  QUEUED: "بانتظار المعالجة",
+  PROCESSING: "قيد القراءة",
+  REVIEW: "جاهز للمراجعة",
+  APPROVED: "معتمَد",
+  REJECTED: "مرفوض",
+  FAILED: "تعذّرت القراءة",
+  PENDING: "بانتظار التفعيل",
+  ACTIVE: "مفعّلة",
+  dose: "الجرعة",
+  strength: "التركيز",
+  frequency: "التكرار",
+  duration: "المدة",
+  value: "القيمة",
+  unit: "الوحدة",
+  range: "المدى المرجعي",
+  note: "ملاحظات",
+};
+const kinds = ["CONDITION", "ALLERGY", "MEDICATION", "LAB_RESULT"];
+const keys = {
+  MEDICATION: ["dose", "strength", "frequency", "duration", "note"],
+  LAB_RESULT: ["value", "unit", "range", "note"],
+};
+const day = (value, lang = "ar") =>
+  value
+    ? new Intl.DateTimeFormat(lang, {
+        dateStyle: "medium",
+        timeZone: "UTC",
+      }).format(new Date(value))
+    : "—";
+
+async function api(
+  path,
+  {
+    body,
+    type = "application/json",
+    method = body === undefined ? "GET" : "POST",
+  } = {},
+) {
+  const headers = { "X-Portal-Request": "1" };
+  if (body !== undefined) headers["Content-Type"] = type;
+  const response = await fetch(`/v1${path}`, {
+    method,
+    headers,
+    body:
+      type === "application/json" && body !== undefined
+        ? JSON.stringify(body)
+        : body,
+  });
+  const result = await response.json();
+  if (!response.ok)
+    throw Object.assign(new Error(result.message || "تعذّر إتمام الطلب"), {
+      status: response.status,
+    });
+  return result;
+}
+
+function Brand() {
+  return (
+    <a className="brand" href="/">
+      <span className="brand-mark" aria-hidden="true">
+        +
+      </span>
+      <strong>ملفي</strong>
+    </a>
+  );
+}
+function Empty({ children }) {
+  return <p className="empty">{children}</p>;
+}
+function ErrorText({ error }) {
+  return (
+    error && (
+      <p className="error" role="alert">
+        {error.status === 401
+          ? "انتهت الجلسة. سجّل دخولك مرة أخرى."
+          : error.message}
+      </p>
+    )
+  );
+}
+
+function CardSummary({ data, lang = "ar" }) {
+  const en = lang === "en";
+  const titles = en
+    ? {
+        ALLERGY: "Allergies",
+        CONDITION: "Relevant conditions",
+        MEDICATION: "Current medications",
+      }
+    : {
+        ALLERGY: "الحساسية",
+        CONDITION: "الحالات المرضية",
+        MEDICATION: "الأدوية الحالية",
+      };
+  return (
+    <div className="summary" dir={en ? "ltr" : "rtl"}>
+      {data.name && <h2>{data.name}</h2>}
+      {Object.entries(titles).map(([kind, title]) => {
+        const entries = data.entries.filter((item) => item.kind === kind);
+        return (
+          <section key={kind}>
+            <h3>{title}</h3>
+            {entries.length ? (
+              <ul>
+                {entries.map((entry, i) => (
+                  <li key={`${kind}-${i}`}>
+                    <strong>{entry.title}</strong>
+                    {entry.dose && <span> · {entry.dose}</span>}
+                    <small>
+                      {entry.source === "SELF_REPORTED"
+                        ? en
+                          ? "Self-reported"
+                          : "أضافها صاحب الملف"
+                        : en
+                          ? "Reviewed by the record owner"
+                          : "راجعها صاحب الملف"}{" "}
+                      · {day(entry.reviewedAt, lang)}
+                    </small>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>
+                {en ? "No information shared" : "لم تُشارك معلومات في هذا القسم"}
+              </p>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function EmergencyPage() {
+  const [lang, language] = useState("ar");
+  const [state, setState] = useState(null);
+  const en = lang === "en";
+  useEffect(() => {
+    const tag = document.createElement("meta");
+    tag.name = "robots";
+    tag.content = "noindex, nofollow, noarchive";
+    document.head.append(tag);
+    const token = location.hash.slice(1);
+    if (!/^[\w-]{43}$/.test(token)) {
+      setState(false);
+      return;
+    }
+    api("/emergency/lookup", { body: { token } })
+      .then(setState)
+      .catch(() => setState(false));
+  }, []);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = en ? "ltr" : "rtl";
+  }, [lang]);
+  return (
+    <main className="emergency-page">
+      <header>
+        <Brand />
+        <button className="ghost" onClick={() => language(en ? "ar" : "en")}>
+          {en ? "العربية" : "English"}
+        </button>
+      </header>
+      <article className="panel">
+        <p className="eyebrow">{en ? "Medical portal" : "بوابة الملف الطبي"}</p>
+        <h1>{en ? "Emergency summary" : "ملخص الطوارئ"}</h1>
+        {state ? (
+          <>
+            <p className="muted">
+              {en ? "Published" : "آخر نشر"} · {day(state.publishedAt, lang)}
+            </p>
+            <CardSummary data={state.summary} lang={lang} />
+          </>
+        ) : (
+          <p role="status">
+            {state === null
+              ? en
+                ? "Loading summary…"
+                : "جاري تحميل الملخص…"
+              : en
+                ? "This card is unavailable."
+                : "هذه البطاقة غير متاحة."}
+          </p>
+        )}
+      </article>
+    </main>
+  );
+}
+
+function SignIn({ error }) {
+  return (
+    <div className="portal-landing">
+      <header className="landing-header">
+        <Brand />
+        <nav aria-label="البوابة">
+          <a href="#personal">للأفراد</a>
+          <a href="#companies">للشركات</a>
+          <a className="landing-login" href="/v1/auth/login?mode=individual">
+            تسجيل الدخول
+          </a>
+        </nav>
+      </header>
+      <main className="landing-main">
+        <section className="landing-intro">
+          <div>
+            <h1>
+              سجلك الطبي،
+              <br />
+              من أول زيارة.
+            </h1>
+            <p>
+              رتّب الروشتات والتحاليل، تابع مواعيدك، وخلّي ملخص الطوارئ في متناولك
+              وقت الحاجة.
+            </p>
+            <div className="actions">
+              <a
+                className="button landing-primary"
+                href="/v1/auth/login?mode=individual"
+              >
+                دخول الأفراد
+              </a>
+              <a
+                className="button landing-login"
+                href="/v1/auth/login?mode=company"
+              >
+                دخول الشركات
+              </a>
+            </div>
+            <ErrorText error={error} />
+          </div>
+          <div
+            className="landing-index"
+            aria-label="الصفحات المتاحة في البوابة"
+          >
+            <span className="landing-index-heading">
+              <span aria-hidden="true">✚</span> جوّه ملفي
+            </span>
+            <a href="#personal">
+              <span className="landing-icon" aria-hidden="true">
+                ▤
+              </span>
+              <span>
+                <strong>السجل والمستندات</strong>
+                <small>حالات وأدوية وتحاليل</small>
+              </span>
+            </a>
+            <a href="#personal">
+              <span className="landing-icon" aria-hidden="true">
+                ◷
+              </span>
+              <span>
+                <strong>المواعيد والمتابعات</strong>
+                <small>قائمة شخصية حسب الموعد</small>
+              </span>
+            </a>
+            <a href="#emergency-card">
+              <span className="landing-icon" aria-hidden="true">
+                ◇
+              </span>
+              <span>
+                <strong>بطاقة الطوارئ</strong>
+                <small>ملخص تختار بياناته بنفسك</small>
+              </span>
+            </a>
+          </div>
+        </section>
+        <section className="landing-detail" id="personal">
+          <div>
+            <h2>الملف الطبي للأفراد</h2>
+            <p>ابحث في تاريخك الطبي وراجع البيانات المقروءة من المستندات.</p>
+          </div>
+          <div className="landing-feature-grid">
+            <article>
+              <h3>السجل الطبي</h3>
+              <p>ابحث بالاسم وصفّي السجل حسب نوع البند.</p>
+            </article>
+            <article>
+              <h3>مركز المستندات</h3>
+              <p>ارفع صورة وراجع المسودة بجانب المستند.</p>
+            </article>
+            <article id="emergency-card">
+              <h3>بطاقة الطوارئ</h3>
+              <p>اختار الملخص، اطبع الكود، أو أوقف الرابط من حسابك.</p>
+            </article>
+          </div>
+        </section>
+        <section className="landing-detail landing-company" id="companies">
+          <div>
+            <h2>مساحة مستقلة لكل شركة</h2>
+            <p>
+              مديرو الشركة يديروا العضويات والدعوات، ويضبطوا اسم البوابة ولونها
+              وطريقة التواصل مع الدعم.
+            </p>
+          </div>
+          <a
+            className="button landing-login"
+            href="/v1/auth/login?mode=company"
+          >
+            دخول الشركات
+          </a>
+        </section>
+      </main>
+      <footer className="landing-footer">
+        <Brand />
+        <a href="/v1/auth/login?mode=operations">دخول إدارة المنصة</a>
+      </footer>
+    </div>
+  );
+}
+
+function EntryForm({
+  initial = {},
+  onlyKind,
+  onSave,
+  caption = "حفظ في السجل",
+}) {
+  const [kind, setKind] = useState(onlyKind ?? initial.kind ?? "CONDITION");
+  return (
+    <form
+      className="form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const values = new FormData(event.currentTarget);
+        const details = Object.fromEntries(
+          (keys[kind] ?? ["note"]).map((key) => [
+            key,
+            String(values.get(key) ?? "").trim() || null,
+          ]),
+        );
+        onSave({
+          kind,
+          title: values.get("title"),
+          details,
+          occurredOn: values.get("date") || undefined,
+        });
+      }}
+    >
+      {!onlyKind && (
+        <label>
+          النوع
+          <select
+            value={kind}
+            onChange={(event) => setKind(event.target.value)}
+          >
+            {kinds.map((key) => (
+              <option value={key} key={key}>
+                {label[key]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        الاسم أو الوصف
+        <input
+          name="title"
+          defaultValue={initial.title ?? ""}
+          required
+          maxLength={180}
+        />
+      </label>
+      <div className="fields">
+        {(keys[kind] ?? ["note"]).map((key) => (
+          <label key={key}>
+            {label[key]}
+            <input
+              name={key}
+              defaultValue={initial.details?.[key] ?? ""}
+              maxLength={500}
+            />
+          </label>
+        ))}
+      </div>
+      <label>
+        تاريخ المستند أو الواقعة
+        <input type="date" name="date" />
+      </label>
+      <button>{caption}</button>
+    </form>
+  );
+}
+
+function Review({ doc, run, onClose }) {
+  const kind = doc.kind === "PRESCRIPTION" ? "MEDICATION" : "LAB_RESULT";
+  const [rows, setRows] = useState(
+    doc.draft?.rows?.length ? doc.draft.rows : [{}],
+  );
+  const [reviewed, setReviewed] = useState(false);
+  return (
+    <section className="panel">
+      <header className="section-head">
+        <h2>راجع {label[doc.kind]}</h2>
+        <button className="ghost" onClick={onClose}>
+          إغلاق
+        </button>
+      </header>
+      <div className="review-grid">
+        <img
+          className="source"
+          src={`/v1/me/documents/${doc.id}/image`}
+          alt="صورة المستند المرفوع"
+        />
+        <div>
+          <p className="muted">
+            راجع كل قيمة ووحدة على الصورة قبل الاعتماد. الحقول الفارغة تحتاج
+            مراجعة.
+          </p>
+          <form
+            className="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              const corrected = rows.map((_, i) => ({
+                kind,
+                title: data.get(`title-${i}`),
+                occurredOn: data.get(`date-${i}`) || undefined,
+                details: Object.fromEntries(
+                  keys[kind].map((key) => [
+                    key,
+                    String(data.get(`${key}-${i}`) ?? "").trim() || null,
+                  ]),
+                ),
+              }));
+              run(async () => {
+                await api(`/me/extractions/${doc.id}/approve`, {
+                  body: { version: doc.version, rows: corrected },
+                });
+                onClose();
+              });
+            }}
+          >
+            {rows.map((row, i) => (
+              <fieldset key={i}>
+                <legend>
+                  {label[kind]} {i + 1}
+                </legend>
+                <label>
+                  الاسم
+                  <input
+                    name={`title-${i}`}
+                    required
+                    maxLength={180}
+                    defaultValue={row.title ?? ""}
+                  />
+                </label>
+                <div className="fields">
+                  {keys[kind].map((key) => (
+                    <label key={key}>
+                      {label[key]}
+                      <input
+                        name={`${key}-${i}`}
+                        maxLength={500}
+                        defaultValue={row.details?.[key] ?? ""}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <label>
+                  التاريخ
+                  <input name={`date-${i}`} type="date" />
+                </label>
+              </fieldset>
+            ))}
+            <div className="actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={rows.length >= 16}
+                onClick={() => setRows([...rows, {}])}
+              >
+                إضافة بند
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={rows.length <= 1}
+                onClick={() => setRows(rows.slice(0, -1))}
+              >
+                حذف آخر بند
+              </button>
+            </div>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={reviewed}
+                onChange={(e) => setReviewed(e.target.checked)}
+              />{" "}
+              راجعت البنود على المصدر
+            </label>
+            <div className="actions">
+              <button disabled={!reviewed}>اعتماد في السجل</button>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() =>
+                  run(async () => {
+                    await api(`/me/extractions/${doc.id}/reject`, {
+                      body: { version: doc.version },
+                    });
+                    onClose();
+                  })
+                }
+              >
+                رفض المسودة
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function EmergencySettings({ card, entries, run }) {
+  const [chosen, setChosen] = useState([]);
+  const [name, setName] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [qr, setQr] = useState("");
+  useEffect(() => {
+    let active = true;
+    setQr("");
+    if (card?.url)
+      QRCode.toDataURL(card.url, {
+        width: 340,
+        margin: 4,
+        errorCorrectionLevel: "M",
+      })
+        .then((url) => {
+          if (active) setQr(url);
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [card?.url]);
+  const eligible = entries.filter((row) => row.kind !== "LAB_RESULT");
+  const selected = eligible.filter((row) => chosen.includes(row.id));
+  function publish(rotate = false) {
+    run(() =>
+      api("/me/emergency", { body: { ids: chosen, name, consent, rotate } }),
+    );
+  }
+  return (
+    <div className="two-col">
+      <section className="panel">
+        <h2>بيانات المشاركة</h2>
+        <p className="muted">
+          أي شخص معاه نسخة من الكود يقدر يفتح الملخص. اختار بس البنود اللي عاوز
+          تشاركها.
+        </p>
+        <div className="form">
+          <label>
+            اسم للعرض (اختياري)
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={120}
+            />
+          </label>
+          {!eligible.length && (
+            <Empty>أضف حساسية أو حالة أو دواء في السجل الأول.</Empty>
+          )}
+          {eligible.map((entry) => (
+            <label key={entry.id} className="check">
+              <input
+                type="checkbox"
+                checked={chosen.includes(entry.id)}
+                disabled={chosen.length === 20 && !chosen.includes(entry.id)}
+                onChange={(event) =>
+                  setChosen(
+                    event.target.checked
+                      ? [...chosen, entry.id]
+                      : chosen.filter((id) => id !== entry.id),
+                  )
+                }
+              />{" "}
+              {label[entry.kind]} · {entry.title}
+            </label>
+          ))}
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+            />{" "}
+            أوافق على إتاحة البنود المحددة عبر رابط البطاقة
+          </label>
+          <div className="actions">
+            <button
+              className="secondary"
+              disabled={!chosen.length}
+              onClick={() => setPreview(!preview)}
+            >
+              {preview ? "إخفاء المعاينة" : "معاينة الملخص"}
+            </button>
+            <button
+              disabled={!consent || !chosen.length}
+              onClick={() => publish()}
+            >
+              {card?.active ? "تحديث الملخص" : "تفعيل البطاقة"}
+            </button>
+          </div>
+          {preview && (
+            <CardSummary
+              data={{
+                name,
+                entries: selected.map((entry) => ({
+                  ...entry,
+                  dose: entry.details?.dose,
+                  reviewedAt: entry.createdAt,
+                  source: entry.documentId
+                    ? "DOCUMENT_REVIEW"
+                    : "SELF_REPORTED",
+                })),
+              }}
+            />
+          )}
+          <a className="quiet" href="/v1/auth/login?mode=individual&stepup=1">
+            إعادة التحقق عند طلب المصادقة
+          </a>
+        </div>
+      </section>
+      <section className="panel">
+        <header className="section-head">
+          <h2>بطاقة الطوارئ</h2>
+          <span className={`badge ${card?.active ? "active" : ""}`}>
+            {card?.active ? "مفعّلة" : "غير مفعّلة"}
+          </span>
+        </header>
+        {card?.active && qr ? (
+          <>
+            <div className="print-card">
+              <strong>ملفي · بطاقة طوارئ</strong>
+              <img src={qr} alt="رمز QR لملخص الطوارئ" />
+              <p>امسح الكود بكاميرا الموبايل</p>
+            </div>
+            <p className="muted">آخر نشر · {day(card.publishedAt)}</p>
+            <CardSummary data={card.summary} />
+            <div className="actions">
+              <button onClick={() => window.print()}>طباعة أو حفظ PDF</button>
+              <button
+                className="secondary"
+                disabled={!consent || !chosen.length}
+                onClick={() => publish(true)}
+              >
+                استبدال الكود
+              </button>
+              <button
+                className="ghost danger"
+                onClick={() => {
+                  if (window.confirm("إيقاف الرابط لكل النسخ المطبوعة؟"))
+                    run(() => api("/me/emergency/revoke", { body: {} }));
+                }}
+              >
+                إيقاف المشاركة
+              </button>
+            </div>
+          </>
+        ) : (
+          <Empty>البطاقة تظهر هنا بعد نشر ملخص الطوارئ.</Empty>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Company({
+  mode,
+  run,
+  requests,
+  companies,
+  queue,
+  page,
+  navigate,
+  saving,
+}) {
+  const [selected, setSelected] = useState("");
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [query, setQuery] = useState("");
+  const [state, setState] = useState("all");
+  const company =
+    companies.find((item) => item.companyId === selected) ?? companies[0];
+  const base = company && "/companies/" + company.companyId;
+  const scoped = data?.base === base ? data : null;
+
+  async function load(path) {
+    const [overview, members, invites] = await Promise.all([
+      api(path + "/overview"),
+      api(path + "/memberships"),
+      api(path + "/invitations"),
+    ]);
+    return { base: path, overview, members, invites };
+  }
+
+  useEffect(() => {
+    let active = true;
+    setData(null);
+    setError(null);
+    setQuery("");
+    setState("all");
+    if (base)
+      load(base)
+        .then((value) => {
+          if (active) setData(value);
+        })
+        .catch((issue) => {
+          if (active) setError(issue);
+        });
+    return () => {
+      active = false;
+    };
+  }, [base]);
+  useEffect(() => {
+    setQuery("");
+    setState("all");
+  }, [page]);
+
+  if (mode === "operations")
+    return (
+      <>
+        <SectionTitle
+          title="طلبات الشركات"
+          detail="تفعيل الشركات وإعادة إرسال دعوة المسؤول عند الحاجة."
+        />
+        <div className="stat-grid company-stats">
+          <Stat
+            icon="▣"
+            label="طلبات تفعيل"
+            value={queue.filter((item) => item.status === "PENDING").length}
+          />
+          <Stat
+            icon="✉"
+            tone="amber"
+            label="بانتظار مسؤول"
+            value={queue.filter((item) => item.status === "ACTIVE").length}
+          />
+        </div>
+        <section className="panel company-panel">
+          <h2>قائمة الطلبات</h2>
+          {!queue.length && <Empty>مفيش طلبات معلّقة.</Empty>}
+          {queue.map((item) => (
+            <div className="record" key={item.id}>
+              <div>
+                <strong>{item.name}</strong>
+                <small>{day(item.createdAt)}</small>
+              </div>
+              <button
+                disabled={saving}
+                onClick={() =>
+                  run(() =>
+                    api("/operations/companies/" + item.id + "/activate", {
+                      body: {},
+                    }),
+                  )
+                }
+              >
+                {item.status === "ACTIVE"
+                  ? "إعادة إرسال دعوة الإدارة"
+                  : "تفعيل وإرسال دعوة"}
+              </button>
+            </div>
+          ))}
+        </section>
+      </>
+    );
+
+  if (page === "membership" || !base)
+    return (
+      <>
+        <SectionTitle
+          title="طلبات تسجيل الشركات"
+          detail="تابع طلب التفعيل واقبل دعوة إدارة الشركة."
+        />
+        <div className="overview-columns">
+          <section className="panel">
+            <h2>الشركات اللي قدمت طلبات لها</h2>
+            {!requests.length && <Empty>مفيش طلبات تسجيل حتى الآن.</Empty>}
+            {requests.map((item) => (
+              <div className="record" key={item.id}>
+                <strong>{item.name}</strong>
+                <span className="badge">{label[item.status]}</span>
+              </div>
+            ))}
+            <h3>قبول دعوة الإدارة</h3>
+            <InviteForm run={run} />
+          </section>
+          <section className="panel">
+            <h2>طلب تسجيل شركة</h2>
+            <form
+              className="form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = event.currentTarget;
+                run(async () => {
+                  await api("/company-requests", {
+                    body: { name: new FormData(form).get("name") },
+                  });
+                  form.reset();
+                });
+              }}
+            >
+              <label>
+                اسم الشركة
+                <input name="name" required minLength={2} maxLength={120} />
+              </label>
+              <button disabled={saving}>إرسال طلب التفعيل</button>
+            </form>
+          </section>
+        </div>
+      </>
+    );
+
+  const title = {
+    overview: "لوحة الشركة",
+    members: "دليل الأعضاء",
+    invitations: "إدارة الدعوات",
+    settings: "إعدادات بوابة الشركة",
+  }[page];
+  const shown = scoped?.overview;
+  const filter = (email) =>
+    email.toLowerCase().includes(query.trim().toLowerCase());
+  const inviteState = (item) =>
+    item.consumedAt
+      ? "accepted"
+      : item.revokedAt
+        ? "replaced"
+        : new Date(item.expiresAt) <= new Date()
+          ? "expired"
+          : "pending";
+  const inviteLabels = {
+    pending: "قيد الانتظار",
+    accepted: "مقبولة",
+    replaced: "مستبدلة",
+    expired: "منتهية",
+  };
+
+  return (
+    <>
+      <SectionTitle
+        title={title}
+        detail={
+          shown?.company.portalLabel ||
+          shown?.company.name ||
+          company.company.name
+        }
+        action={
+          page === "overview" ? (
+            <button onClick={() => navigate("invitations")}>إرسال دعوة</button>
+          ) : undefined
+        }
+      />
+      <div className="company-toolbar">
+        <label>
+          الشركة
+          <select
+            value={company.companyId}
+            disabled={saving}
+            onChange={(event) => setSelected(event.target.value)}
+          >
+            {companies.map((item) => (
+              <option key={item.companyId} value={item.companyId}>
+                {item.company.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <ErrorText error={error} />
+      {!scoped ? (
+        !error && (
+          <section className="panel">
+            <Empty>جاري تحميل بيانات الشركة…</Empty>
+          </section>
+        )
+      ) : (
+        <>
+          {page === "overview" && (
+            <div className="portal-overview">
+              <div className="stat-grid company-stats">
+                <Stat
+                  icon="◇"
+                  label="أعضاء نشطون"
+                  value={shown.active}
+                  onClick={() => navigate("members")}
+                />
+                <Stat
+                  icon="✉"
+                  tone="amber"
+                  label="دعوات معلّقة"
+                  value={shown.pending}
+                  onClick={() => navigate("invitations")}
+                />
+                <Stat
+                  icon="○"
+                  tone="blue"
+                  label="عضويات منتهية"
+                  value={shown.ended}
+                  onClick={() => navigate("members")}
+                />
+              </div>
+              <div className="overview-columns">
+                <Activity items={shown.activity} title="آخر عمليات الشركة" />
+                <section className="panel">
+                  <h2>بيانات البوابة</h2>
+                  <p>{shown.company.portalLabel || shown.company.name}</p>
+                  {shown.company.supportEmail && (
+                    <p dir="ltr">{shown.company.supportEmail}</p>
+                  )}
+                  <button
+                    className="secondary company-panel"
+                    onClick={() => navigate("settings")}
+                  >
+                    تعديل الإعدادات
+                  </button>
+                </section>
+              </div>
+            </div>
+          )}
+          {page === "members" && (
+            <section className="panel">
+              <h2>الأعضاء</h2>
+              <div className="filter-form">
+                <label>
+                  البحث بالبريد
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </label>
+                <label>
+                  حالة العضوية
+                  <select
+                    value={state}
+                    onChange={(event) => setState(event.target.value)}
+                  >
+                    <option value="all">الكل</option>
+                    <option value="active">نشطة</option>
+                    <option value="ended">منتهية</option>
+                  </select>
+                </label>
+              </div>
+              {scoped.members
+                .filter(
+                  (item) =>
+                    filter(item.user.email) &&
+                    (state === "all" ||
+                      (state === "ended") === Boolean(item.endedAt)),
+                )
+                .map((item) => (
+                  <div className="record" key={item.id}>
+                    <div>
+                      <strong dir="ltr">{item.user.email}</strong>
+                      <small>
+                        {item.endedAt ? "عضوية منتهية" : "عضوية نشطة"} ·{" "}
+                        {day(item.joinedAt)}
+                      </small>
+                    </div>
+                    {!item.endedAt && (
+                      <button
+                        disabled={saving}
+                        className="ghost danger"
+                        onClick={() => {
+                          if (window.confirm("إنهاء العضوية؟"))
+                            run(async () => {
+                              await api(
+                                base + "/memberships/" + item.id + "/end",
+                                { body: {} },
+                              );
+                              setData(await load(base));
+                            });
+                        }}
+                      >
+                        إنهاء
+                      </button>
+                    )}
+                  </div>
+                ))}
+              {!scoped.members.some(
+                (item) =>
+                  filter(item.user.email) &&
+                  (state === "all" ||
+                    (state === "ended") === Boolean(item.endedAt)),
+              ) && <Empty>مفيش أعضاء مطابقين للفلاتر.</Empty>}
+            </section>
+          )}
+          {page === "invitations" && (
+            <div className="overview-columns">
+              <section className="panel">
+                <h2>متابعة الدعوات</h2>
+                <div className="filter-form">
+                  <label>
+                    البحث بالبريد
+                    <input
+                      type="search"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    حالة الدعوة
+                    <select
+                      value={state}
+                      onChange={(event) => setState(event.target.value)}
+                    >
+                      <option value="all">الكل</option>
+                      {Object.entries(inviteLabels).map(([key, value]) => (
+                        <option key={key} value={key}>
+                          {value}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {scoped.invites
+                  .filter(
+                    (item) =>
+                      filter(item.email) &&
+                      (state === "all" || state === inviteState(item)),
+                  )
+                  .map((item) => (
+                    <div className="record" key={item.id}>
+                      <div>
+                        <strong dir="ltr">{item.email}</strong>
+                        <small>تنتهي · {day(item.expiresAt)}</small>
+                      </div>
+                      <span className="badge">
+                        {inviteLabels[inviteState(item)]}
+                      </span>
+                    </div>
+                  ))}
+                {!scoped.invites.some(
+                  (item) =>
+                    filter(item.email) &&
+                    (state === "all" || state === inviteState(item)),
+                ) && <Empty>مفيش دعوات مطابقة للفلاتر.</Empty>}
+              </section>
+              <section className="panel">
+                <h2>دعوة عضو</h2>
+                <form
+                  className="form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const form = event.currentTarget;
+                    run(async () => {
+                      await api(base + "/invitations", {
+                        body: { email: new FormData(form).get("email") },
+                      });
+                      form.reset();
+                      setData(await load(base));
+                    });
+                  }}
+                >
+                  <label>
+                    بريد العضو
+                    <input name="email" type="email" required />
+                  </label>
+                  <button disabled={saving}>إرسال دعوة</button>
+                </form>
+              </section>
+            </div>
+          )}
+          {page === "settings" && (
+            <section className="panel company-settings" key={base}>
+              <h2>هوية مساحة الشركة</h2>
+              <p className="muted">
+                الاسم ولون الهوية وبريد الدعم يظهروا للأعضاء النشطين في مساحة
+                الشركة.
+              </p>
+              <form
+                className="form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const values = new FormData(event.currentTarget);
+                  const body = Object.fromEntries(
+                    [...values].filter(([, value]) => String(value).trim()),
+                  );
+                  run(async () => {
+                    await api(base + "/settings", { body });
+                    setData(await load(base));
+                  });
+                }}
+              >
+                <label>
+                  اسم العرض
+                  <input
+                    name="portalLabel"
+                    defaultValue={shown.company.portalLabel ?? ""}
+                    maxLength={100}
+                    placeholder={shown.company.name}
+                  />
+                </label>
+                <label>
+                  بريد الدعم
+                  <input
+                    name="supportEmail"
+                    type="email"
+                    defaultValue={shown.company.supportEmail ?? ""}
+                  />
+                </label>
+                <label>
+                  لون الهوية
+                  <input
+                    name="accentColor"
+                    type="color"
+                    defaultValue={shown.company.accentColor ?? "#117861"}
+                  />
+                </label>
+                <button disabled={saving}>حفظ الإعدادات</button>
+                <a className="quiet" href="/v1/auth/login?mode=company">
+                  إعادة التحقق من الحساب
+                </a>
+              </form>
+            </section>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function InviteForm({ run }) {
+  return (
+    <form
+      className="form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        run(async () => {
+          await api("/invitations/accept", {
+            body: { token: String(new FormData(form).get("token")).trim() },
+          });
+          form.reset();
+        });
+      }}
+    >
+      <label>
+        كود الدعوة من البريد
+        <input
+          name="token"
+          required
+          minLength={43}
+          maxLength={43}
+          dir="ltr"
+          autoComplete="off"
+        />
+      </label>
+      <button className="secondary">قبول الدعوة</button>
+    </form>
+  );
+}
+
+function Portal() {
+  const requested = new URLSearchParams(location.search).get("workspace");
+  const mode =
+    requested === "company" || requested === "operations"
+      ? requested
+      : "individual";
+  const [page, setPage] = useState("overview");
+  const [user, setUser] = useState(undefined);
+  const [entries, setEntries] = useState([]);
+  const [next, setNext] = useState(null);
+  const [filtered, setFiltered] = useState(null);
+  const filterForm = useRef(null);
+  const [searchFocus, setSearchFocus] = useState(false);
+  const [criteria, setCriteria] = useState(null);
+  const [docFilter, setDocFilter] = useState("all");
+  const [stats, setStats] = useState({});
+  const [activity, setActivity] = useState([]);
+  const [tasks, setTasks] = useState({ open: [], completed: [] });
+  const [documents, setDocuments] = useState([]);
+  const [card, setCard] = useState(null);
+  const [companies, setCompanies] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [queue, setQueue] = useState([]);
+  const [review, setReview] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState(null);
+  const filterPath = (filter, cursor) =>
+    `/me/medical-entries?${new URLSearchParams({ ...filter, ...(cursor ? { after: cursor } : {}) })}`;
+  const navigate = (target) => {
+    setPage(target);
+    setReview(null);
+    setNote("");
+  };
+  const startSearch = () => {
+    navigate("timeline");
+    setSearchFocus(true);
+  };
+  useEffect(() => {
+    if (mode !== "individual" || !user) return;
+    const shortcut = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        startSearch();
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [mode, user]);
+  useEffect(() => {
+    if (searchFocus && page === "timeline") {
+      filterForm.current?.elements.namedItem("q")?.focus();
+      setSearchFocus(false);
+    }
+  }, [searchFocus, page]);
+  async function refresh() {
+    if (mode === "company") {
+      const [workspace, all] = await Promise.all([
+        api("/company-workspace"),
+        api("/company-requests"),
+      ]);
+      setCompanies(workspace);
+      setRequests(all);
+    } else if (mode === "operations")
+      setQueue(await api("/operations/company-requests"));
+    else {
+      const [timeline, docs, emergency, overview, reminders, events] =
+        await Promise.all([
+          api("/me/medical-entries"),
+          api("/me/documents"),
+          api("/me/emergency"),
+          api("/me/overview"),
+          api("/me/tasks"),
+          api("/me/activity"),
+        ]);
+      setEntries(timeline.items);
+      setNext(timeline.next);
+      setDocuments(docs);
+      setCard(emergency);
+      setStats(overview);
+      setTasks(reminders);
+      setActivity(events);
+      if (criteria) setFiltered(await api(filterPath(criteria)));
+    }
+  }
+  useEffect(() => {
+    api("/me")
+      .catch(async (e) => {
+        if (e.status !== 403) throw e;
+        await api("/individuals/register", { body: {} });
+        return api("/me");
+      })
+      .then((account) => {
+        setUser(account);
+        return refresh();
+      })
+      .catch((e) => {
+        if (e.status === 401) setUser(null);
+        else {
+          setUser((prev) => prev ?? null);
+          setError(e);
+        }
+      });
+  }, []);
+  const pending = documents.some(
+    (doc) => doc.status === "QUEUED" || doc.status === "PROCESSING",
+  );
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setInterval(
+      () =>
+        Promise.all([api("/me/documents"), api("/me/overview")])
+          .then(([docs, summary]) => {
+            setDocuments(docs);
+            setStats(summary);
+          })
+          .catch(() => clearInterval(timer)),
+      2500,
+    );
+    return () => clearInterval(timer);
+  }, [pending]);
+  async function run(action) {
+    if (saving) return;
+    setSaving(true);
+    setNote("");
+    setError(null);
+    try {
+      await action();
+      await refresh();
+      setNote("تم الحفظ.");
+    } catch (e) {
+      setError(e);
+    } finally {
+      setSaving(false);
+    }
+  }
+  if (user === undefined)
+    return (
+      <main className="emergency-page">
+        <Brand />
+        <Empty>جاري تحميل الحساب…</Empty>
+      </main>
+    );
+  if (!user) return <SignIn error={error} />;
+  const displayed = filtered?.items ?? entries;
+  const timelineCursor = filtered ? filtered.next : next;
+  const visibleDocuments = documents.filter(
+    (doc) =>
+      docFilter === "all" ||
+      (docFilter === "pending"
+        ? ["QUEUED", "PROCESSING"].includes(doc.status)
+        : doc.status === docFilter),
+  );
+  return (
+    <WorkspaceShell
+      mode={mode}
+      page={page}
+      navigate={navigate}
+      user={user}
+      alerts={stats.documents?.REVIEW ?? 0}
+      onUpload={() => navigate("documents")}
+      onSearch={startSearch}
+      onLogout={() =>
+        api("/auth/logout", { body: {} })
+          .then(() => location.assign("/"))
+          .catch(setError)
+      }
+    >
+      <ErrorText error={error} />
+      <p className="notice" role="status">
+        {saving ? "جاري الحفظ…" : note}
+      </p>
+      {mode !== "individual" ? (
+        <Company
+          mode={mode}
+          run={run}
+          requests={requests}
+          companies={companies}
+          queue={queue}
+          page={page}
+          navigate={navigate}
+          saving={saving}
+        />
+      ) : (
+        <>
+          {page === "overview" && (
+            <PersonalOverview
+              stats={stats}
+              entries={entries}
+              tasks={tasks.open}
+              card={card}
+              navigate={navigate}
+              labels={label}
+            />
+          )}
+          {page === "activity" && (
+            <>
+              <SectionTitle
+                title="سجل النشاط"
+                detail="آخر العمليات على حسابك، بما فيها فتح ملخص الطوارئ."
+              />
+              <Activity items={activity} />
+            </>
+          )}
+          {page === "tasks" && (
+            <TaskCenter
+              tasks={tasks}
+              create={(body, reset) =>
+                run(async () => {
+                  await api("/me/tasks", { body });
+                  reset();
+                })
+              }
+              change={(id, completed) =>
+                run(() => api(`/me/tasks/${id}/state`, { body: { completed } }))
+              }
+            />
+          )}
+          {page === "timeline" && (
+            <>
+              <SectionTitle
+                title="السجل الطبي"
+                detail="ابحث في تاريخك أو اعرض نوعًا محددًا من البنود."
+              />
+              <div className="two-col">
+                <section className="panel">
+                  <h2>التاريخ المرضي</h2>
+                  <form
+                    ref={filterForm}
+                    className="filter-form"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      const values = new FormData(event.currentTarget);
+                      const filter = Object.fromEntries(
+                        [...values].filter(([, value]) => String(value).trim()),
+                      );
+                      try {
+                        setFiltered(await api(filterPath(filter)));
+                        setCriteria(filter);
+                      } catch (issue) {
+                        setError(issue);
+                      }
+                    }}
+                  >
+                    <label>
+                      بحث في العنوان
+                      <input
+                        name="q"
+                        maxLength={120}
+                        placeholder="اسم دواء أو حالة"
+                        type="search"
+                      />
+                    </label>
+                    <label>
+                      نوع البند
+                      <select name="kind">
+                        <option value="">الكل</option>
+                        {kinds.map((kind) => (
+                          <option key={kind} value={kind}>
+                            {label[kind]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button>بحث</button>
+                  </form>
+                  {filtered && (
+                    <button
+                      className="ghost"
+                      onClick={() => {
+                        filterForm.current?.reset();
+                        setFiltered(null);
+                        setCriteria(null);
+                      }}
+                    >
+                      مسح الفلتر
+                    </button>
+                  )}
+                  {!displayed.length && (
+                    <Empty>
+                      {filtered
+                        ? "مفيش نتائج مطابقة للبحث."
+                        : "لسه ما أضفتش أي بنود للسجل."}
+                    </Empty>
+                  )}
+                  {displayed.map((entry) => (
+                    <div className="record" key={entry.id}>
+                      <div>
+                        <small>
+                          {label[entry.kind]} ·{" "}
+                          {entry.documentId ? "من مستند راجعته" : "إدخال يدوي"}
+                        </small>
+                        <strong>{entry.title}</strong>
+                        <small>
+                          {Object.entries(entry.details ?? {})
+                            .filter(([, value]) => value)
+                            .map(([key, value]) => `${label[key]}: ${value}`)
+                            .join(" · ")}
+                        </small>
+                      </div>
+                      <time>{day(entry.occurredOn ?? entry.createdAt)}</time>
+                    </div>
+                  ))}
+                  {timelineCursor && (
+                    <button
+                      className="secondary"
+                      onClick={() =>
+                        api(filterPath(criteria ?? {}, timelineCursor))
+                          .then((result) => {
+                            if (filtered)
+                              setFiltered({
+                                items: [...displayed, ...result.items],
+                                next: result.next,
+                              });
+                            else {
+                              setEntries([...entries, ...result.items]);
+                              setNext(result.next);
+                            }
+                          })
+                          .catch(setError)
+                      }
+                    >
+                      عرض المزيد
+                    </button>
+                  )}
+                </section>
+                <section className="panel">
+                  <h2>إضافة للسجل</h2>
+                  <EntryForm
+                    onSave={(row) =>
+                      run(() => api("/me/medical-entries", { body: row }))
+                    }
+                  />
+                </section>
+              </div>
+            </>
+          )}
+          {page === "documents" &&
+            (review ? (
+              <Review
+                key={review.id}
+                doc={review}
+                run={run}
+                onClose={() => setReview(null)}
+              />
+            ) : (
+              <>
+                <SectionTitle
+                  title="مركز المستندات"
+                  detail="تابع حالة القراءة وراجع البيانات المستخرجة قبل إدخالها في سجلك."
+                />
+                <div className="two-col">
+                  <section className="panel">
+                    <h2>مستنداتي</h2>
+                    <div className="segmented" aria-label="حالة المستند">
+                      {[
+                        ["all", "الكل"],
+                        ["REVIEW", "تحتاج مراجعة"],
+                        ["pending", "قيد القراءة"],
+                        ["APPROVED", "معتمدة"],
+                        ["FAILED", "لم تُقرأ"],
+                      ].map(([id, name]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={docFilter === id ? "is-active" : ""}
+                          onClick={() => setDocFilter(id)}
+                        >
+                          {name}
+                        </button>
+                      ))}
+                    </div>
+                    {!visibleDocuments.length && (
+                      <Empty>
+                        {documents.length
+                          ? "مفيش مستندات في الحالة دي."
+                          : "الروشتات والتحاليل المرفوعة هتظهر هنا."}
+                      </Empty>
+                    )}
+                    {visibleDocuments.map((doc) => (
+                      <div className="record" key={doc.id}>
+                        <div>
+                          <strong>{label[doc.kind]}</strong>
+                          <small>{day(doc.createdAt)}</small>
+                        </div>
+                        <div className="actions">
+                          <span
+                            className={`badge ${doc.status === "REVIEW" ? "active" : ""}`}
+                          >
+                            {label[doc.status]}
+                          </span>
+                          {doc.status === "REVIEW" ? (
+                            <button
+                              className="secondary"
+                              onClick={() => setReview(doc)}
+                            >
+                              مراجعة
+                            </button>
+                          ) : (
+                            <a
+                              className="quiet"
+                              href={`/v1/me/documents/${doc.id}/image`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              الصورة
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </section>
+                  <section className="panel">
+                    <h2>رفع مستند</h2>
+                    <form
+                      className="form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const form = event.currentTarget;
+                        const values = new FormData(form);
+                        const file = values.get("image");
+                        run(async () => {
+                          await api(
+                            `/me/documents?kind=${values.get("kind")}`,
+                            { body: file, type: file.type },
+                          );
+                          form.reset();
+                        });
+                      }}
+                    >
+                      <label>
+                        نوع المستند
+                        <select name="kind">
+                          <option value="PRESCRIPTION">روشتة</option>
+                          <option value="LAB_REPORT">تحليل</option>
+                        </select>
+                      </label>
+                      <label className="upload-label">
+                        صورة واضحة للورقة
+                        <input
+                          name="image"
+                          required
+                          type="file"
+                          accept="image/jpeg,image/png"
+                        />
+                        <small>JPG أو PNG · لحد 6 ميجابايت</small>
+                      </label>
+                      <button disabled={saving}>رفع للقراءة</button>
+                    </form>
+                  </section>
+                </div>
+              </>
+            ))}
+          {page === "emergency" && (
+            <>
+              <SectionTitle
+                title="بطاقة الطوارئ"
+                detail="تحكّم في الملخص اللي يظهر عند مسح البطاقة."
+              />
+              <EmergencySettings card={card} entries={entries} run={run} />
+            </>
+          )}
+          {page === "membership" && (
+            <>
+              <SectionTitle title="عضوية الشركة" />
+              <section className="panel">
+                <h2>عضوية الشركة</h2>
+                <p>
+                  {user.membership
+                    ? `عضوية نشطة في ${user.membership.company?.portalLabel || user.membership.company?.name || "شركتك"}.`
+                    : "حسابك الشخصي متاح. لو عندك دعوة شركة، استخدم الكود اللي وصلك."}
+                </p>
+                {user.membership?.company?.supportEmail && (
+                  <p>
+                    <a
+                      className="quiet"
+                      href={`mailto:${user.membership.company.supportEmail}`}
+                    >
+                      التواصل مع دعم الشركة
+                    </a>
+                  </p>
+                )}
+                <InviteForm
+                  run={async (action) => {
+                    await run(action);
+                    api("/me").then(setUser).catch(setError);
+                  }}
+                />
+              </section>
+            </>
+          )}
+        </>
+      )}
+    </WorkspaceShell>
+  );
+}
+
+createRoot(document.getElementById("root")).render(
+  location.pathname === "/e" ? <EmergencyPage /> : <Portal />,
+);

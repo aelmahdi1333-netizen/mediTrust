@@ -1,0 +1,73 @@
+x-local-image: &local-image
+  image: medical-portal:local
+  build:
+    context: .
+    target: runtime
+
+services:
+  migrate:
+    image: medical-portal-migration:local
+    build:
+      context: .
+      target: migration
+    environment:
+      MIGRATION_DATABASE_URL: postgresql://medical_owner:medical_owner_dev@postgres:5432/medical_portal
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *local-image
+    init: true
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      PORT: '3000'
+      DATABASE_URL: postgresql://medical_runtime:medical_runtime_dev@postgres:5432/medical_portal
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://identity.example.test/realms/medical}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-https://identity.example.test/realms/medical/protocol/openid-connect/certs}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-medical-portal-api}
+      OIDC_MFA_ACR: ${OIDC_MFA_ACR:-medical-mfa}
+      WEB_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-medical-portal-web}
+      WEB_OIDC_CLIENT_SECRET: ${WEB_OIDC_CLIENT_SECRET:-}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://127.0.0.1:3000}
+      WEB_SESSION_KEY: ${WEB_SESSION_KEY:-}
+      EMERGENCY_KEY: ${EMERGENCY_KEY:-}
+      EMERGENCY_PUBLIC_ENABLED: ${EMERGENCY_PUBLIC_ENABLED:-true}
+      PRIVATE_UPLOAD_DIR: /portal/uploads
+      SMTP_URL: smtp://mailpit:1025
+      SMTP_FROM: ${SMTP_FROM:-medical-portal@example.test}
+    ports:
+      - '127.0.0.1:3000:3000'
+    volumes:
+      - local-uploads:/portal/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    healthcheck:
+      test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:3000/v1/health").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))']
+      interval: 10s
+      timeout: 4s
+      retries: 6
+      start_period: 10s
+
+  worker:
+    <<: *local-image
+    init: true
+    command: ['node', 'dist/worker.js']
+    environment:
+      NODE_ENV: development
+      WORKER_DATABASE_URL: postgresql://medical_worker:medical_worker_dev@postgres:5432/medical_portal
+      PRIVATE_UPLOAD_DIR: /portal/uploads
+      OCR_PROVIDER: mock
+      OCR_MOCK_FIXTURE_SHA256: ${OCR_MOCK_FIXTURE_SHA256:-}
+    volumes:
+      - local-uploads:/portal/uploads:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  local-uploads:

@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/generated
+.npm-cache
+.private-uploads
+.env
+.env.*
+apps/mobile
+.git
+previews
+infra/ec2/env/*.env
+**/*.pem
+**/*.ppk
+**/*.p12
+**/*.pfx
+**/*.key

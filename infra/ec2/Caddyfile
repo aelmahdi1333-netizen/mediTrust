@@ -1,0 +1,21 @@
+{
+    email {$ACME_EMAIL}
+    admin off
+    log default {
+        exclude http.log.error
+    }
+}
+
+{$PORTAL_DOMAIN} {
+    request_body {
+        max_size 7MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+
+    reverse_proxy api:3000
+}
