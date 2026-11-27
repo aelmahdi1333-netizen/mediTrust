@@ -759,3 +759,42 @@ button.portal-stat:hover {
     height: 30px;
   }
 }
+.access-layout {
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(280px, 0.85fr) minmax(360px, 1.15fr);
+  background: #f4f8f5;
+  color: #182d26;
+}
+.access-aside {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(28px, 8vw, 110px);
+  background: radial-gradient(ellipse at 5% 10%, #226f58, transparent 66%), #123830;
+  color: #f3fbf5;
+}
+.access-aside .brand { color: inherit; }
+.access-aside h1 { font-size: clamp(2.1rem, 5vw, 4.25rem); line-height: 1.16; margin: 32px 0 14px; }
+.access-aside p { color: #daeee4; max-width: 33ch; margin: 0; }
+.access-panel { align-self: center; width: min(460px, calc(100% - 48px)); margin: 54px auto; }
+.access-home { display: inline-block; margin-bottom: 20px; }
+.access-panel h2 { margin: 0 0 20px; font-size: 2rem; }
+.access-options { padding: 0; margin: 0 0 20px; border: 0; min-width: 0; }
+.access-options legend { margin-bottom: 10px; font-weight: 700; }
+.access-option { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 12px; padding: 15px; margin-bottom: 10px; border: 1px solid #cbdad2; border-radius: 13px; background: #fff; cursor: pointer; }
+.access-option:has(input:checked) { border-color: #117861; background: #e8f6ee; }
+.access-option:focus-within { outline: 2px solid #117861; outline-offset: 2px; }
+.access-option input { width: 1.15rem; margin: 0; accent-color: #117861; }
+.access-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #d5ebe0; color: #13543f; }
+.access-option strong, .access-option small { display: block; }
+.access-option small, .access-hint { color: #425a50; }
+.access-panel .access-submit { display: flex; width: 100%; justify-content: center; }
+.access-hint { margin: 12px 0 0; }
+@media (max-width: 720px) {
+  .access-layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .access-aside { padding: 26px 24px; }
+  .access-aside h1 { margin-top: 18px; }
+  .access-panel { align-self: start; margin: 26px auto 38px; }
+}

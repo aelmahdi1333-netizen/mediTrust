@@ -1,5 +1,7 @@
 gradle-wrapper.jar
 /.gradle
+/.kotlin/
+/hs_err_pid*.log
 /captures/
 /gradlew
 /gradlew.bat

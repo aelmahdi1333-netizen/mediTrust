@@ -12,6 +12,7 @@ const fullDate = new Intl.DateTimeFormat("ar-EG", {
 });
 const actionNames = {
   "medical.entry.created": "إضافة بند للسجل الطبي",
+  "medical.timeline.exported": "تنزيل نسخة من السجل الطبي",
   "medical.document.created": "رفع مستند جديد",
   "medical.document.approved": "اعتماد نتيجة المراجعة",
   "medical.document.rejected": "رفض مسودة المستند",

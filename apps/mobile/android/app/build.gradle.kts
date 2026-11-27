@@ -19,7 +19,7 @@ android {
         applicationId = "com.medicalportal.medical_portal"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = maxOf(flutter.minSdkVersion, 24)
+        minSdk = maxOf(flutter.minSdkVersion, 26)
         targetSdk = flutter.targetSdkVersion
         manifestPlaceholders["appAuthRedirectScheme"] = "com.medicalportal.mobile"
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
@@ -43,4 +43,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

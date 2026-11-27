@@ -43,7 +43,7 @@ export async function createApp(quiet = false) {
   const webRoot = resolve('apps/web/dist');
   if (existsSync(resolve(webRoot, 'index.html'))) {
     app.useStaticAssets(webRoot);
-    app.use('/e', (request: { method: string; path: string }, response: { sendFile(path: string): void; setHeader(name: string, value: string): void }, next: () => void) => {
+    app.use(['/e', '/login'], (request: { method: string; path: string }, response: { sendFile(path: string): void; setHeader(name: string, value: string): void }, next: () => void) => {
       if (request.method !== 'GET' || request.path !== '/') return next();
       response.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
       response.sendFile(resolve(webRoot, 'index.html'));

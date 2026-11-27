@@ -104,6 +104,8 @@ export const openApi = {
           { name: 'kind', in: 'query', schema: entry.properties.kind }] },
       post: operation('Add a self-reported entry', { type: 'object' }, { body: entry, created: true }),
     },
+    '/me/medical-entries/export': { post: operation('Download own approved timeline after recent MFA', object({ exportedAt: date,
+      entries: rows(object({ ...entry.properties, id: uuid, createdAt: date, documentId: { ...uuid, nullable: true }, occurredOn: nullableDate })) }), { created: true }) },
     '/me/overview': { get: operation('Counts for the individual dashboard', object({ entries: totals, documents: totals, openTasks: count })) },
     '/me/activity': { get: operation('My recent account actions and emergency summary opens', rows(eventItem)) },
     '/me/tasks': { get: operation('Private appointment and follow-up lists', object({ open: rows(task), completed: rows(task) })),

@@ -3,7 +3,7 @@ import { Controller, Get, Post, Req, Res, ServiceUnavailableException, Unauthori
 import { required } from './db.js';
 
 export type WebRequest = {
-  headers: { cookie?: string; origin?: string; authorization?: string; 'x-portal-request'?: string };
+  headers: { accept?: string; cookie?: string; origin?: string; authorization?: string; 'x-portal-request'?: string };
   query: Record<string, unknown>;
   method: string;
 };
@@ -59,7 +59,8 @@ export function webAccessToken(req: WebRequest) {
 
 async function metadata() {
   const issuer = required('OIDC_ISSUER');
-  const result = await fetch(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
+  const origin = process.env.NODE_ENV === 'development' ? process.env.OIDC_DISCOVERY_ISSUER || issuer : issuer;
+  const result = await fetch(`${origin.replace(/\/$/, '')}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
   if (!result.ok) throw new ServiceUnavailableException('Identity provider unavailable');
   const data = await result.json() as { issuer?: string; authorization_endpoint?: string; token_endpoint?: string };
   if (data.issuer !== issuer || !data.authorization_endpoint || !data.token_endpoint) throw new ServiceUnavailableException('Invalid identity provider');
@@ -70,6 +71,10 @@ async function metadata() {
   return { authorization: data.authorization_endpoint, token: data.token_endpoint };
 }
 
+function acceptsSignInPage(request: WebRequest) {
+  return request.headers.accept?.split(',').some((type) => type.split(';')[0].trim() === 'text/html');
+}
+
 @Controller('auth')
 export class BrowserAuth {
   @Get('login')
@@ -77,16 +82,23 @@ export class BrowserAuth {
     const workspace = request.query.mode === 'company' ? 'company' : request.query.mode === 'operations' ? 'operations' : 'individual';
     const verifier = randomBytes(32).toString('base64url');
     const state = randomBytes(32).toString('base64url');
-    const url = new URL((await metadata()).authorization);
+    let url: URL;
+    try {
+      url = new URL((await metadata()).authorization);
+    } catch {
+      if (acceptsSignInPage(request)) return response.redirect(`/login?mode=${workspace}&error=unavailable`);
+      throw new ServiceUnavailableException('Identity provider unavailable');
+    }
     for (const [name, value] of Object.entries({ response_type: 'code', client_id: required('WEB_OIDC_CLIENT_ID'),
-      redirect_uri: `${webOrigin()}/v1/auth/callback`, scope: 'openid email profile', state,
+      redirect_uri: `${webOrigin()}/v1/auth/callback`, scope: 'openid email profile', prompt: 'login', state,
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     })) url.searchParams.set(name, value);
     if (workspace !== 'individual' || request.query.stepup === '1') {
       url.searchParams.set('acr_values', required('OIDC_MFA_ACR'));
       url.searchParams.set('max_age', '0');
     }
-    response.setHeader('Set-Cookie', cookieHeader(transaction, seal(JSON.stringify({ state, verifier, workspace, at: Date.now() }), transaction), 300));
+    const timeline = workspace === 'individual' && request.query.page === 'timeline' && request.query.stepup === '1';
+    response.setHeader('Set-Cookie', cookieHeader(transaction, seal(JSON.stringify({ state, verifier, workspace, timeline, at: Date.now() }), transaction), 300));
     response.redirect(url.href);
   }
 
@@ -94,7 +106,7 @@ export class BrowserAuth {
   async callback(@Req() request: WebRequest, @Res() response: WebResponse) {
     response.setHeader('Set-Cookie', cookieHeader(transaction, '', 0));
     try {
-      const { state, verifier, workspace, at } = JSON.parse(open(cookie(request, transaction) ?? '', transaction));
+      const { state, verifier, workspace, timeline, at } = JSON.parse(open(cookie(request, transaction) ?? '', transaction));
       const { code, state: returnedState, iss } = request.query;
       if (Date.now() - at > 300_000 || state !== returnedState || typeof code !== 'string' ||
           (iss !== undefined && iss !== required('OIDC_ISSUER')) || !['individual', 'company', 'operations'].includes(workspace)) throw new Error();
@@ -107,8 +119,9 @@ export class BrowserAuth {
       if (result.token_type?.toLowerCase() !== 'bearer' || typeof result.access_token !== 'string' || result.access_token.length > 2700) throw new Error();
       const expires = typeof result.expires_in === 'number' && result.expires_in > 0 ? Math.min(600, Math.floor(result.expires_in)) : 300;
       response.setHeader('Set-Cookie', [cookieHeader(transaction, '', 0), cookieHeader(session, seal(result.access_token, session), expires)]);
-      response.redirect(`/?workspace=${workspace}`);
+      response.redirect(`/?workspace=${workspace}${workspace === 'individual' && timeline === true ? '&page=timeline' : ''}`);
     } catch {
+      if (acceptsSignInPage(request)) return response.redirect('/login?error=callback');
       throw new UnauthorizedException('Sign-in could not be completed. Start a new sign-in.');
     }
   }

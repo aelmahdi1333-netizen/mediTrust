@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { Db } from './db.js';
 import { Prisma, type DocumentKind, type EntryKind, type TaskKind } from './generated/prisma/client.js';
 import { PrivateImages, safeImage, sha256 } from './storage.js';
@@ -13,7 +13,7 @@ export type EntryInput = { kind: EntryKind; title: string; details?: unknown; oc
 const entrySelect = { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true, documentId: true } as const;
 const docSelect = { id: true, kind: true, status: true, createdAt: true, version: true, draft: true, provider: true } as const;
 const taskSelect = { id: true, kind: true, title: true, dueAt: true, completedAt: true } as const;
-const activityActions = ['medical.entry.created', 'medical.document.created', 'medical.document.approved',
+const activityActions = ['medical.entry.created', 'medical.timeline.exported', 'medical.document.created', 'medical.document.approved',
   'medical.document.rejected', 'medical.emergency.published', 'medical.emergency.rotated', 'medical.emergency.revoked',
   'medical.task.created', 'medical.task.completed', 'medical.task.reopened'];
 
@@ -66,6 +66,16 @@ export class PatientData {
       ] } : {}) }, select: entrySelect, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 51 });
       await patientAudit(tx, userId, patientId, 'medical.timeline.read');
       return { items: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null };
+    });
+  }
+
+  exportTimeline(userId: string) {
+    return this.scoped(userId, async (tx, patientId) => {
+      const entries = await tx.medicalEntry.findMany({ where: { patientId }, select: entrySelect,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 5001 });
+      if (entries.length > 5000) throw new PayloadTooLargeException('Medical history exceeds the download limit');
+      await patientAudit(tx, userId, patientId, 'medical.timeline.exported');
+      return { exportedAt: new Date().toISOString(), entries };
     });
   }
 

@@ -67,6 +67,13 @@ export class MedicalController {
     return this.patients.entries((await this.accounts.current(identity)).id, query.after, query.q, query.kind);
   }
 
+  @Post('medical-entries/export')
+  @Header('Content-Disposition', 'attachment; filename="medical-history.json"')
+  async exportTimeline(@CurrentIdentity() identity: Identity) {
+    requireMfa(identity, true);
+    return this.patients.exportTimeline((await this.accounts.current(identity)).id);
+  }
+
   @Get('overview')
   async overview(@CurrentIdentity() identity: Identity) {
     return this.patients.overview((await this.accounts.current(identity)).id);

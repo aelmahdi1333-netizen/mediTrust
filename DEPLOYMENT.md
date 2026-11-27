@@ -15,6 +15,8 @@
    git push origin v1.0.0
    ```
 
+   للتشغيل اليدوي، افتح **Actions → Publish portal images to Docker Hub → Run workflow** على الفرع الافتراضي، وأدخل `tagname` في `image_tag`. مع اختيار `publish_images`، ينشر GitHub `:tagname` و`:tagname-migrate` في المستودع المحدد في `DOCKERHUB_IMAGE`. ألغِ الاختيار لتشغيل الاختبارات وبناء الحاويات التجريبية فقط.
+
 ### تجهيز EC2
 
 1. جهّز خادم Linux عليه Docker Engine وCompose. وجّه نطاق البوابة لعنوان EC2 الثابت. اسمح لـHTTP وHTTPS على 80 و443، واقصر SSH على عنوان الإدارة أو استخدم Systems Manager. خادم RDS يكون خاصًا، ومنفذ 5432 يسمح بالاتصال من مجموعة أمان EC2. [قواعد أمان EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/security-group-rules-reference.html) · [اتصال RDS بمجموعة أمان](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.RDSSecurityGroups.html)

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
@@ -10,6 +12,9 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'local_document_experiment.dart';
 
 const apiOrigin = String.fromEnvironment('PORTAL_API_ORIGIN');
 const oidcIssuer = String.fromEnvironment('PORTAL_OIDC_ISSUER');
@@ -96,6 +101,7 @@ class PortalApi {
         redirect,
         issuer: oidcIssuer,
         scopes: const ['openid', 'email', 'profile'],
+        promptValues: const ['login'],
         additionalParameters: fresh
             ? {'acr_values': mfaAcr, 'max_age': '0'}
             : null,
@@ -379,21 +385,27 @@ class _HomeState extends State<Home> {
   List<Widget> body() {
     if (account == null) {
       return [
-        Text(
-          'ملفك الطبي في مكان واحد',
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-        const SizedBox(height: 12),
-        const Text('احتفظ بروشتاتك وتحاليلك، وشارك ملخص الطوارئ اللي تختاره.'),
-        const SizedBox(height: 22),
-        FilledButton(
-          onPressed: busy
+        SignInView(
+          onIndividual: busy
               ? null
               : () => run(() async {
                   await api.login();
                   await refresh();
                 }),
-          child: const Text('دخول الأفراد'),
+          onCompany: busy
+              ? null
+              : () => run(() async {
+                  final url = api.uri('/health').resolve('/login?mode=company');
+                  if (!await launchUrl(
+                    url,
+                    mode: LaunchMode.externalApplication,
+                  )) {
+                    throw const RequestError(
+                      0,
+                      'تعذّر فتح بوابة الشركات في المتصفح.',
+                    );
+                  }
+                }),
         ),
       ];
     }
@@ -685,22 +697,24 @@ class _HomeState extends State<Home> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('ملفي'),
-      actions: [
-        if (account != null)
-          IconButton(
-            tooltip: 'تسجيل الخروج',
-            onPressed: busy
-                ? null
-                : () => run(() async {
-                    await api.logout();
-                    if (mounted) setState(clear);
-                  }),
-            icon: const Icon(Icons.logout),
+    appBar: account == null
+        ? null
+        : AppBar(
+            title: const Text('ملفي'),
+            actions: [
+              if (account != null)
+                IconButton(
+                  tooltip: 'تسجيل الخروج',
+                  onPressed: busy
+                      ? null
+                      : () => run(() async {
+                          await api.logout();
+                          if (mounted) setState(clear);
+                        }),
+                  icon: const Icon(Icons.logout),
+                ),
+            ],
           ),
-      ],
-    ),
     bottomNavigationBar: account == null
         ? null
         : NavigationBar(
@@ -748,10 +762,98 @@ class _HomeState extends State<Home> {
               child: item,
             ),
           ),
+          if (kDebugMode &&
+              const bool.fromEnvironment('PORTAL_LOCAL_EXPERIMENT') &&
+              defaultTargetPlatform == TargetPlatform.android)
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => const LocalDocumentExperiment(),
+                ),
+              ),
+              icon: const Icon(Icons.document_scanner_outlined),
+              label: const Text('تجربة قراءة المستند على الجهاز'),
+            ),
         ],
       ),
     ),
   );
+}
+
+class SignInView extends StatelessWidget {
+  const SignInView({
+    super.key,
+    required this.onIndividual,
+    required this.onCompany,
+  });
+
+  final VoidCallback? onIndividual;
+  final VoidCallback? onCompany;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const brand = Color(0xff143c32);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: brand,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.health_and_safety_outlined,
+                    color: Color(0xffc0edde),
+                    size: 38,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'ملفي',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: const Color(0xffc0edde),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'ملفك الطبي في مكان واحد',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            Text('تسجيل الدخول', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 8),
+            const Text('افتح سجلك الصحي، مستنداتك وبطاقة الطوارئ.'),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: onIndividual,
+              icon: const Icon(Icons.person_outline),
+              label: const Text('دخول الأفراد'),
+            ),
+            const SizedBox(height: 20),
+            const Text('إدارة العضويات والدعوات من بوابة الشركات.'),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: onCompany,
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('دخول الشركات في المتصفح'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class AddTaskDialog extends StatefulWidget {

@@ -1,0 +1,77 @@
+{
+  "realm": "medical",
+  "displayName": "ملفي",
+  "enabled": true,
+  "sslRequired": "none",
+  "loginWithEmailAllowed": true,
+  "internationalizationEnabled": true,
+  "supportedLocales": ["ar", "en"],
+  "defaultLocale": "ar",
+  "registrationAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 900,
+  "ssoSessionMaxLifespan": 1800,
+  "attributes": { "acr.loa.map": "{\"medical-mfa\":2}" },
+  "browserFlow": "Medical browser",
+  "authenticatorConfig": [
+    { "alias": "Medical password level", "config": { "loa-condition-level": "1", "loa-max-age": "900" } },
+    { "alias": "Medical OTP level", "config": { "loa-condition-level": "2", "loa-max-age": "0" } }
+  ],
+  "authenticationFlows": [
+    {
+      "alias": "Medical browser", "providerId": "basic-flow", "topLevel": true, "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "auth-cookie", "requirement": "ALTERNATIVE", "priority": 10, "authenticatorFlow": false },
+        { "flowAlias": "Medical authentication", "requirement": "ALTERNATIVE", "priority": 20, "authenticatorFlow": true }
+      ]
+    },
+    {
+      "alias": "Medical authentication", "providerId": "basic-flow", "topLevel": false, "builtIn": false,
+      "authenticationExecutions": [
+        { "flowAlias": "Medical password", "requirement": "CONDITIONAL", "priority": 10, "authenticatorFlow": true },
+        { "flowAlias": "Medical OTP", "requirement": "CONDITIONAL", "priority": 20, "authenticatorFlow": true }
+      ]
+    },
+    {
+      "alias": "Medical password", "providerId": "basic-flow", "topLevel": false, "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "conditional-level-of-authentication", "authenticatorConfig": "Medical password level", "requirement": "REQUIRED", "priority": 10, "authenticatorFlow": false },
+        { "authenticator": "auth-username-password-form", "requirement": "REQUIRED", "priority": 20, "authenticatorFlow": false }
+      ]
+    },
+    {
+      "alias": "Medical OTP", "providerId": "basic-flow", "topLevel": false, "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "conditional-level-of-authentication", "authenticatorConfig": "Medical OTP level", "requirement": "REQUIRED", "priority": 10, "authenticatorFlow": false },
+        { "authenticator": "auth-otp-form", "requirement": "REQUIRED", "priority": 20, "authenticatorFlow": false }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "medical-portal-web",
+      "name": "ملفي للويب",
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://127.0.0.1:3000/v1/auth/callback"],
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "protocolMappers": [{ "name": "Medical API audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper", "config": { "included.custom.audience": "medical-portal-api", "access.token.claim": "true", "id.token.claim": "false" } }]
+    },
+    {
+      "clientId": "medical-portal-mobile",
+      "name": "ملفي للموبايل",
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["com.medicalportal.mobile:/oauth2redirect"],
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "protocolMappers": [{ "name": "Medical API audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper", "config": { "included.custom.audience": "medical-portal-api", "access.token.claim": "true", "id.token.claim": "false" } }]
+    }
+  ]
+}

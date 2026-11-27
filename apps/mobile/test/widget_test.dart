@@ -10,6 +10,7 @@ void main() {
     await tester.pumpAndSettle();
     final signIn = find.text('دخول الأفراد');
     expect(signIn, findsOneWidget);
+    expect(find.text('دخول الشركات في المتصفح'), findsOneWidget);
     expect(Directionality.of(tester.element(signIn)), TextDirection.rtl);
     expect(find.byType(NavigationBar), findsNothing);
   });

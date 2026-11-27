@@ -14,3 +14,19 @@ flutter run --dart-define=PORTAL_API_ORIGIN=https://portal.example.test --dart-d
 استخدم `flutter analyze` و`flutter test` لمراجعة الكود واختبار اتجاه العرض وقبول مشاركة الملخص. استخدم `flutter build apk --debug` لنسخة اختبار Android. بناء iOS يحتاج macOS وXcode. إعداد توقيع نسخ العميل وعناوينه يتم وقت التسليم حسب حسابَي Android وApple المستخدمين في التوزيع.
 
 الصور وبيانات السجل تتحمّل عند الطلب. التوكن محفوظ في Keychain أو التخزين الآمن على Android، ويتحذف من الجهاز عند تسجيل الخروج. مشاركة بطاقة الطوارئ تنتج صورة للرمز، ويجب التعامل مع النسخة المشتركة أو المطبوعة كأي وسيط يتيح ملخص الطوارئ. إلغاء البطاقة يقفل الوصول من الخادم.
+
+## تجربة قراءة المستند على Android
+
+تعمل التجربة على Android 8 أو أحدث بجهاز ARM64 وفي نسخة Debug فقط، باستخدام عينتي التحليل والروشتة المدمجتين. يقرأ ML Kit النص الإنجليزي المطبوع من الصورة، ويختار Qwen أرقام السطور، ويعرض التطبيق السطور من النص المقروء مباشرة. قارن المسودة بالصورة للتحقق من دقة القراءة. المسودة لا تُرسل إلى السيرفر ولا تدخل السجل أو بطاقة الطوارئ. تجربة Qwen تستخدم عينات مدمجة فقط لأن مكتبة التشغيل تكتب نص الطلب في سجل تصحيح Android.
+
+يعالج ML Kit الصورة والنص على الجهاز. قد ترسل مكتبته إلى Google إحصاءات استخدام وأداء عند توفر اتصال. [خصوصية ML Kit](https://developers.google.com/ml-kit/terms#privacy)
+
+```powershell
+flutter build apk --debug --target-platform android-arm64 --dart-define=PORTAL_LOCAL_EXPERIMENT=true
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+adb shell mkdir -p /sdcard/Android/data/com.medicalportal.medical_portal/files
+adb push 'C:\path\qwen3-1.7b-q4.gguf' /sdcard/Android/data/com.medicalportal.medical_portal/files/qwen3-1.7b-q4.gguf
+adb shell chmod 644 /sdcard/Android/data/com.medicalportal.medical_portal/files/qwen3-1.7b-q4.gguf
+```
+
+استخدم ملف `Qwen3-1.7B Q4_K_M` بحجم `1282439584` بايت. الملف خارج APK وخارج Git. افتح «تجربة قراءة المستند على الجهاز» من الشاشة الرئيسية، ثم اختر عينة التحليل أو الروشتة. التجربة تعمل من غير حساب أو مفاتيح أو اتصال بالإنترنت بعد تجهيز الملف وتثبيت النسخة.

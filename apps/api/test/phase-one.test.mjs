@@ -165,12 +165,21 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     const authorization = new URL(login.headers.get('location'));
     challenge = authorization.searchParams.get('code_challenge');
     assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(authorization.searchParams.get('prompt'), 'login');
+    const companyLogin = await fetch(`${base}/auth/login?mode=company`, { redirect: 'manual' });
+    const companyAuthorization = new URL(companyLogin.headers.get('location'));
+    assert.equal(companyAuthorization.searchParams.get('acr_values'), 'mfa');
+    assert.equal(companyAuthorization.searchParams.get('max_age'), '0');
     const state = authorization.searchParams.get('state');
     const loginCookie = login.headers.getSetCookie()[0].split(';', 1)[0];
     const callback = (stateValue) => fetch(`${base}/auth/callback?code=browser-test&state=${stateValue}`, {
       redirect: 'manual', headers: { Cookie: loginCookie },
     });
     assert.equal((await callback('wrong-state')).status, 401);
+    const browserError = await fetch(`${base}/auth/callback?error=access_denied`, {
+      redirect: 'manual', headers: { Accept: 'text/html', Cookie: loginCookie },
+    });
+    assert.equal(browserError.headers.get('location'), '/login?error=callback');
     const result = await callback(state);
     assert.equal(result.status, 302);
     const sessionCookie = result.headers.getSetCookie().find((item) => item.startsWith('medical_session='));
@@ -246,6 +255,16 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     const workerDb = workerDatabase();
     context.after(() => workerDb.$disconnect());
     const auth = await token(member, { mfa: true });
+    const companyRoute = `/companies/${companyB.id}`;
+    await api('POST', `${companyRoute}/invitations`, adminB, 201, { email: stranger.email });
+    const coworkerMembership = await api('POST', '/invitations/accept', outsider, 201, { token: lastCode() });
+    const [patient, sameCompanyPatient] = await Promise.all([
+      api('GET', '/me', person, 200),
+      api('GET', '/me', outsider, 200),
+    ]);
+    assert.equal(patient.membership.companyId, companyB.id);
+    assert.equal(sameCompanyPatient.membership.companyId, companyB.id);
+    assert.notEqual(patient.patientId, sameCompanyPatient.patientId);
     const allergy = await api('POST', '/me/medical-entries', person, 201, { kind: 'ALLERGY', title: 'حساسية تجريبية' });
     await api('POST', '/me/medical-entries', person, 400, { kind: 'ALLERGY', title: 'Example', occurredOn: '2026-02-30' });
     assert.deepEqual((await api('GET', '/me/medical-entries', adminB, 200)).items, []);
@@ -268,6 +287,7 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     assert.equal(document.status, 'QUEUED');
     assert.equal((await upload(image, 201)).id, document.id);
     await api('GET', `/me/documents/${document.id}/image`, adminB, 404);
+    await api('GET', `/me/documents/${document.id}/image`, outsider, 404);
     await api('POST', `/me/extractions/${document.id}/reject`, outsider, 404, { version: 0 });
     const original = await fetch(`${base}/me/documents/${document.id}/image`, { headers: { authorization: `Bearer ${person}` } });
     assert.equal(original.status, 200);
@@ -281,11 +301,26 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     assert.equal(draft.draft.rows[0].details.unit, 'g/dL');
     assert.equal((await api('GET', '/me/medical-entries', person, 200)).items.length, 1);
     const approval = { version: draft.version, rows: [{ kind: 'LAB_RESULT', title: 'فحص تجريبي', details: { value: '12.7', unit: 'g/dL' } }] };
+    assert.deepEqual(await api('GET', '/me/documents', adminB, 200), []);
+    await api('POST', `/me/extractions/${document.id}/approve`, adminB, 404, approval);
+    await api('POST', `/me/extractions/${document.id}/approve`, outsider, 404, approval);
+    assert.equal((await api('GET', '/me/documents', person, 200))[0].status, 'REVIEW');
     await api('POST', `/me/extractions/${document.id}/approve`, person, 201, approval);
     await api('POST', `/me/extractions/${document.id}/approve`, person, 201, approval);
     const rows = (await api('GET', '/me/medical-entries', person, 200)).items;
     assert.equal(rows.length, 2);
-    assert.equal(rows.find((row) => row.kind === 'LAB_RESULT').details.value, '12.7');
+    const approvedResult = rows.find((row) => row.kind === 'LAB_RESULT');
+    assert.equal(approvedResult.details.value, '12.7');
+    assert.equal(approvedResult.documentId, document.id);
+    assert.deepEqual((await api('GET', '/me/medical-entries', adminB, 200)).items, []);
+    assert.deepEqual((await api('GET', '/me/medical-entries', outsider, 200)).items, []);
+    await api('POST', '/me/medical-entries/export', person, 403, {});
+    await api('POST', '/me/medical-entries/export', await token(member, { mfa: true, age: 400 }), 403, {});
+    const exported = await api('POST', '/me/medical-entries/export', auth, 201, {});
+    assert.deepEqual(exported.entries, rows);
+    assert.deepEqual((await api('POST', '/me/medical-entries/export', await token(stranger, { mfa: true }), 201, {})).entries, []);
+    assert.ok((await api('GET', '/me/activity', person, 200)).some(({ action }) => action === 'medical.timeline.exported'));
+    await api('POST', `${companyRoute}/memberships/${coworkerMembership.id}/end`, adminB, 201);
 
     const selection = { ids: [allergy.id], name: '<اسم تجريبي>', consent: true };
     await api('POST', '/me/emergency', person, 403, selection);

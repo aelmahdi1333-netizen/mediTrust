@@ -17,3 +17,4 @@ infra/ec2/env/*.env
 apps/web/dist/
 apps/mobile/.dart_tool/
 apps/mobile/build/
+*.gguf

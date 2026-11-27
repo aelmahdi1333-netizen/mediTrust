@@ -216,7 +216,7 @@ function SignIn({ error }) {
         <nav aria-label="البوابة">
           <a href="#personal">للأفراد</a>
           <a href="#companies">للشركات</a>
-          <a className="landing-login" href="/v1/auth/login?mode=individual">
+          <a className="landing-login" href="/login">
             تسجيل الدخول
           </a>
         </nav>
@@ -236,13 +236,13 @@ function SignIn({ error }) {
             <div className="actions">
               <a
                 className="button landing-primary"
-                href="/v1/auth/login?mode=individual"
+                href="/login?mode=individual"
               >
                 دخول الأفراد
               </a>
               <a
                 className="button landing-login"
-                href="/v1/auth/login?mode=company"
+                href="/login?mode=company"
               >
                 دخول الشركات
               </a>
@@ -315,7 +315,7 @@ function SignIn({ error }) {
           </div>
           <a
             className="button landing-login"
-            href="/v1/auth/login?mode=company"
+            href="/login?mode=company"
           >
             دخول الشركات
           </a>
@@ -323,9 +323,50 @@ function SignIn({ error }) {
       </main>
       <footer className="landing-footer">
         <Brand />
-        <a href="/v1/auth/login?mode=operations">دخول إدارة المنصة</a>
+        <a href="/login?mode=operations">دخول إدارة المنصة</a>
       </footer>
     </div>
+  );
+}
+
+const accessModes = {
+  individual: { title: "حساب فرد", icon: "◎", detail: "سجلك الصحي، المستندات وبطاقة الطوارئ", action: "دخول الأفراد" },
+  company: { title: "حساب شركة", icon: "▦", detail: "مساحة الشركة، العضويات والدعوات", action: "دخول الشركات" },
+  operations: { title: "إدارة المنصة", icon: "◇", detail: "مراجعة طلبات تفعيل الشركات", action: "دخول إدارة المنصة" },
+};
+
+function AccessPage() {
+  const query = new URLSearchParams(location.search);
+  const requested = query.get("mode");
+  const [mode, setMode] = useState(Object.hasOwn(accessModes, requested) ? requested : "individual");
+  const message = query.get("error");
+  const current = accessModes[mode];
+  return (
+    <main className="access-layout">
+      <section className="access-aside">
+        <Brand />
+        <h1>ادخل على مساحة ملفي</h1>
+        <p>اختار حسابك علشان تفتح سجلك الصحي أو تدير عضويات شركتك.</p>
+      </section>
+      <section className="access-panel" aria-labelledby="access-title">
+        <a className="quiet access-home" href="/">الصفحة الرئيسية</a>
+        <h2 id="access-title">تسجيل الدخول</h2>
+        <fieldset className="access-options">
+          <legend>نوع الحساب</legend>
+          {Object.entries(accessModes).filter(([value]) => value !== "operations" || requested === "operations").map(([value, option]) => (
+            <label className="access-option" key={value}>
+              <input type="radio" name="account-type" value={value} checked={mode === value} onChange={() => setMode(value)} />
+              <span className="access-icon" aria-hidden="true">{option.icon}</span>
+              <span><strong>{option.title}</strong><small>{option.detail}</small></span>
+            </label>
+          ))}
+        </fieldset>
+        {message === "unavailable" && <p className="error" role="alert">خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.</p>}
+        {message === "callback" && <p className="error" role="alert">تسجيل الدخول ما اكتملش. جرّب تبدأ الجلسة من جديد.</p>}
+        <a className="button access-submit" href={`/v1/auth/login?mode=${mode}`}>{current.action}</a>
+        <p className="access-hint">{mode === "individual" ? "هتكمّل التحقق من هويتك في شاشة تسجيل الدخول." : "جهّز رمز التحقق بخطوتين للدخول."}</p>
+      </section>
+    </main>
   );
 }
 
@@ -1174,12 +1215,13 @@ function InviteForm({ run }) {
 }
 
 function Portal() {
-  const requested = new URLSearchParams(location.search).get("workspace");
+  const query = new URLSearchParams(location.search);
+  const requested = query.get("workspace");
   const mode =
     requested === "company" || requested === "operations"
       ? requested
       : "individual";
-  const [page, setPage] = useState("overview");
+  const [page, setPage] = useState(mode === "individual" && query.get("page") === "timeline" ? "timeline" : "overview");
   const [user, setUser] = useState(undefined);
   const [entries, setEntries] = useState([]);
   const [next, setNext] = useState(null);
@@ -1309,6 +1351,29 @@ function Portal() {
       setSaving(false);
     }
   }
+  async function downloadHistory() {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const data = await api("/me/medical-entries/export", { body: {} });
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "medical-history.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNote("تم تنزيل نسخة من السجل الصحي.");
+    } catch (issue) {
+      if (issue.status === 403) {
+        location.assign("/v1/auth/login?mode=individual&stepup=1&page=timeline");
+        return;
+      }
+      setError(issue);
+    } finally {
+      setSaving(false);
+    }
+  }
   if (user === undefined)
     return (
       <main className="emergency-page">
@@ -1393,6 +1458,7 @@ function Portal() {
           )}
           {page === "timeline" && (
             <>
+              <button className="secondary" disabled={saving} onClick={downloadHistory}>تنزيل السجل الصحي</button>
               <SectionTitle
                 title="السجل الطبي"
                 detail="ابحث في تاريخك أو اعرض نوعًا محددًا من البنود."
@@ -1671,5 +1737,5 @@ function Portal() {
 }
 
 createRoot(document.getElementById("root")).render(
-  location.pathname === "/e" ? <EmergencyPage /> : <Portal />,
+  location.pathname === "/e" ? <EmergencyPage /> : location.pathname === "/login" ? <AccessPage /> : <Portal />,
 );
