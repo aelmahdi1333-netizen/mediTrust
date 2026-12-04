@@ -309,6 +309,7 @@ export function DoctorWorkspace({ api, run, saving }) {
   const [patient, setPatient] = useState(null);
   const [uploadKind, setUploadKind] = useState("LAB_REPORT");
   const [provider, setProvider] = useState("manual");
+  const [providerInitialized, setProviderInitialized] = useState(false);
   const [consent, setConsent] = useState(false);
   const [entryKind, setEntryKind] = useState("MEDICATION");
   const [clinicCode, setClinicCode] = useState("");
@@ -334,6 +335,15 @@ export function DoctorWorkspace({ api, run, saving }) {
       setLoadError(null);
       if (!companyId && data.memberships?.length) {
         setCompanyId(data.memberships[0].companyId);
+      }
+      if (!providerInitialized && data.providers?.length) {
+        const nextDefault =
+          data.defaultProvider && data.providers.includes(data.defaultProvider)
+            ? data.defaultProvider
+            : (data.providers.find((p) => p !== "manual") ?? "manual");
+        setProvider(nextDefault);
+        setConsent(nextDefault === "openai" || nextDefault === "claude" || nextDefault === "gemini");
+        setProviderInitialized(true);
       }
     } catch (err) {
       setLoadError(err?.message || "بوابة الطبيب متاحة فقط لحسابات الأطباء المفعّلين.");
@@ -583,7 +593,12 @@ export function DoctorWorkspace({ api, run, saving }) {
                     { body: file, type: file.type },
                   );
                   form.reset();
-                  setConsent(false);
+                  const nextDefault =
+                    workspace.defaultProvider && providers.includes(workspace.defaultProvider)
+                      ? workspace.defaultProvider
+                      : "manual";
+                  setProvider(nextDefault);
+                  setConsent(nextDefault === "openai" || nextDefault === "claude" || nextDefault === "gemini");
                   await reload();
                 });
               }}
@@ -611,8 +626,9 @@ export function DoctorWorkspace({ api, run, saving }) {
                 <select
                   value={provider}
                   onChange={(e) => {
-                    setProvider(e.target.value);
-                    setConsent(false);
+                    const next = e.target.value;
+                    setProvider(next);
+                    setConsent(next === "openai" || next === "claude" || next === "gemini");
                   }}
                 >
                   {providers.map((p) => (

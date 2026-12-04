@@ -195,8 +195,8 @@ export const openApi = {
     '/me/tasks/{id}/state': { post: operation('Complete or reopen a private follow-up', task, {
       params: ['id'], body: object({ completed: { type: 'boolean' } }), created: true,
     }) },
-    '/me/documents/processing-options': { get: operation('List the processing options enabled for private uploads',
-      object({ providers: rows(processingProvider) })) },
+    '/me/documents/processing-options': { get: operation('List the processing options enabled for private uploads and the default AI review provider',
+      object({ providers: rows(processingProvider), defaultProvider: processingProvider })) },
     '/me/mobile-models': { get: operation('List enabled on-device GGUF models for mobile', rows(object({ id: uuid, name: string, modelId: string }))) },
     '/me/ai-config': {
       get: operation('Read the user saved encrypted AI model configuration', object({ selectedModelId: { ...uuid, nullable: true }, hasPersonalKey: { type: 'boolean' }, usePersonalKey: { type: 'boolean' } })),
@@ -223,6 +223,9 @@ export const openApi = {
     '/me/documents/{id}/image': { get: { ...operation('Read a verified private source image or PDF', string, { params: ['id'] }), responses: {
       200: { description: 'Verified image or PDF', content: { 'image/jpeg': { schema: { ...string, format: 'binary' } }, 'application/pdf': { schema: { ...string, format: 'binary' } } } }, ...errors,
     } } },
+    '/me/documents/{id}/reprocess': { post: operation('Switch or re-run document review processing mode (AI or manual) on patient request', document, {
+      params: ['id'], created: true, body: object({ provider: processingProvider, consent: { type: 'boolean' } }),
+    }) },
     '/me/extractions/{id}/approve': { post: operation('Approve corrected extracted entries', document, {
       params: ['id'], created: true, body: object({ version, rows: { ...rows(entry), minItems: 1, maxItems: 16 } }),
     }) },

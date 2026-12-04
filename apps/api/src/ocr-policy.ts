@@ -2,6 +2,9 @@ import { BadRequestException } from '@nestjs/common';
 import type { OcrProvider } from './generated/prisma/client.js';
 
 const selectableProviders = ['manual', 'local', 'openai', 'claude', 'gemini'] as const;
+const aiProviderPriority = ['gemini', 'openai', 'claude', 'local'] as const;
+
+export type SelectableOcrProvider = (typeof selectableProviders)[number];
 
 export function needsExternalConsent(provider: string): provider is 'openai' | 'claude' | 'gemini' {
   return provider === 'openai' || provider === 'claude' || provider === 'gemini';
@@ -12,6 +15,24 @@ export function availableOcrProviders(extraProviders: Iterable<string> = []) {
   for (const extra of extraProviders) configured.add(extra);
   return selectableProviders.filter((provider) => provider === 'manual' ||
     (configured.has(provider) && (!needsExternalConsent(provider) || process.env.OCR_EXTERNAL_APPROVED === 'true')));
+}
+
+export function defaultOcrProvider(
+  providers: readonly string[],
+  preferredDefault?: string | null,
+): SelectableOcrProvider {
+  if (
+    preferredDefault &&
+    preferredDefault !== 'manual' &&
+    providers.includes(preferredDefault) &&
+    (aiProviderPriority as readonly string[]).includes(preferredDefault)
+  ) {
+    return preferredDefault as SelectableOcrProvider;
+  }
+  for (const candidate of aiProviderPriority) {
+    if (providers.includes(candidate)) return candidate;
+  }
+  return 'manual';
 }
 
 export function syntheticOcrEnabled() {

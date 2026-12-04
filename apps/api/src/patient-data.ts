@@ -23,7 +23,7 @@ const docSelect = { id: true, kind: true, status: true, mimeType: true, createdA
   requestedProvider: true } as const;
 const taskSelect = { id: true, kind: true, title: true, dueAt: true, completedAt: true } as const;
 const activityActions = ['medical.entry.created', 'medical.entry.edited', 'medical.entry.archived', 'medical.entry.restored',
-  'medical.timeline.exported', 'medical.document.created', 'medical.document.approved',
+  'medical.timeline.exported', 'medical.document.created', 'medical.document.reprocessed', 'medical.document.approved',
   'medical.document.rejected', 'medical.document.deleted', 'medical.document.shared',
   'medical.document.shared_accepted', 'medical.emergency.published', 'medical.emergency.rotated', 'medical.emergency.revoked',
   'medical.emergency.scanned', 'medical.task.created', 'medical.task.completed', 'medical.task.reopened',
@@ -315,6 +315,58 @@ export class PatientData {
         occurredOn: dateOrNull(row.occurredOn),
       })) });
       await patientAudit(tx, userId, id, rows ? 'medical.document.approved' : 'medical.document.rejected');
+      return tx.document.findUniqueOrThrow({ where: { id }, select: docSelect });
+    });
+  }
+
+  reprocessDocument(userId: string, id: string, selection: OcrSelection) {
+    return this.scoped(userId, async (tx, patientId) => {
+      const doc = await tx.document.findFirst({ where: { id, patientId }, select: docSelect });
+      if (!doc) throw new NotFoundException();
+      if (doc.status === 'PROCESSING') {
+        throw new ConflictException('Document is currently being processed. Please try again in a few seconds.');
+      }
+      if (doc.status === 'APPROVED') {
+        throw new ConflictException('Approved documents cannot be reprocessed. Edit entries in your timeline or request a Call Center or Doctor review.');
+      }
+      const isManual = selection.provider === 'manual';
+      const existingDraft =
+        doc.draft && typeof doc.draft === 'object'
+          ? doc.draft
+          : { rows: [], notes: ['MANUAL_REVIEW_REQUIRED'] };
+      const updated = await tx.document.updateMany({
+        where: {
+          id,
+          patientId,
+          version: doc.version,
+          status: { in: ['QUEUED', 'REVIEW', 'FAILED', 'REJECTED'] },
+        },
+        data: isManual
+          ? {
+              status: 'REVIEW',
+              requestedProvider: 'manual',
+              externalConsentAt: null,
+              provider: 'manual',
+              attempts: 0,
+              availableAt: new Date(),
+              draft: existingDraft as Prisma.InputJsonValue,
+              version: { increment: 1 },
+            }
+          : {
+              status: 'QUEUED',
+              requestedProvider: selection.provider,
+              externalConsentAt: selection.externalConsentAt,
+              provider: null,
+              attempts: 0,
+              availableAt: new Date(),
+              draft: Prisma.JsonNull,
+              version: { increment: 1 },
+            },
+      });
+      if (!updated.count) {
+        throw new ConflictException('Document status changed. Reload and try again.');
+      }
+      await patientAudit(tx, userId, id, 'medical.document.reprocessed');
       return tx.document.findUniqueOrThrow({ where: { id }, select: docSelect });
     });
   }

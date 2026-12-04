@@ -49,6 +49,42 @@ void main() {
         }),
         isEmpty,
       );
+      expect(
+        defaultDocumentProcessing(
+          {
+            'providers': ['manual', 'local', 'openai', 'gemini'],
+            'defaultProvider': 'gemini',
+          },
+          {
+            DocumentProcessing.manual,
+            DocumentProcessing.local,
+            DocumentProcessing.openai,
+            DocumentProcessing.gemini,
+          },
+        ),
+        DocumentProcessing.gemini,
+      );
+      expect(
+        defaultDocumentProcessing(
+          {
+            'providers': ['manual', 'local', 'claude'],
+            'defaultProvider': 'claude',
+          },
+          {
+            DocumentProcessing.manual,
+            DocumentProcessing.local,
+            DocumentProcessing.claude,
+          },
+        ),
+        DocumentProcessing.claude,
+      );
+      expect(
+        defaultDocumentProcessing(
+          {'providers': ['manual']},
+          {DocumentProcessing.manual},
+        ),
+        DocumentProcessing.manual,
+      );
     },
   );
 

@@ -17,6 +17,7 @@ const actionNames = {
   "medical.entry.restored": "استعادة بند من الأرشيف",
   "medical.timeline.exported": "تنزيل نسخة من السجل الطبي",
   "medical.document.created": "رفع مستند جديد",
+  "medical.document.reprocessed": "تغيير طريقة مراجعة مستند",
   "medical.document.approved": "اعتماد نتيجة المراجعة",
   "medical.document.rejected": "رفض مسودة المستند",
   "medical.document.deleted": "حذف مستند",

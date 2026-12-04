@@ -41,7 +41,9 @@ class _DoctorPanelState extends State<DoctorPanel> {
   Map<String, dynamic>? selectedPatient;
 
   String uploadKind = 'LAB_REPORT';
+  String defaultProvider = 'manual';
   String uploadProvider = 'manual';
+  bool userChangedProvider = false;
   bool consent = false;
   String uploadTitle = '';
   String uploadNote = '';
@@ -102,15 +104,32 @@ class _DoctorPanelState extends State<DoctorPanel> {
     final provs = ((res['providers'] as List?) ?? ['manual'])
         .map((e) => e.toString())
         .toList();
+    final safeProviders = provs.isEmpty ? ['manual'] : provs;
+    final rawDefault = res['defaultProvider']?.toString();
+    final resolvedDefault =
+        rawDefault != null && safeProviders.contains(rawDefault)
+        ? rawDefault
+        : (safeProviders.firstWhere(
+            (p) => p != 'manual',
+            orElse: () => 'manual',
+          ));
     setState(() {
       memberships = list;
       submissions = (res['submissions'] as List?) ?? [];
       reviewRequests = reqs;
-      providers = provs.isEmpty ? ['manual'] : provs;
+      providers = safeProviders;
+      defaultProvider = resolvedDefault;
       if (companyId == null && list.isNotEmpty) {
         companyId = list.first['companyId'] as String?;
       }
-      if (!providers.contains(uploadProvider)) uploadProvider = 'manual';
+      if (!userChangedProvider || !providers.contains(uploadProvider)) {
+        uploadProvider = resolvedDefault;
+        consent =
+            resolvedDefault == 'gemini' ||
+            resolvedDefault == 'openai' ||
+            resolvedDefault == 'claude';
+        userChangedProvider = false;
+      }
     });
   }
 
@@ -297,7 +316,12 @@ class _DoctorPanelState extends State<DoctorPanel> {
       if (mounted) {
         setState(() {
           pendingImage = null;
-          consent = false;
+          uploadProvider = defaultProvider;
+          userChangedProvider = false;
+          consent =
+              defaultProvider == 'gemini' ||
+              defaultProvider == 'openai' ||
+              defaultProvider == 'claude';
           notice = 'تم إرسال التقرير إلى حساب المريض بنجاح.';
         });
       }
@@ -512,6 +536,7 @@ class _DoctorPanelState extends State<DoctorPanel> {
                 onChanged: busy ? null : (v) => setState(() => uploadKind = v ?? 'LAB_REPORT'),
               ),
               DropdownButtonFormField<String>(
+                key: ValueKey(uploadProvider),
                 initialValue: uploadProvider,
                 decoration: const InputDecoration(labelText: 'طريقة القراءة'),
                 items: [
@@ -530,8 +555,13 @@ class _DoctorPanelState extends State<DoctorPanel> {
                 onChanged: busy
                     ? null
                     : (v) => setState(() {
-                        uploadProvider = v ?? 'manual';
-                        consent = false;
+                        final next = v ?? 'manual';
+                        uploadProvider = next;
+                        userChangedProvider = true;
+                        consent =
+                            next == 'gemini' ||
+                            next == 'openai' ||
+                            next == 'claude';
                       }),
               ),
               TextFormField(

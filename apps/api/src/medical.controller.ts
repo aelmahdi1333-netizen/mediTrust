@@ -10,7 +10,7 @@ import {
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
 import { Db } from './db.js';
 import { Emergency } from './emergency.js';
-import { availableOcrProviders, selectOcrProvider } from './ocr-policy.js';
+import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from './ocr-policy.js';
 import { PatientData, type EntryInput } from './patient-data.js';
 import type { DocumentKind, TaskKind } from './generated/prisma/client.js';
 
@@ -64,6 +64,11 @@ class DocumentUploadQuery {
   @IsIn(['PRESCRIPTION', 'LAB_REPORT']) kind!: DocumentKind;
   @IsOptional() @IsString() provider?: string;
   @IsOptional() @Equals('1') consent?: '1';
+}
+
+class ReprocessDocumentDto {
+  @IsIn(['manual', 'local', 'openai', 'claude', 'gemini']) provider!: 'manual' | 'local' | 'openai' | 'claude' | 'gemini';
+  @IsOptional() @IsBoolean() consent?: boolean;
 }
 
 class PublishDto {
@@ -192,7 +197,9 @@ export class MedicalController {
     const user = await this.accounts.current(identity);
     const [models, quota] = await Promise.all([this.enabledServerModels(), this.patients.documentQuota(user.id)]);
     const providers = availableOcrProviders(models.map((item) => item.provider!).filter(Boolean));
-    return { providers, models: models.filter((item) => item.provider && (providers as readonly string[]).includes(item.provider)), quota };
+    const eligibleModels = models.filter((item) => item.provider && (providers as readonly string[]).includes(item.provider));
+    const defaultProvider = defaultOcrProvider(providers, eligibleModels.find((item) => item.isDefault)?.provider);
+    return { providers, defaultProvider, models: eligibleModels, quota };
   }
 
   @Get('mobile-models')
@@ -252,6 +259,22 @@ export class MedicalController {
   @Post('documents/:id/delete')
   async deleteDocument(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
     return this.patients.deleteDocument((await this.accounts.current(identity)).id, id);
+  }
+
+  @Post('documents/:id/reprocess')
+  async reprocessDocument(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReprocessDocumentDto,
+  ) {
+    const user = await this.accounts.current(identity);
+    const models = await this.enabledServerModels();
+    const selection = selectOcrProvider(
+      dto.provider,
+      dto.consent ? '1' : undefined,
+      models.map((item) => item.provider!).filter(Boolean),
+    );
+    return this.patients.reprocessDocument(user.id, id, selection);
   }
 
   @Post('documents/:id/share')

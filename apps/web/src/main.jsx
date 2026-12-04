@@ -592,19 +592,46 @@ function EntryForm({
   );
 }
 
-function Review({ doc, run, onClose }) {
+function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
   const kind = doc.kind === "PRESCRIPTION" ? "MEDICATION" : "LAB_RESULT";
   const [rows, setRows] = useState(
     doc.draft?.rows?.length ? doc.draft.rows : [{}],
   );
   const [reviewed, setReviewed] = useState(false);
+  const methodLabel =
+    doc.provider && !Object.hasOwn(processingNames, doc.provider) && !doc.provider.includes(":")
+      ? doc.provider
+      : processingNames[doc.requestedProvider] || "الذكاء الاصطناعي";
   return (
     <section className="panel">
       <header className="section-head">
-        <h2>راجع {label[doc.kind]}</h2>
-        <button className="ghost" onClick={onClose}>
-          إغلاق
-        </button>
+        <div>
+          <h2>راجع {label[doc.kind]}</h2>
+          <small className="muted">طريقة المراجعة الحالية: {methodLabel}</small>
+        </div>
+        <div className="actions">
+          {onChangeMethod && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => onChangeMethod(doc)}
+            >
+              تغيير طريقة المراجعة
+            </button>
+          )}
+          {onRequestHumanReview && (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => onRequestHumanReview(doc)}
+            >
+              مراجعة كول سنتر / طبيب
+            </button>
+          )}
+          <button className="ghost" onClick={onClose}>
+            إغلاق
+          </button>
+        </div>
       </header>
       <div className="review-grid">
         {doc.mimeType === "application/pdf" ? (
@@ -1855,25 +1882,203 @@ function ReportAiAssistant({ documents, saving }) {
   );
 }
 
-function DocumentUpload({ run, saving }) {
+function isExternalProvider(value) {
+  return value === "openai" || value === "claude" || value === "gemini";
+}
+
+function resolveDefaultProvider(providers, serverDefault) {
+  if (!Array.isArray(providers) || !providers.length) return "manual";
+  if (serverDefault && serverDefault !== "manual" && providers.includes(serverDefault)) {
+    return serverDefault;
+  }
+  for (const candidate of ["gemini", "openai", "claude", "local"]) {
+    if (providers.includes(candidate)) return candidate;
+  }
+  return "manual";
+}
+
+function ReprocessDocumentPanel({
+  doc,
+  available: initialAvailable,
+  defaultProvider: initialDefault,
+  run,
+  saving,
+  onClose,
+  onOpenReview,
+  onRequestHumanReview,
+}) {
+  const [available, setAvailable] = useState(initialAvailable ?? []);
+  const [defaultProvider, setDefaultProvider] = useState(initialDefault || "manual");
+  const currentMethod = doc.requestedProvider || "manual";
+  const suggestedProvider =
+    currentMethod !== "manual"
+      ? "manual"
+      : defaultProvider !== "manual"
+        ? defaultProvider
+        : "manual";
+  const [provider, setProvider] = useState(suggestedProvider);
+  const [consent, setConsent] = useState(isExternalProvider(suggestedProvider));
+  const [loadingOptions, setLoadingOptions] = useState(!(initialAvailable?.length));
+
+  useEffect(() => {
+    if (initialAvailable?.length) {
+      setAvailable(initialAvailable);
+      const nextDefault = resolveDefaultProvider(initialAvailable, initialDefault);
+      setDefaultProvider(nextDefault);
+      const nextChoice =
+        currentMethod !== "manual"
+          ? "manual"
+          : nextDefault !== "manual"
+            ? nextDefault
+            : "manual";
+      setProvider(nextChoice);
+      setConsent(isExternalProvider(nextChoice));
+      setLoadingOptions(false);
+      return;
+    }
+    let active = true;
+    api("/me/documents/processing-options")
+      .then(({ providers, defaultProvider: serverDefault }) => {
+        if (!active || !Array.isArray(providers)) return;
+        const list = Object.keys(processingNames).filter((choice) => providers.includes(choice));
+        const nextDefault = resolveDefaultProvider(list, serverDefault);
+        const nextChoice =
+          currentMethod !== "manual"
+            ? "manual"
+            : nextDefault !== "manual"
+              ? nextDefault
+              : "manual";
+        setAvailable(list);
+        setDefaultProvider(nextDefault);
+        setProvider(nextChoice);
+        setConsent(isExternalProvider(nextChoice));
+      })
+      .finally(() => {
+        if (active) setLoadingOptions(false);
+      });
+    return () => { active = false; };
+  }, [doc.id, currentMethod, initialAvailable, initialDefault]);
+
+  const external = isExternalProvider(provider);
+  const canSubmit = !loadingOptions && available.includes(provider) && (!external || consent);
+
+  return (
+    <section className="panel" style={{ marginBottom: "1rem" }}>
+      <header className="section-head">
+        <div>
+          <h2>تغيير طريقة مراجعة {label[doc.kind]}</h2>
+          <small className="muted">
+            الطريقة الحالية: {processingNames[currentMethod] || currentMethod}
+          </small>
+        </div>
+        <button type="button" className="ghost" onClick={onClose}>
+          إغلاق
+        </button>
+      </header>
+      <form
+        className="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canSubmit) return;
+          run(async () => {
+            const updated = await api(`/me/documents/${doc.id}/reprocess`, {
+              body: { provider, ...(external ? { consent: true } : {}) },
+            });
+            onClose();
+            if (provider === "manual" && updated && onOpenReview) {
+              onOpenReview(updated);
+            }
+          });
+        }}
+      >
+        <label>
+          اختر طريقة المراجعة الجديدة
+          <select
+            value={provider}
+            disabled={loadingOptions || saving}
+            onChange={(event) => {
+              const next = event.target.value;
+              setProvider(next);
+              setConsent(isExternalProvider(next));
+            }}
+          >
+            {Object.entries(processingNames).map(([choice, name]) => (
+              <option key={choice} value={choice} disabled={!available.includes(choice)}>
+                {name}
+                {choice === defaultProvider && choice !== "manual" ? " (افتراضي AI)" : ""}
+                {available.length > 0 && !available.includes(choice) ? " · غير مفعّل" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        {provider === "manual" && (
+          <small>سيتم فتح المستند فورًا للإدخال والتعديل اليدوي دون إرساله للذكاء الاصطناعي.</small>
+        )}
+        {provider === "local" && (
+          <small>تُعاد قراءة المستند على خادم البوابة المحلي دون إرساله لمزوّد خارجي.</small>
+        )}
+        {external && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={consent}
+              required
+              onChange={(event) => setConsent(event.target.checked)}
+            />
+            أوافق على إعادة مراجعة المستند بواسطة {processingNames[provider]}.
+          </label>
+        )}
+        <div className="actions">
+          <button disabled={saving || !canSubmit}>
+            {provider === "manual" ? "تحويل للمراجعة اليدوية" : "إعادة المراجعة بالذكاء الاصطناعي"}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={saving}
+            onClick={() => {
+              onClose();
+              onRequestHumanReview?.(doc);
+            }}
+          >
+            أو طلب مراجعة الكول سنتر / الطبيب
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function DocumentUpload({ run, saving, onOptionsLoaded }) {
   const [available, setAvailable] = useState([]);
+  const [defaultProvider, setDefaultProvider] = useState("manual");
   const [quota, setQuota] = useState(null);
   const [provider, setProvider] = useState("manual");
+  const [showPicker, setShowPicker] = useState(false);
+  const [userSelectedProvider, setUserSelectedProvider] = useState(false);
   const [consent, setConsent] = useState(false);
   const [optionsError, setOptionsError] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const external = provider === "openai" || provider === "claude" || provider === "gemini";
+  const external = isExternalProvider(provider);
 
   useEffect(() => {
     let active = true;
     api("/me/documents/processing-options")
-      .then(({ providers, quota: nextQuota }) => {
+      .then(({ providers, defaultProvider: serverDefault, quota: nextQuota }) => {
         if (!Array.isArray(providers) || !providers.includes("manual")) {
           throw new Error("تعذّر تحميل طرق قراءة المستند.");
         }
         if (active) {
-          setAvailable(Object.keys(processingNames).filter((choice) => providers.includes(choice)));
+          const list = Object.keys(processingNames).filter((choice) => providers.includes(choice));
+          const resolvedDefault = resolveDefaultProvider(list, serverDefault);
+          setAvailable(list);
+          setDefaultProvider(resolvedDefault);
           setQuota(nextQuota ?? null);
+          onOptionsLoaded?.({ available: list, defaultProvider: resolvedDefault });
+          if (!userSelectedProvider) {
+            setProvider(resolvedDefault);
+            setConsent(isExternalProvider(resolvedDefault));
+          }
         }
       })
       .catch((error) => { if (active) setOptionsError(error); });
@@ -1898,7 +2103,7 @@ function DocumentUpload({ run, saving }) {
             await api(`/me/documents?${query}`, { body: file, type: file.type });
           } catch (error) {
             if (error.status === 409) {
-              throw new Error("الصورة دي مرفوعة بطريقة قراءة تانية. افتحها من قائمة المستندات.");
+              throw new Error("الصورة دي مرفوعة بالفعل بطريقة قراءة تانية. يمكنك تغيير طريقة مراجعتها من زر (تغيير المراجعة) في قائمة المستندات.");
             }
             if (error.status === 429) {
               throw new Error("وصلت للحد اليومي المسموح لرفع المستندات.");
@@ -1907,35 +2112,82 @@ function DocumentUpload({ run, saving }) {
           }
           setAttempt((n) => n + 1);
           form.reset();
-          setProvider("manual");
-          setConsent(false);
+          setProvider(defaultProvider);
+          setConsent(isExternalProvider(defaultProvider));
+          setUserSelectedProvider(false);
+          setShowPicker(false);
         });
       }}>
         <label>
           نوع المستند
-          <select name="kind" onChange={() => setConsent(false)}>
+          <select name="kind">
             <option value="PRESCRIPTION">روشتة</option>
             <option value="LAB_REPORT">تحليل</option>
           </select>
         </label>
-        <label>
-          طريقة قراءة المستند
-          <select value={provider} disabled={!available.length || saving} onChange={(event) => {
-            setProvider(event.target.value);
-            setConsent(false);
-          }}>
-            {Object.entries(processingNames).map(([choice, name]) => (
-              <option key={choice} value={choice} disabled={!available.includes(choice)}>
-                {name}{available.length > 0 && !available.includes(choice) ? " · غير مفعّل" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div
+          style={{
+            padding: "0.7rem 0.85rem",
+            borderRadius: "10px",
+            background: "var(--surface-soft, #f0f5fc)",
+            border: "1px solid var(--line)",
+            display: "grid",
+            gap: "0.4rem",
+          }}
+        >
+          <div className="section-head" style={{ margin: 0 }}>
+            <div>
+              <strong>
+                {provider === "manual"
+                  ? "طريقة المراجعة: مراجعة يدوية"
+                  : `المراجعة الافتراضية: الذكاء الاصطناعي (${processingNames[provider]})`}
+              </strong>
+              <div>
+                <small className="muted">
+                  {provider === "manual"
+                    ? "ستقوم بإدخال ومراجعة بيانات الروشتة يدويًا بعد الرفع."
+                    : "تُراجع الروشتة تلقائيًا بالذكاء الاصطناعي، ويمكنك التغيير للمراجعة اليدوية أو الكول سنتر في أي وقت."}
+                </small>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!available.length || saving}
+              onClick={() => setShowPicker((open) => !open)}
+            >
+              {showPicker ? "إخفاء الخيارات" : "تغيير طريقة المراجعة"}
+            </button>
+          </div>
+          {showPicker && (
+            <label style={{ marginTop: "0.3rem" }}>
+              اختر طريقة قراءة المستند
+              <select
+                value={provider}
+                disabled={!available.length || saving}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setProvider(next);
+                  setUserSelectedProvider(true);
+                  setConsent(isExternalProvider(next));
+                }}
+              >
+                {Object.entries(processingNames).map(([choice, name]) => (
+                  <option key={choice} value={choice} disabled={!available.includes(choice)}>
+                    {name}
+                    {choice === defaultProvider && choice !== "manual" ? " (افتراضي AI)" : ""}
+                    {available.length > 0 && !available.includes(choice) ? " · غير مفعّل" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
         {provider === "local" && <small>الصورة تُقرأ على خادم البوابة من غير إرسالها لمزوّد خارجي.</small>}
         {external && (
           <label className="check">
             <input type="checkbox" checked={consent} required onChange={(event) => setConsent(event.target.checked)} />
-            أوافق على إرسال الصورة دي إلى {processingNames[provider]} لقراءة المستند.
+            أوافق على المراجعة الافتراضية للمستند بواسطة {processingNames[provider]} (ويمكنني التغيير في أي وقت).
           </label>
         )}
         {optionsError && (
@@ -1949,7 +2201,7 @@ function DocumentUpload({ run, saving }) {
         )}
         <label className="upload-label">
           صورة أو ملف PDF للورقة
-          <input name="image" required type="file" accept="image/jpeg,image/png,application/pdf" onChange={() => setConsent(false)} />
+          <input name="image" required type="file" accept="image/jpeg,image/png,application/pdf" />
           <small>JPG أو PNG أو PDF · لحد 10 ميجابايت</small>
         </label>
         <button disabled={saving || !canUpload}>رفع المستند</button>
@@ -1982,6 +2234,8 @@ function Portal() {
   const [documents, setDocuments] = useState([]);
   const [sharedDocs, setSharedDocs] = useState({ received: [], sent: [] });
   const [sharingDoc, setSharingDoc] = useState(null);
+  const [reprocessingDoc, setReprocessingDoc] = useState(null);
+  const [docProcessingMeta, setDocProcessingMeta] = useState({ available: [], defaultProvider: "manual" });
   const [reviewDocId, setReviewDocId] = useState("");
   const [showPrintReport, setShowPrintReport] = useState(false);
   const [card, setCard] = useState(null);
@@ -2572,13 +2826,37 @@ function Portal() {
                 doc={review}
                 run={run}
                 onClose={() => setReview(null)}
+                onChangeMethod={(docItem) => {
+                  setReview(null);
+                  setReprocessingDoc(docItem);
+                }}
+                onRequestHumanReview={(docItem) => {
+                  setReview(null);
+                  setReviewDocId(docItem.id);
+                  navigate("reviews");
+                }}
               />
             ) : (
               <>
                 <SectionTitle
                   title="مركز المستندات"
-                  detail="تابع حالة القراءة، أدخل البيانات يدويًا، احذف المستند أو أرسله لمستخدم آخر بالبحث بالاسم."
+                  detail="تُراجع الروشتات والتحاليل تلقائيًا بالذكاء الاصطناعي، ويمكنك تغيير طريقة المراجعة ليدوي أو طلب مراجعة الكول سنتر / الطبيب في أي وقت."
                 />
+                {reprocessingDoc && (
+                  <ReprocessDocumentPanel
+                    doc={reprocessingDoc}
+                    available={docProcessingMeta.available}
+                    defaultProvider={docProcessingMeta.defaultProvider}
+                    run={run}
+                    saving={saving}
+                    onClose={() => setReprocessingDoc(null)}
+                    onOpenReview={(updatedDoc) => setReview(updatedDoc)}
+                    onRequestHumanReview={(docItem) => {
+                      setReviewDocId(docItem.id);
+                      navigate("reviews");
+                    }}
+                  />
+                )}
                 {sharingDoc && (
                   <ShareDocumentPanel
                     api={api}
@@ -2645,6 +2923,16 @@ function Portal() {
                               {doc.status === "FAILED" ? "إدخال يدوي" : "مراجعة"}
                             </button>
                           )}
+                          {doc.status !== "APPROVED" && doc.status !== "PROCESSING" && (
+                            <button
+                              type="button"
+                              className="ghost"
+                              disabled={saving}
+                              onClick={() => setReprocessingDoc(doc)}
+                            >
+                              تغيير المراجعة
+                            </button>
+                          )}
                           <a
                             className="quiet"
                             href={`/v1/me/documents/${doc.id}/image`}
@@ -2681,6 +2969,7 @@ function Portal() {
                               run(async () => {
                                 await api(`/me/documents/${doc.id}/delete`, { body: {} });
                                 if (sharingDoc?.id === doc.id) setSharingDoc(null);
+                                if (reprocessingDoc?.id === doc.id) setReprocessingDoc(null);
                               });
                             }}
                           >
@@ -2690,7 +2979,11 @@ function Portal() {
                       </div>
                     ))}
                   </section>
-                  <DocumentUpload run={run} saving={saving} />
+                  <DocumentUpload
+                    run={run}
+                    saving={saving}
+                    onOptionsLoaded={setDocProcessingMeta}
+                  />
                   <SharedDocumentsPanel
                     api={api}
                     shared={sharedDocs}

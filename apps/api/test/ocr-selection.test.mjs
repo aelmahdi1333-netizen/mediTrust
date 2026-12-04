@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ExtractionWorker } from '../../../dist/extraction.js';
-import { availableOcrProviders, selectOcrProvider } from '../../../dist/ocr-policy.js';
+import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from '../../../dist/ocr-policy.js';
+import { PatientData } from '../../../dist/patient-data.js';
 import { PrivateImages, sha256 } from '../../../dist/storage.js';
 
 function configure(context, settings) {
@@ -99,4 +100,96 @@ test('operator-configured database OCR models extend available providers', (cont
   });
   assert.deepEqual(availableOcrProviders(['local', 'openai']), ['manual', 'local']);
   assert.equal(selectOcrProvider('local', undefined, ['local']).provider, 'local');
+});
+
+test('defaultOcrProvider prefers configured AI models and falls back cleanly to manual', () => {
+  assert.equal(defaultOcrProvider(['manual', 'local', 'openai', 'gemini']), 'gemini');
+  assert.equal(defaultOcrProvider(['manual', 'local', 'openai', 'claude'], 'claude'), 'claude');
+  assert.equal(defaultOcrProvider(['manual', 'local', 'openai'], 'gemini'), 'openai');
+  assert.equal(defaultOcrProvider(['manual', 'local']), 'local');
+  assert.equal(defaultOcrProvider(['manual'], 'gemini'), 'manual');
+});
+
+test('PatientData.reprocessDocument switches between AI and manual and rejects PROCESSING/APPROVED', async () => {
+  let stored = {
+    id: '31313131-3131-4131-8131-313131313131',
+    kind: 'PRESCRIPTION',
+    status: 'REVIEW',
+    mimeType: 'image/jpeg',
+    createdAt: new Date(),
+    version: 2,
+    draft: { rows: [{ title: 'Amoxicillin', details: { dose: '500mg' } }] },
+    provider: 'gemini:gemini-3.5-flash',
+    requestedProvider: 'gemini',
+  };
+  const auditActions = [];
+  let lastUpdate = null;
+  const tx = {
+    $queryRaw: async () => [],
+    patientProfile: {
+      findUnique: async () => ({ id: 'patient-1' }),
+      createMany: async () => ({ count: 0 }),
+      findUniqueOrThrow: async () => ({ id: 'patient-1' }),
+    },
+    document: {
+      findFirst: async () => ({ ...stored }),
+      updateMany: async ({ where, data }) => {
+        if (where.version !== stored.version || !where.status.in.includes(stored.status)) return { count: 0 };
+        lastUpdate = data;
+        stored = {
+          ...stored,
+          status: data.status,
+          requestedProvider: data.requestedProvider,
+          provider: data.provider,
+          version: stored.version + 1,
+        };
+        return { count: 1 };
+      },
+      findUniqueOrThrow: async () => ({ ...stored }),
+    },
+    auditEvent: {
+      create: async ({ data }) => {
+        auditActions.push(data.action);
+        return { id: 'audit-1' };
+      },
+    },
+  };
+  const db = { $transaction: async (fn) => fn(tx) };
+  const patients = new PatientData(db);
+
+  // Switch AI -> manual
+  const switchedManual = await patients.reprocessDocument('user-1', stored.id, {
+    provider: 'manual',
+    explicit: true,
+    externalConsentAt: null,
+  });
+  assert.equal(switchedManual.status, 'REVIEW');
+  assert.equal(switchedManual.requestedProvider, 'manual');
+  assert.equal(switchedManual.provider, 'manual');
+  assert.equal(lastUpdate.externalConsentAt, null);
+  assert.equal(auditActions[0], 'medical.document.reprocessed');
+
+  // Switch manual -> gemini AI
+  const consentTime = new Date();
+  const switchedAi = await patients.reprocessDocument('user-1', stored.id, {
+    provider: 'gemini',
+    explicit: true,
+    externalConsentAt: consentTime,
+  });
+  assert.equal(switchedAi.status, 'QUEUED');
+  assert.equal(switchedAi.requestedProvider, 'gemini');
+  assert.equal(switchedAi.provider, null);
+  assert.equal(lastUpdate.externalConsentAt, consentTime);
+
+  // Reject PROCESSING and APPROVED with 409
+  stored.status = 'PROCESSING';
+  await assert.rejects(
+    () => patients.reprocessDocument('user-1', stored.id, { provider: 'manual', explicit: true, externalConsentAt: null }),
+    { status: 409 },
+  );
+  stored.status = 'APPROVED';
+  await assert.rejects(
+    () => patients.reprocessDocument('user-1', stored.id, { provider: 'manual', explicit: true, externalConsentAt: null }),
+    { status: 409 },
+  );
 });

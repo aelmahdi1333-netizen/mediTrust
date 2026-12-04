@@ -116,6 +116,27 @@ Set<DocumentProcessing> documentProcessingOptions(Object? data) {
   };
 }
 
+DocumentProcessing defaultDocumentProcessing(
+  Object? data,
+  Set<DocumentProcessing> available,
+) {
+  final rawDefault = data is Map ? data['defaultProvider'] : null;
+  if (rawDefault is String && rawDefault != 'manual') {
+    for (final mode in available) {
+      if (mode.name == rawDefault) return mode;
+    }
+  }
+  for (final candidate in const [
+    DocumentProcessing.gemini,
+    DocumentProcessing.openai,
+    DocumentProcessing.claude,
+    DocumentProcessing.local,
+  ]) {
+    if (available.contains(candidate)) return candidate;
+  }
+  return DocumentProcessing.manual;
+}
+
 String? documentUploadPath({
   required String kind,
   required Set<DocumentProcessing> available,
@@ -325,6 +346,7 @@ const activityLabels = {
   'medical.entry.restored': 'استعادة بند',
   'medical.timeline.exported': 'تنزيل السجل',
   'medical.document.created': 'رفع مستند',
+  'medical.document.reprocessed': 'تغيير طريقة مراجعة مستند',
   'medical.document.approved': 'اعتماد نتيجة المراجعة',
   'medical.document.rejected': 'رفض مسودة مستند',
   'medical.document.deleted': 'حذف مستند',
@@ -385,7 +407,10 @@ class _HomeState extends State<Home> {
   List<dynamic> serverMobileModels = [];
   String uploadKind = 'PRESCRIPTION';
   Set<DocumentProcessing> availableProcessing = const {};
+  DocumentProcessing defaultProcessing = DocumentProcessing.manual;
   DocumentProcessing uploadProcessing = DocumentProcessing.manual;
+  bool userChangedProcessing = false;
+  bool showProcessingPicker = false;
   bool externalProcessingConsent = false;
   String? error, next, archivedNext;
   bool busy = false;
@@ -452,10 +477,19 @@ class _HomeState extends State<Home> {
       card = result[2] as Map<String, dynamic>;
       openTasks = result[3]['open'] as List;
       completedTasks = result[3]['completed'] as List;
-      availableProcessing = result[4] as Set<DocumentProcessing>;
-      if (!availableProcessing.contains(uploadProcessing)) {
-        uploadProcessing = DocumentProcessing.manual;
-        externalProcessingConsent = false;
+      final processingInfo =
+          result[4]
+              as ({
+                Set<DocumentProcessing> available,
+                DocumentProcessing defaultMode,
+              });
+      availableProcessing = processingInfo.available;
+      defaultProcessing = processingInfo.defaultMode;
+      if (!userChangedProcessing ||
+          !availableProcessing.contains(uploadProcessing)) {
+        uploadProcessing = defaultProcessing;
+        externalProcessingConsent = defaultProcessing.external;
+        userChangedProcessing = false;
       }
       final qa = result[5];
       if (qa is Map) {
@@ -496,7 +530,8 @@ class _HomeState extends State<Home> {
     });
   }
 
-  Future<Set<DocumentProcessing>> loadDocumentProcessingOptions() async {
+  Future<({Set<DocumentProcessing> available, DocumentProcessing defaultMode})>
+  loadDocumentProcessingOptions() async {
     try {
       final data = await api
           .json('/me/documents/processing-options')
@@ -504,9 +539,14 @@ class _HomeState extends State<Home> {
       if (data is Map && data['quota'] is Map) {
         documentQuota = Map<String, dynamic>.from(data['quota'] as Map);
       }
-      return documentProcessingOptions(data);
+      final available = documentProcessingOptions(data);
+      final defaultMode = defaultDocumentProcessing(data, available);
+      return (available: available, defaultMode: defaultMode);
     } catch (_) {
-      return const {};
+      return (
+        available: const <DocumentProcessing>{},
+        defaultMode: DocumentProcessing.manual,
+      );
     }
   }
 
@@ -556,7 +596,10 @@ class _HomeState extends State<Home> {
     serverMobileModels = [];
     uploadKind = 'PRESCRIPTION';
     availableProcessing = const {};
+    defaultProcessing = DocumentProcessing.manual;
     uploadProcessing = DocumentProcessing.manual;
+    userChangedProcessing = false;
+    showProcessingPicker = false;
     externalProcessingConsent = false;
     next = null;
     tab = 0;
@@ -608,7 +651,6 @@ class _HomeState extends State<Home> {
       setState(() {
         pendingImage = bytes;
         pendingMimeType = 'image/jpeg';
-        externalProcessingConsent = false;
       });
     }
   }
@@ -623,7 +665,6 @@ class _HomeState extends State<Home> {
       setState(() {
         pendingImage = bytes;
         pendingMimeType = 'application/pdf';
-        externalProcessingConsent = false;
       });
     }
   }
@@ -654,8 +695,10 @@ class _HomeState extends State<Home> {
       setState(() {
         pendingImage = null;
         pendingMimeType = 'image/jpeg';
-        uploadProcessing = DocumentProcessing.manual;
-        externalProcessingConsent = false;
+        uploadProcessing = defaultProcessing;
+        externalProcessingConsent = defaultProcessing.external;
+        userChangedProcessing = false;
+        showProcessingPicker = false;
       });
     }
     await refresh();
@@ -769,6 +812,134 @@ class _HomeState extends State<Home> {
 
   Future<void> viewDocImage(String path) =>
       viewBinaryDocument(context, (p) => api.send(p), path);
+
+  Future<void> openReprocessDialog(Map<String, dynamic> doc) async {
+    if (availableProcessing.isEmpty) {
+      await run(refresh);
+    }
+    if (!mounted || availableProcessing.isEmpty) return;
+    final currentRaw = (doc['requestedProvider'] as String?) ?? 'manual';
+    DocumentProcessing selected = currentRaw != 'manual'
+        ? DocumentProcessing.manual
+        : (defaultProcessing != DocumentProcessing.manual &&
+                  availableProcessing.contains(defaultProcessing)
+              ? defaultProcessing
+              : DocumentProcessing.manual);
+    bool dialogConsent = selected.external;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: const Text('تغيير طريقة مراجعة المستند'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'الطريقة الحالية: ${_processingLabel(currentRaw)}',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<DocumentProcessing>(
+                  key: ValueKey(selected),
+                  initialValue: selected,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'اختر الطريقة الجديدة',
+                  ),
+                  items: [
+                    for (final mode in availableProcessing)
+                      DropdownMenuItem(
+                        value: mode,
+                        child: Text(
+                          mode == defaultProcessing &&
+                                  mode != DocumentProcessing.manual
+                              ? '${mode.label} (افتراضي AI)'
+                              : mode.label,
+                        ),
+                      ),
+                  ],
+                  onChanged: (mode) {
+                    if (mode == null) return;
+                    setDialog(() {
+                      selected = mode;
+                      dialogConsent = mode.external;
+                    });
+                  },
+                ),
+                const SizedBox(height: 8),
+                if (selected == DocumentProcessing.manual)
+                  const Text(
+                    'سيتم تحويل المستند إلى مراجعة وإدخال يدوي فورًا.',
+                  ),
+                if (selected == DocumentProcessing.local)
+                  const Text(
+                    'تُعاد قراءة المستند على خادم البوابة المحلي دون إرسال خارجي.',
+                  ),
+                if (selected.external)
+                  CheckboxListTile(
+                    value: dialogConsent,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      'أوافق على إعادة مراجعة المستند بواسطة ${selected.label}.',
+                    ),
+                    onChanged: (v) =>
+                        setDialog(() => dialogConsent = v ?? false),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: selected.external && !dialogConsent
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: Text(
+                selected == DocumentProcessing.manual
+                    ? 'تحويل ليدوي'
+                    : 'إعادة المراجعة بالذكاء الاصطناعي',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    await run(() async {
+      final updated =
+          await api.json(
+                '/me/documents/${doc['id']}/reprocess',
+                body: {
+                  'provider': selected.name,
+                  if (selected.external) 'consent': true,
+                },
+              )
+              as Map<String, dynamic>;
+      await refresh();
+      if (mounted) {
+        setState(() {
+          notice = selected == DocumentProcessing.manual
+              ? 'تم تحويل المستند إلى المراجعة اليدوية.'
+              : 'تم إرسال المستند لإعادة المراجعة عبر ${selected.label}.';
+        });
+      }
+      if (selected == DocumentProcessing.manual && mounted) {
+        await review(updated);
+      }
+    });
+  }
+
+  String _processingLabel(String? provider) {
+    for (final mode in DocumentProcessing.values) {
+      if (mode.name == provider) return mode.label;
+    }
+    return provider ?? 'مراجعة يدوية';
+  }
 
   Future<void> deleteDoc(Map<String, dynamic> doc) async {
     final ok = await showDialog<bool>(
@@ -1266,7 +1437,6 @@ class _HomeState extends State<Home> {
                 ? null
                 : (value) => setState(() {
                     uploadKind = value!;
-                    externalProcessingConsent = false;
                   }),
           ),
           if (availableProcessing.isEmpty) ...[
@@ -1276,21 +1446,83 @@ class _HomeState extends State<Home> {
               child: const Text('أعد تحميل طرق المعالجة'),
             ),
           ] else ...[
-            DropdownButtonFormField<DocumentProcessing>(
-              key: ValueKey(uploadProcessing),
-              initialValue: uploadProcessing,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'طريقة المعالجة'),
-              items: [
-                for (final mode in availableProcessing)
-                  DropdownMenuItem(value: mode, child: Text(mode.label)),
-              ],
-              onChanged: busy
-                  ? null
-                  : (mode) => setState(() {
-                      uploadProcessing = mode!;
-                      externalProcessingConsent = false;
-                    }),
+            Card(
+              margin: const EdgeInsets.symmetric(vertical: 8),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                uploadProcessing == DocumentProcessing.manual
+                                    ? 'طريقة المراجعة: إدخال يدوي'
+                                    : 'المراجعة الافتراضية: الذكاء الاصطناعي (${uploadProcessing.label})',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                uploadProcessing == DocumentProcessing.manual
+                                    ? 'ستقوم بإدخال ومراجعة بيانات الروشتة يدويًا بعد الرفع.'
+                                    : 'تُراجع الروشتة تلقائيًا بالذكاء الاصطناعي، ويمكنك التغيير في أي وقت.',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => setState(
+                                  () => showProcessingPicker =
+                                      !showProcessingPicker,
+                                ),
+                          child: Text(
+                            showProcessingPicker ? 'إخفاء' : 'تغيير الطريقة',
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (showProcessingPicker) ...[
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<DocumentProcessing>(
+                        key: ValueKey(uploadProcessing),
+                        initialValue: uploadProcessing,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'طريقة المعالجة',
+                        ),
+                        items: [
+                          for (final mode in availableProcessing)
+                            DropdownMenuItem(
+                              value: mode,
+                              child: Text(
+                                mode == defaultProcessing &&
+                                        mode != DocumentProcessing.manual
+                                    ? '${mode.label} (افتراضي AI)'
+                                    : mode.label,
+                              ),
+                            ),
+                        ],
+                        onChanged: busy
+                            ? null
+                            : (mode) => setState(() {
+                                uploadProcessing = mode!;
+                                userChangedProcessing = true;
+                                externalProcessingConsent = mode.external;
+                              }),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
             if (uploadProcessing == DocumentProcessing.local)
               const Text(
@@ -1300,13 +1532,13 @@ class _HomeState extends State<Home> {
             if (uploadProcessing.external)
               CheckboxListTile(
                 value: externalProcessingConsent,
-                onChanged: busy || pendingImage == null
+                onChanged: busy
                     ? null
                     : (checked) => setState(
                         () => externalProcessingConsent = checked ?? false,
                       ),
                 title: Text(
-                  'أوافق على إرسال الصورة دي إلى ${uploadProcessing.label} لقراءتها.',
+                  'أوافق على المراجعة الافتراضية للمستند بواسطة ${uploadProcessing.label} (ويمكنني التغيير في أي وقت).',
                 ),
                 contentPadding: EdgeInsets.zero,
               ),
@@ -1362,7 +1594,7 @@ class _HomeState extends State<Home> {
               child: ListTile(
                 title: Text(item['kind'] == 'PRESCRIPTION' ? 'روشتة' : 'تحليل'),
                 subtitle: Text(
-                  '${statuses[item['status']] ?? '—'}${item['provider'] != null && !(item['provider'] as String).contains(':') && item['provider'] != 'manual' ? ' · ${item['provider']}' : ''}',
+                  '${statuses[item['status']] ?? '—'} · ${item['provider'] != null && !(item['provider'] as String).contains(':') && item['provider'] != 'manual' ? item['provider'] : _processingLabel(item['requestedProvider'] as String?)}',
                 ),
                 onTap: busy
                     ? null
@@ -1375,6 +1607,8 @@ class _HomeState extends State<Home> {
                     final docMap = Map<String, dynamic>.from(item as Map);
                     if (action == 'review') {
                       run(() => review(docMap));
+                    } else if (action == 'reprocess') {
+                      openReprocessDialog(docMap);
                     } else if (action == 'image') {
                       run(() => viewDocImage('/me/documents/${docMap['id']}/image'));
                     } else if (action == 'call_center') {
@@ -1400,6 +1634,12 @@ class _HomeState extends State<Home> {
                         child: Text(
                           item['status'] == 'FAILED' ? 'إدخال يدوي' : 'مراجعة واعتماد',
                         ),
+                      ),
+                    if (item['status'] != 'APPROVED' &&
+                        item['status'] != 'PROCESSING')
+                      const PopupMenuItem(
+                        value: 'reprocess',
+                        child: Text('تغيير طريقة المراجعة (AI / يدوي)'),
                       ),
                     const PopupMenuItem(
                       value: 'call_center',

@@ -10,7 +10,7 @@ import {
 import { Accounts, CurrentIdentity, OidcGuard, type Identity } from './auth.js';
 import { Db } from './db.js';
 import type { DocumentKind, EntryKind } from './generated/prisma/client.js';
-import { availableOcrProviders, selectOcrProvider } from './ocr-policy.js';
+import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from './ocr-policy.js';
 import { validatedDetails } from './patient-data.js';
 import { PrivateImages, safeDocument, sha256 } from './storage.js';
 import { createUserNotification } from './v2-helpers.js';
@@ -78,27 +78,27 @@ export class DoctorController {
   private async enabledServerProviders() {
     const rows = await this.db.aiModel.findMany({
       where: { target: 'SERVER_OCR', enabled: true, provider: { not: null } },
-      select: { provider: true, apiKeyEncrypted: true, endpointUrl: true },
+      select: { provider: true, isDefault: true, apiKeyEncrypted: true, endpointUrl: true },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
       take: 100,
     });
-    const configured = rows
-      .filter((row) => {
-        if (row.provider === 'local') return Boolean(row.endpointUrl?.trim() || process.env.OLLAMA_OCR_URL?.trim());
-        if (row.apiKeyEncrypted) return true;
-        if (row.provider === 'openai') return Boolean(process.env.OPENAI_API_KEY?.trim());
-        if (row.provider === 'claude') return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
-        if (row.provider === 'gemini') return Boolean(process.env.GEMINI_API_KEY?.trim());
-        return false;
-      })
-      .map((r) => r.provider!)
-      .filter(Boolean);
-    return availableOcrProviders(configured);
+    const eligible = rows.filter((row) => {
+      if (row.provider === 'local') return Boolean(row.endpointUrl?.trim() || process.env.OLLAMA_OCR_URL?.trim());
+      if (row.apiKeyEncrypted) return true;
+      if (row.provider === 'openai') return Boolean(process.env.OPENAI_API_KEY?.trim());
+      if (row.provider === 'claude') return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+      if (row.provider === 'gemini') return Boolean(process.env.GEMINI_API_KEY?.trim());
+      return false;
+    });
+    const providers = availableOcrProviders(eligible.map((r) => r.provider!).filter(Boolean));
+    const defaultProvider = defaultOcrProvider(providers, eligible.find((r) => r.isDefault)?.provider);
+    return { providers, defaultProvider };
   }
 
   @Get('workspace')
   async workspace(@CurrentIdentity() identity: Identity) {
     const { doctor, memberships } = await this.doctorContext(identity);
-    const [submissions, providers] = await Promise.all([
+    const [submissions, providerInfo] = await Promise.all([
       this.db.doctorSubmission.findMany({
         where: { doctorUserId: doctor.id },
         select: {
@@ -119,7 +119,8 @@ export class DoctorController {
         companyType: m.company.type,
       })),
       submissions,
-      providers,
+      providers: providerInfo.providers,
+      defaultProvider: providerInfo.defaultProvider,
     };
   }
 
@@ -149,7 +150,7 @@ export class DoctorController {
   ) {
     if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
     const { doctor, hospital } = await this.doctorContext(identity, query.companyId);
-    const providers = await this.enabledServerProviders();
+    const { providers } = await this.enabledServerProviders();
     const selection = selectOcrProvider(query.provider, query.consent, providers);
     const { bytes: normalized, mimeType, ext } = await safeDocument(body, type.split(';', 1)[0]);
     const digest = sha256(normalized);
