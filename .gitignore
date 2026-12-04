@@ -13,6 +13,9 @@ infra/ec2/env/*.env
 *.p12
 *.pfx
 *.key
+*.jks
+*.keystore
+apps/mobile/android/key.properties
 .ec2-deploy.lock
 apps/web/dist/
 apps/mobile/.dart_tool/
