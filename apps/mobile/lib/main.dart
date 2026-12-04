@@ -1595,6 +1595,33 @@ class _HomeState extends State<Home> {
                 child: const Text('مشاركة البطاقة للطباعة'),
               ),
             ),
+            if (card?['summary'] is Map)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if ((card!['summary'] as Map)['name'] != null)
+                        Text(
+                          'الاسم: ${(card!['summary'] as Map)['name']}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      if ((card!['summary'] as Map)['bloodType'] != null)
+                        Text(
+                          'فصيلة الدم: ${(card!['summary'] as Map)['bloodType']}',
+                        ),
+                      if ((card!['summary'] as Map)['emergencyContact'] != null)
+                        Text(
+                          'رقم الطوارئ: ${(card!['summary'] as Map)['emergencyContact']}',
+                        ),
+                      Text(
+                        'البنود المشاركة: ${(((card!['summary'] as Map)['entries'] as List?)?.length) ?? 0}',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             OutlinedButton(
               onPressed: busy
                   ? null
@@ -2787,6 +2814,9 @@ class _ChooseSummaryState extends State<ChooseSummary> {
   late List<dynamic> entries = widget.entries;
   late String? next = widget.next;
   String query = '';
+  String bloodType = '';
+  String emergencyContact = '';
+  String emergencyNotes = '';
   bool loading = false, error = false;
   bool consent = false, rotate = false;
 
@@ -2825,16 +2855,50 @@ class _ChooseSummaryState extends State<ChooseSummary> {
     title: const Text('ملخص الطوارئ'),
     content: SizedBox(
       width: 440,
-      child: ListView(
-        shrinkWrap: true,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           const Text(
             'البنود المختارة والجرعة المسجلة للدواء ممكن يشوفها أي شخص معاه الكود.',
           ),
           TextField(
             controller: name,
             maxLength: 120,
+            onChanged: (_) => setState(() {}),
             decoration: const InputDecoration(labelText: 'اسم للعرض (اختياري)'),
+          ),
+          DropdownButtonFormField<String>(
+            initialValue: bloodType,
+            decoration: const InputDecoration(labelText: 'فصيلة الدم (اختياري)'),
+            items: const [
+              DropdownMenuItem(value: '', child: Text('غير محدد')),
+              DropdownMenuItem(value: 'A+', child: Text('A+')),
+              DropdownMenuItem(value: 'A-', child: Text('A-')),
+              DropdownMenuItem(value: 'B+', child: Text('B+')),
+              DropdownMenuItem(value: 'B-', child: Text('B-')),
+              DropdownMenuItem(value: 'AB+', child: Text('AB+')),
+              DropdownMenuItem(value: 'AB-', child: Text('AB-')),
+              DropdownMenuItem(value: 'O+', child: Text('O+')),
+              DropdownMenuItem(value: 'O-', child: Text('O-')),
+            ],
+            onChanged: (v) => setState(() => bloodType = v ?? ''),
+          ),
+          TextFormField(
+            initialValue: emergencyContact,
+            onChanged: (v) => setState(() => emergencyContact = v),
+            textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(
+              labelText: 'رقم تواصل للطوارئ (اختياري)',
+            ),
+          ),
+          TextFormField(
+            initialValue: emergencyNotes,
+            onChanged: (v) => setState(() => emergencyNotes = v),
+            decoration: const InputDecoration(
+              labelText: 'ملاحظات طوارئ (اختياري)',
+            ),
           ),
           if (widget.lookup != null) ...[
             TextField(
@@ -2904,7 +2968,8 @@ class _ChooseSummaryState extends State<ChooseSummary> {
             title: const Text('أوافق على مشاركة البنود المحددة'),
             onChanged: (value) => setState(() => consent = value!),
           ),
-        ],
+          ],
+        ),
       ),
     ),
     actions: [
@@ -2913,7 +2978,13 @@ class _ChooseSummaryState extends State<ChooseSummary> {
         child: const Text('رجوع'),
       ),
       FilledButton(
-        onPressed: !consent || selected.isEmpty
+        onPressed:
+            !consent ||
+                (selected.isEmpty &&
+                    name.text.trim().isEmpty &&
+                    bloodType.isEmpty &&
+                    emergencyContact.trim().isEmpty &&
+                    emergencyNotes.trim().isEmpty)
             ? null
             : () => Navigator.pop(context, <String, dynamic>{
                 'ids': selected.keys.toList(),
@@ -2921,6 +2992,11 @@ class _ChooseSummaryState extends State<ChooseSummary> {
                   for (final entry in selected.values) entry['version'] ?? 0,
                 ],
                 'name': name.text,
+                if (bloodType.isNotEmpty) 'bloodType': bloodType,
+                if (emergencyContact.trim().isNotEmpty)
+                  'emergencyContact': emergencyContact.trim(),
+                if (emergencyNotes.trim().isNotEmpty)
+                  'emergencyNotes': emergencyNotes.trim(),
                 'consent': true,
                 'rotate': rotate,
               }),

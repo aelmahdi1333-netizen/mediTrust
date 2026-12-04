@@ -150,11 +150,36 @@ function CardSummary({ data, lang = "ar" }) {
         CONDITION: "الحالات المرضية",
         MEDICATION: "الأدوية الحالية",
       };
+  const relationText = {
+    SPOUSE: en ? "Spouse" : "الزوج / الزوجة",
+    CHILD: en ? "Child" : "ابن / ابنة",
+    PARENT: en ? "Parent" : "الوالد / الوالدة",
+    OTHER: en ? "Family member" : "أحد أفراد العائلة",
+  };
   return (
     <div className="summary" dir={en ? "ltr" : "rtl"}>
       {data.name && <h2>{data.name}</h2>}
+      {(data.bloodType || data.relation || data.companyName || data.emergencyContact || data.emergencyNotes) && (
+        <div style={{ display: "grid", gap: "0.3rem", marginBottom: "0.8rem", padding: "0.65rem 0.85rem", borderRadius: "10px", background: "#f0f5fc", border: "1px solid var(--line)" }}>
+          {data.relation && (
+            <small><strong>{en ? "Relation" : "صلة القرابة"}:</strong> {relationText[data.relation] || data.relation}</small>
+          )}
+          {data.companyName && (
+            <small><strong>{en ? "Organization" : "الجهة / الشركة"}:</strong> {data.companyName}</small>
+          )}
+          {data.bloodType && (
+            <small><strong>{en ? "Blood type" : "فصيلة الدم"}:</strong> <bdi dir="ltr">{data.bloodType}</bdi></small>
+          )}
+          {data.emergencyContact && (
+            <small><strong>{en ? "Emergency contact" : "رقم تواصل الطوارئ"}:</strong> <bdi dir="ltr">{data.emergencyContact}</bdi></small>
+          )}
+          {data.emergencyNotes && (
+            <small><strong>{en ? "Emergency notes" : "ملاحظات الطوارئ"}:</strong> {data.emergencyNotes}</small>
+          )}
+        </div>
+      )}
       {Object.entries(titles).map(([kind, title]) => {
-        const entries = data.entries.filter((item) => item.kind === kind);
+        const entries = (data.entries ?? []).filter((item) => item.kind === kind);
         return (
           <section key={kind}>
             <h3>{title}</h3>
@@ -165,14 +190,18 @@ function CardSummary({ data, lang = "ar" }) {
                     <strong>{entry.title}</strong>
                     {entry.dose && <span> · {entry.dose}</span>}
                     <small>
-                      {entry.source === "SELF_REPORTED"
+                      {entry.source === "DEPENDENT_PROFILE"
                         ? en
-                          ? "Self-reported"
-                          : "أضافها صاحب الملف"
-                        : en
-                          ? "Reviewed by the record owner"
-                          : "راجعها صاحب الملف"}{" "}
-                      · {day(entry.reviewedAt, lang)}
+                          ? "Family dependent profile"
+                          : "ملف أحد أفراد العائلة"
+                        : entry.source === "SELF_REPORTED"
+                          ? en
+                            ? "Self-reported"
+                            : "أضافها صاحب الملف"
+                          : en
+                            ? "Reviewed by the record owner"
+                            : "راجعها صاحب الملف"}
+                      {entry.reviewedAt ? ` · ${day(entry.reviewedAt, lang)}` : ""}
                     </small>
                   </li>
                 ))}
@@ -695,13 +724,16 @@ function Review({ doc, run, onClose }) {
   );
 }
 
-function EmergencySettings({ card, run }) {
+function EmergencySettings({ card, run, userName }) {
   const [chosen, setChosen] = useState([]);
   const [options, setOptions] = useState({ items: [], next: null });
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(true);
   const [choiceError, setChoiceError] = useState(false);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(card?.summary?.name || userName || "");
+  const [bloodType, setBloodType] = useState(card?.summary?.bloodType || "");
+  const [emergencyContact, setEmergencyContact] = useState(card?.summary?.emergencyContact || "");
+  const [emergencyNotes, setEmergencyNotes] = useState(card?.summary?.emergencyNotes || "");
   const [consent, setConsent] = useState(false);
   const [preview, setPreview] = useState(false);
   const [qr, setQr] = useState("");
@@ -742,11 +774,30 @@ function EmergencySettings({ card, run }) {
     setChosen((previous) => add ? [...previous, entry] : previous.filter((row) => row.id !== entry.id));
     setConsent(false);
   }
+  const hasContent = chosen.length > 0 || Boolean(name.trim() || bloodType.trim() || emergencyContact.trim() || emergencyNotes.trim());
   function publish(rotate = false) {
-    run(() =>
-      api("/me/emergency", { body: { ids: selected.map((row) => row.id),
-        versions: selected.map((row) => row.version), name, consent, rotate } }),
-    );
+    run(async () => {
+      try {
+        await api("/me/emergency", {
+          body: {
+            ids: selected.map((row) => row.id),
+            versions: selected.map((row) => row.version),
+            name,
+            ...(bloodType.trim() ? { bloodType: bloodType.trim() } : {}),
+            ...(emergencyContact.trim() ? { emergencyContact: emergencyContact.trim() } : {}),
+            ...(emergencyNotes.trim() ? { emergencyNotes: emergencyNotes.trim() } : {}),
+            consent,
+            rotate,
+          },
+        });
+      } catch (issue) {
+        if (issue?.status === 403) {
+          location.assign("/v1/auth/login?mode=individual&stepup=1&page=emergency");
+          return;
+        }
+        throw issue;
+      }
+    });
   }
   return (
     <div className="two-col">
@@ -758,11 +809,42 @@ function EmergencySettings({ card, run }) {
         </p>
         <div className="form">
           <label>
-            اسم للعرض (اختياري)
+            اسم للعرض على البطاقة
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
               maxLength={120}
+              placeholder="الاسم الكامل"
+            />
+          </label>
+          <div className="two-col">
+            <label>
+              فصيلة الدم (اختياري)
+              <select value={bloodType} onChange={(e) => setBloodType(e.target.value)}>
+                <option value="">غير محدد</option>
+                {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((bt) => (
+                  <option key={bt} value={bt}>{bt}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              رقم تواصل للطوارئ (اختياري)
+              <input
+                value={emergencyContact}
+                onChange={(e) => setEmergencyContact(e.target.value)}
+                dir="ltr"
+                maxLength={120}
+                placeholder="+20 1X XXXX XXXX"
+              />
+            </label>
+          </div>
+          <label>
+            ملاحظات طوارئ إضافية (اختياري)
+            <input
+              value={emergencyNotes}
+              onChange={(e) => setEmergencyNotes(e.target.value)}
+              maxLength={400}
+              placeholder="مثال: رقم قريب أو تنبيه هام للمسعف"
             />
           </label>
           <form className="filter-form" onSubmit={(event) => {
@@ -801,13 +883,13 @@ function EmergencySettings({ card, run }) {
           <div className="actions">
             <button
               className="secondary"
-              disabled={!chosen.length}
+              disabled={!hasContent}
               onClick={() => setPreview(!preview)}
             >
               {preview ? "إخفاء المعاينة" : "معاينة الملخص"}
             </button>
             <button
-              disabled={!consent || !chosen.length}
+              disabled={!consent || !hasContent}
               onClick={() => publish()}
             >
               {card?.active ? "تحديث الملخص" : "تفعيل البطاقة"}
@@ -817,6 +899,9 @@ function EmergencySettings({ card, run }) {
             <CardSummary
               data={{
                 name,
+                bloodType: bloodType || undefined,
+                emergencyContact: emergencyContact || undefined,
+                emergencyNotes: emergencyNotes || undefined,
                 entries: selected.map((entry) => ({
                   ...entry,
                   dose: entry.details?.dose,
@@ -854,7 +939,7 @@ function EmergencySettings({ card, run }) {
               {qr && <a className="button secondary" href={qr} download="my-emergency-qr.png">تنزيل QR</a>}
               <button
                 className="secondary"
-                disabled={!consent || !chosen.length}
+                disabled={!consent || !hasContent}
                 onClick={() => publish(true)}
               >
                 استبدال الكود
@@ -1864,7 +1949,7 @@ function Portal() {
       ? requested
       : "individual";
   const target = query.get("page");
-  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && target === "timeline") ? target : "overview");
+  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && ["timeline", "emergency"].includes(target)) ? target : "overview");
   const [user, setUser] = useState(undefined);
   const [entries, setEntries] = useState([]);
   const [next, setNext] = useState(null);
@@ -2523,7 +2608,7 @@ function Portal() {
                 title="بطاقة الطوارئ وكود العيادة المؤقت"
                 detail="تحكّم في بطاقة الطوارئ الدائمة أو ولّد كود QR مؤقت لمدة 15 دقيقة لزيارة الطبيب."
               />
-              <EmergencySettings card={card} run={run} />
+              <EmergencySettings card={card} run={run} userName={user.name || user.email} />
               <ClinicQrPanel api={api} />
             </>
           )}

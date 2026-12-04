@@ -67,9 +67,12 @@ class DocumentUploadQuery {
 }
 
 class PublishDto {
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ArrayUnique() @IsUUID('4', { each: true }) ids!: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsUUID('4', { each: true }) ids?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsInt({ each: true }) @Min(0, { each: true }) versions?: number[];
   @IsOptional() @Transform(trim) @IsString() @MaxLength(120) name?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(10) bloodType?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(120) emergencyContact?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(400) emergencyNotes?: string;
   @Equals(true) consent!: true;
   @IsOptional() @IsBoolean() rotate?: boolean;
 }
@@ -305,7 +308,14 @@ export class MedicalController {
   @Post('emergency')
   async publish(@CurrentIdentity() identity: Identity, @Body() dto: PublishDto) {
     requireMfa(identity, true);
-    return this.emergency.publish((await this.accounts.current(identity)).id, dto.ids, dto.name, dto.rotate ?? false, dto.versions);
+    return this.emergency.publish(
+      (await this.accounts.current(identity)).id,
+      dto.ids ?? [],
+      dto.name,
+      dto.rotate ?? false,
+      dto.versions,
+      { bloodType: dto.bloodType, emergencyContact: dto.emergencyContact, emergencyNotes: dto.emergencyNotes },
+    );
   }
 
   @Post('emergency/revoke')

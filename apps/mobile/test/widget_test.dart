@@ -149,9 +149,11 @@ void main() {
     );
     final action = find.widgetWithText(FilledButton, 'تحقق وانشر');
     expect(tester.widget<FilledButton>(action).onPressed, isNull);
+    await tester.ensureVisible(find.text('حساسية تجريبية'));
     await tester.tap(find.text('حساسية تجريبية'));
     await tester.pump();
     expect(tester.widget<FilledButton>(action).onPressed, isNull);
+    await tester.ensureVisible(find.text('أوافق على مشاركة البنود المحددة'));
     await tester.tap(find.text('أوافق على مشاركة البنود المحددة'));
     await tester.pump();
     expect(tester.widget<FilledButton>(action).onPressed, isNotNull);

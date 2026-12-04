@@ -48,22 +48,65 @@ export class Emergency {
     });
   }
 
-  publish(userId: string, ids: string[], name: string | undefined, rotate: boolean, versions?: number[]) {
+  publish(
+    userId: string,
+    ids: string[],
+    name: string | undefined,
+    rotate: boolean,
+    versions?: number[],
+    extras?: { bloodType?: string; emergencyContact?: string; emergencyNotes?: string },
+  ) {
     return this.patients.scoped(userId, async (tx, patientId) => {
       await lockEmergencyProfile(tx, patientId);
-      const entries = await tx.medicalEntry.findMany({ where: { patientId, id: { in: ids }, archivedAt: null, kind: { in: ['ALLERGY', 'CONDITION', 'MEDICATION'] } },
-        select: { id: true, version: true, kind: true, title: true, details: true, createdAt: true, editedAt: true, documentId: true } });
-      if (!entries.length || entries.length !== ids.length) throw new BadRequestException('Select eligible entries from your timeline');
-      if (versions && versions.length !== ids.length) throw new BadRequestException('Provide one version per selected entry');
-      const expectedVersions = new Map(ids.map((id, index) => [id, versions?.[index] ?? 0]));
-      if (entries.some((entry) => entry.version !== expectedVersions.get(entry.id))) {
-        throw new ConflictException('The selected entries changed. Review them again before publishing.');
+      const cleanName = name?.trim() || null;
+      const cleanBloodType = extras?.bloodType?.trim() || null;
+      const cleanContact = extras?.emergencyContact?.trim() || null;
+      const cleanNotes = extras?.emergencyNotes?.trim() || null;
+      const hasCardInfo = Boolean(cleanName || cleanBloodType || cleanContact || cleanNotes);
+
+      let entries: Array<{
+        id: string; version: number; kind: string; title: string; details: unknown;
+        createdAt: Date; editedAt: Date | null; documentId: string | null;
+      }> = [];
+
+      if (ids.length > 0) {
+        entries = await tx.medicalEntry.findMany({
+          where: { patientId, id: { in: ids }, archivedAt: null, kind: { in: ['ALLERGY', 'CONDITION', 'MEDICATION'] } },
+          select: { id: true, version: true, kind: true, title: true, details: true, createdAt: true, editedAt: true, documentId: true },
+        });
+        if (!entries.length || entries.length !== ids.length) throw new BadRequestException('Select eligible entries from your timeline');
+        if (versions && versions.length !== ids.length) throw new BadRequestException('Provide one version per selected entry');
+        const expectedVersions = new Map(ids.map((id, index) => [id, versions?.[index] ?? 0]));
+        if (entries.some((entry) => entry.version !== expectedVersions.get(entry.id))) {
+          throw new ConflictException('The selected entries changed. Review them again before publishing.');
+        }
+      } else if (!hasCardInfo) {
+        throw new BadRequestException('Select eligible entries or enter display name / emergency info');
       }
-      const summary = { name: name?.trim() || null, entries: entries.map((entry) => {
-        const details = entry.details as Record<string, unknown>;
-        return { kind: entry.kind, title: entry.title, dose: entry.kind === 'MEDICATION' && typeof details.dose === 'string' ? details.dose : null,
-          reviewedAt: (entry.editedAt ?? entry.createdAt).toISOString(), source: entry.documentId ? 'DOCUMENT_REVIEW' : 'SELF_REPORTED' };
-      }) };
+
+      const activeMembership = await tx.membership.findFirst({
+        where: { userId, role: 'MEMBER', endedAt: null, company: { status: 'ACTIVE' } },
+        select: { company: { select: { name: true, portalLabel: true } } },
+      });
+      const companyName = activeMembership?.company.portalLabel || activeMembership?.company.name || null;
+
+      const summary = {
+        name: cleanName,
+        ...(cleanBloodType ? { bloodType: cleanBloodType } : {}),
+        ...(cleanContact ? { emergencyContact: cleanContact } : {}),
+        ...(cleanNotes ? { emergencyNotes: cleanNotes } : {}),
+        ...(companyName ? { companyName } : {}),
+        entries: entries.map((entry) => {
+          const details = entry.details as Record<string, unknown>;
+          return {
+            kind: entry.kind,
+            title: entry.title,
+            dose: entry.kind === 'MEDICATION' && typeof details.dose === 'string' ? details.dose : null,
+            reviewedAt: (entry.editedAt ?? entry.createdAt).toISOString(),
+            source: entry.documentId ? 'DOCUMENT_REVIEW' : 'SELF_REPORTED',
+          };
+        }),
+      };
       const previous = await tx.emergencyProfile.findUnique({ where: { patientId } });
       const token = !rotate && previous?.tokenEncrypted ? decode(previous.tokenEncrypted, patientId) : randomBytes(32).toString('base64url');
       const url = publicLink(token);
