@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -1190,27 +1190,221 @@ class _HomeState extends State<Home> {
     }
   });
 
-  Future<void> shareCard(BuildContext anchor) async {
-    final boundary =
-        qrKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+  Future<void> shareQrImage({
+    required GlobalKey boundaryKey,
+    required String qrData,
+    required String fileName,
+    required BuildContext anchor,
+  }) async {
     final box = anchor.findRenderObject() as RenderBox?;
     final origin = box == null
         ? null
         : box.localToGlobal(Offset.zero) & box.size;
-    if (boundary == null) return;
-    final image = await boundary.toImage(pixelRatio: 3);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    if (data == null) return;
+    Uint8List? bytes;
+    final boundary =
+        boundaryKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+    if (boundary != null) {
+      final image = await boundary.toImage(pixelRatio: 3);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      bytes = data?.buffer.asUint8List();
+    }
+    if (bytes == null) {
+      final painter = QrPainter(
+        data: qrData,
+        version: QrVersions.auto,
+        gapless: true,
+        eyeStyle: const QrEyeStyle(
+          eyeShape: QrEyeShape.square,
+          color: Color(0xFF000000),
+        ),
+        dataModuleStyle: const QrDataModuleStyle(
+          dataModuleShape: QrDataModuleShape.square,
+          color: Color(0xFF000000),
+        ),
+      );
+      final data = await painter.toImageData(
+        600,
+        format: ui.ImageByteFormat.png,
+      );
+      bytes = data?.buffer.asUint8List();
+    }
+    if (bytes == null) return;
     await SharePlus.instance.share(
       ShareParams(
-        files: [
-          XFile.fromData(data.buffer.asUint8List(), mimeType: 'image/png'),
-        ],
-        fileNameOverrides: ['medical-emergency-card.png'],
+        files: [XFile.fromData(bytes, mimeType: 'image/png')],
+        fileNameOverrides: [fileName],
         sharePositionOrigin: origin,
       ),
     );
+  }
+
+  Future<void> shareCard(BuildContext anchor) async {
+    final url = card?['url'] as String?;
+    if (url == null) return;
+    await shareQrImage(
+      boundaryKey: qrKey,
+      qrData: url,
+      fileName: 'medical-emergency-card.png',
+      anchor: anchor,
+    );
+  }
+
+  Future<void> openHealthFileQrSheet(BuildContext anchor) async {
+    final url = card?['url'] as String?;
+    final summary = card?['summary'] is Map
+        ? Map<String, dynamic>.from(card!['summary'] as Map)
+        : const <String, dynamic>{};
+    final patientName =
+        (summary['name'] as String?) ??
+        (account?['displayName'] as String?) ??
+        (account?['email'] as String?) ??
+        '';
+    final bloodType = summary['bloodType'] as String?;
+    final dialogQrKey = GlobalKey();
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('الملف الصحي · QR Code'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (url != null) ...[
+                Center(
+                  child: RepaintBoundary(
+                    key: dialogQrKey,
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.black12),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'mediTrust · الملف الصحي',
+                            style: TextStyle(
+                              color: Color(0xFF163569),
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                          ),
+                          if (patientName.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              patientName,
+                              style: const TextStyle(
+                                color: Colors.black87,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                          if (bloodType != null && bloodType.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              'فصيلة الدم: $bloodType',
+                              style: const TextStyle(
+                                color: Color(0xFF991B1B),
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                          QrImageView(
+                            data: url,
+                            size: 215,
+                            backgroundColor: Colors.white,
+                            padding: const EdgeInsets.all(14),
+                          ),
+                          const Text(
+                            'امسح الرمز بالكاميرا لفتح الملف الصحي',
+                            style: TextStyle(
+                              color: Colors.black54,
+                              fontSize: 11,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  icon: const Icon(Icons.qr_code_2),
+                  onPressed: () async {
+                    await shareQrImage(
+                      boundaryKey: dialogQrKey,
+                      qrData: url,
+                      fileName: 'meditrust-health-qr.png',
+                      anchor: anchor,
+                    );
+                  },
+                  label: const Text('مشاركة / حفظ صورة QR'),
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.copy),
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: url));
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        const SnackBar(
+                          content: Text('تم نسخ رابط الملف الصحي.'),
+                        ),
+                      );
+                    }
+                  },
+                  label: const Text('نسخ رابط الملف الصحي'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, 'edit_qr'),
+                  child: const Text('تعديل محتوى بطاقة QR'),
+                ),
+              ] else ...[
+                const Text(
+                  'لم يتم تفعيل كود QR لملفك الصحي بعد. اضغط بالأسفل لإنشائه ومشاركته أو حفظه كصورة QR جاهزة للمسح.',
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  icon: const Icon(Icons.qr_code_2),
+                  onPressed: () => Navigator.pop(ctx, 'create_qr'),
+                  label: const Text('إنشاء كود QR للملف الصحي الآن'),
+                ),
+              ],
+              const Divider(height: 20),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'json'),
+                child: const Text('تصدير نسخة احتياطية تقنية (JSON)'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || action == null) return;
+    if (action == 'create_qr' || action == 'edit_qr') {
+      await publish();
+      if (mounted && action == 'create_qr' && card?['url'] != null) {
+        await openHealthFileQrSheet(context);
+      }
+    } else if (action == 'json') {
+      await exportHistory(context);
+    }
   }
 
   Future<String?> askCompanyCodeDialog() async {
@@ -2130,9 +2324,10 @@ class _HomeState extends State<Home> {
             child: const Text('بحث'),
           ),
           Builder(
-            builder: (anchor) => TextButton(
-              onPressed: busy ? null : () => exportHistory(anchor),
-              child: const Text('تنزيل السجل الصحي'),
+            builder: (anchor) => OutlinedButton.icon(
+              icon: const Icon(Icons.qr_code_2),
+              onPressed: busy ? null : () => openHealthFileQrSheet(anchor),
+              label: const Text('تنزيل الملف الصحي (QR)'),
             ),
           ),
           if (!showArchived)

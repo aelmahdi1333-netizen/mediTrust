@@ -768,6 +768,169 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
   );
 }
 
+function HealthFileQrPanel({
+  card,
+  userName,
+  saving,
+  onDownloadJson,
+  onGoEmergency,
+  onClose,
+}) {
+  const [qrPng, setQrPng] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setQrPng("");
+    if (!card?.active || !card?.url) return undefined;
+    QRCode.toDataURL(card.url, {
+      width: 400,
+      margin: 3,
+      errorCorrectionLevel: "M",
+    })
+      .then((rawQr) => {
+        if (!active) return;
+        const img = new Image();
+        img.onload = () => {
+          if (!active) return;
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.width = 520;
+            canvas.height = 640;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+              setQrPng(rawQr);
+              return;
+            }
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.strokeStyle = "#d5e0f0";
+            ctx.lineWidth = 4;
+            ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
+            ctx.fillStyle = "#163569";
+            ctx.font = "bold 24px sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("mediTrust · الملف الصحي", canvas.width / 2, 54);
+            const displayName = card.summary?.name || userName || "";
+            if (displayName) {
+              ctx.fillStyle = "#1f2937";
+              ctx.font = "600 19px sans-serif";
+              ctx.fillText(displayName, canvas.width / 2, 88);
+            }
+            if (card.summary?.bloodType) {
+              ctx.fillStyle = "#991b1b";
+              ctx.font = "bold 17px sans-serif";
+              ctx.fillText(`فصيلة الدم: ${card.summary.bloodType}`, canvas.width / 2, 116);
+            }
+            ctx.drawImage(img, 60, 136, 400, 400);
+            ctx.fillStyle = "#4b5563";
+            ctx.font = "16px sans-serif";
+            ctx.fillText("امسح الرمز بالكاميرا لفتح الملف الصحي", canvas.width / 2, 578);
+            setQrPng(canvas.toDataURL("image/png"));
+          } catch {
+            setQrPng(rawQr);
+          }
+        };
+        img.onerror = () => {
+          if (active) setQrPng(rawQr);
+        };
+        img.src = rawQr;
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [card?.active, card?.url, card?.summary?.name, card?.summary?.bloodType, userName]);
+
+  return (
+    <section className="panel" style={{ marginBottom: "1rem" }}>
+      <header className="section-head">
+        <div>
+          <h2>الملف الصحي · كود QR</h2>
+          <small className="muted">
+            نزّل أو شارك صورة QR ليفتح الطبيب أو المسعف ملفك الصحي فورًا بالكاميرا.
+          </small>
+        </div>
+        <button type="button" className="ghost" onClick={onClose}>
+          إغلاق
+        </button>
+      </header>
+      {card?.active && card?.url ? (
+        <div style={{ display: "grid", gap: "0.75rem", justifyItems: "center" }}>
+          {qrPng && (
+            <img
+              src={qrPng}
+              alt="رمز QR للملف الصحي"
+              style={{
+                width: "260px",
+                maxWidth: "100%",
+                borderRadius: "12px",
+                border: "1px solid var(--line)",
+              }}
+            />
+          )}
+          <div className="actions" style={{ justifyContent: "center" }}>
+            {qrPng && (
+              <a
+                className="button"
+                href={qrPng}
+                download="meditrust-health-qr.png"
+              >
+                تنزيل صورة QR (PNG)
+              </a>
+            )}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                navigator.clipboard?.writeText(card.url);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2500);
+              }}
+            >
+              {copied ? "تم نسخ الرابط ✓" : "نسخ رابط الملف الصحي"}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              onClick={onGoEmergency}
+            >
+              تعديل محتوى بطاقة QR
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={saving}
+              onClick={onDownloadJson}
+            >
+              نسخة احتياطية (JSON)
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: "0.6rem" }}>
+          <p className="muted">
+            لم يتم تفعيل كود QR لملفك الصحي بعد. فعّله الآن لتنزيل ومشاركة صورة QR الخاصة بك.
+          </p>
+          <div className="actions">
+            <button type="button" onClick={onGoEmergency}>
+              إنشاء وتفعيل كود QR الآن
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={saving}
+              onClick={onDownloadJson}
+            >
+              نسخة احتياطية تقنية (JSON)
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function EmergencySettings({ card, run, userName }) {
   const [chosen, setChosen] = useState([]);
   const [options, setOptions] = useState({ items: [], next: null });
@@ -2238,6 +2401,7 @@ function Portal() {
   const [docProcessingMeta, setDocProcessingMeta] = useState({ available: [], defaultProvider: "manual" });
   const [reviewDocId, setReviewDocId] = useState("");
   const [showPrintReport, setShowPrintReport] = useState(false);
+  const [showHealthQr, setShowHealthQr] = useState(false);
   const [card, setCard] = useState(null);
   const [companies, setCompanies] = useState([]);
   const [requests, setRequests] = useState([]);
@@ -2670,9 +2834,34 @@ function Portal() {
           {page === "timeline" && (
             <>
               <div className="actions" style={{ marginBottom: "0.75rem" }}>
-                <button className="secondary" disabled={saving} onClick={downloadHistory}>تنزيل السجل الصحي (JSON)</button>
-                <button type="button" onClick={() => setShowPrintReport(true)}>طباعة / حفظ تقرير طبي PDF</button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setShowHealthQr((open) => !open)}
+                >
+                  تنزيل الملف الصحي (QR)
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setShowPrintReport(true)}
+                >
+                  طباعة / حفظ تقرير طبي PDF
+                </button>
               </div>
+              {showHealthQr && (
+                <HealthFileQrPanel
+                  card={card}
+                  userName={user?.displayName}
+                  saving={saving}
+                  onDownloadJson={downloadHistory}
+                  onGoEmergency={() => {
+                    setShowHealthQr(false);
+                    navigate("emergency");
+                  }}
+                  onClose={() => setShowHealthQr(false)}
+                />
+              )}
               <SectionTitle
                 title="السجل الطبي"
                 detail="ابحث في تاريخك أو اعرض نوعًا محددًا من البنود."

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:qr_flutter/qr_flutter.dart';
@@ -553,6 +555,7 @@ class ClinicQrSection extends StatefulWidget {
 }
 
 class _ClinicQrSectionState extends State<ClinicQrSection> {
+  final _clinicQrKey = GlobalKey();
   Map<String, dynamic>? pass;
   int secondsLeft = 0;
   Timer? timer;
@@ -662,10 +665,32 @@ class _ClinicQrSectionState extends State<ClinicQrSection> {
               ),
               const SizedBox(height: 6),
               Center(
-                child: QrImageView(
-                  data: pass!['qrPayload'] as String,
-                  size: 190,
-                  backgroundColor: Colors.white,
+                child: RepaintBoundary(
+                  key: _clinicQrKey,
+                  child: ColoredBox(
+                    color: Colors.white,
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'mediTrust · QR مؤقت للطبيب',
+                            style: TextStyle(
+                              color: _v2BrandBlue,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                          QrImageView(
+                            data: pass!['qrPayload'] as String,
+                            size: 190,
+                            backgroundColor: Colors.white,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
               SelectableText(
@@ -677,6 +702,33 @@ class _ClinicQrSectionState extends State<ClinicQrSection> {
                 spacing: 8,
                 alignment: WrapAlignment.center,
                 children: [
+                  FilledButton.tonalIcon(
+                    icon: const Icon(Icons.share, size: 18),
+                    onPressed: () async {
+                      final boundary =
+                          _clinicQrKey.currentContext?.findRenderObject()
+                              as RenderRepaintBoundary?;
+                      if (boundary == null) return;
+                      final image = await boundary.toImage(pixelRatio: 3);
+                      final data = await image.toByteData(
+                        format: ui.ImageByteFormat.png,
+                      );
+                      image.dispose();
+                      if (data == null) return;
+                      await SharePlus.instance.share(
+                        ShareParams(
+                          files: [
+                            XFile.fromData(
+                              data.buffer.asUint8List(),
+                              mimeType: 'image/png',
+                            ),
+                          ],
+                          fileNameOverrides: ['meditrust-clinic-qr.png'],
+                        ),
+                      );
+                    },
+                    label: const Text('مشاركة QR كصورة'),
+                  ),
                   OutlinedButton(
                     onPressed: () => Clipboard.setData(
                       ClipboardData(text: pass!['token'] as String),
