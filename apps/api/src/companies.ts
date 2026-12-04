@@ -115,6 +115,16 @@ export class InvitationsMail {
       throw new ServiceUnavailableException('Invitation delivery failed. Request a replacement invitation.');
     }
   }
+
+  async sendActivationEmail(email: string, companyName: string, roleLabel: string) {
+    if (!this.mailer || !this.from) return;
+    await this.mailer.sendMail({
+      from: this.from,
+      to: { name: '', address: email },
+      subject: `mediTrust — تم تفعيل حسابك وربطه بشركة ${companyName}`,
+      text: `مرحبًا،\n\nتم تفعيل حسابك في بوابة mediTrust وربطه بـ ${companyName} بصلاحية (${roleLabel}).\nيمكنك الآن تسجيل الدخول بحساب Google (Gmail) الخاص بك واستخدام كامل مزايا البوابة.\n\nmediTrust Portal`,
+    }).catch(() => undefined);
+  }
 }
 
 @Injectable()

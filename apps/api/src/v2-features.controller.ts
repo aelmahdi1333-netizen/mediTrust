@@ -474,6 +474,13 @@ export class V2FeaturesController {
         where: { userId: user.id, role: 'MEMBER', endedAt: null, company: { status: 'ACTIVE' } },
         select: { companyId: true },
       });
+      if (!membership && user.platformRole !== 'OPERATOR') {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'GUEST_PENDING_ACTIVATION',
+          message: 'Your account is currently a guest awaiting activation under a company by an administrator',
+        });
+      }
       companyId = membership?.companyId ?? null;
     } else {
       if (dto.doctorUserId) {

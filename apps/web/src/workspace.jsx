@@ -48,6 +48,8 @@ const actionNames = {
   "membership.ended": "إنهاء عضوية",
   "company.requested": "طلب تسجيل شركة",
   "platform.account.created": "إنشاء حساب فرد",
+  "platform.account.activated": "تفعيل حساب ضيف وربطه بشركة",
+  "guest.registered": "تسجيل حساب ضيف جديد (Gmail)",
   "platform.account.disabled": "إيقاف حساب",
   "platform.account.enabled": "إعادة تفعيل حساب",
   "platform.account.role_changed": "تغيير صلاحية حساب",
@@ -160,7 +162,7 @@ export function WorkspaceShell({
           />
           <div>
             <strong>{company?.portalLabel || company?.name || space}</strong>
-            <small>{company ? space : "حسابك في البوابة"}</small>
+            <small>{company ? space : user.isGuest ? "حساب ضيف · بانتظار التفعيل" : "حسابك في البوابة"}</small>
             {user.platformRole === "OPERATOR" && mode !== "operations" && (
               <a className="quiet" href="/?workspace=operations" style={{ display: "block" }}>فتح لوحة الأدمن</a>
             )}

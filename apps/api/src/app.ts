@@ -16,8 +16,10 @@ import { BrowserAuth } from './web-auth.js';
 import { openApi } from './openapi.js';
 import { AccountController } from './account.controller.js';
 import { V2FeaturesController } from './v2-features.controller.js';
+import { createUserNotification } from './v2-helpers.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
+export const isGoogleEmail = (email: string) => /@(?:gmail|googlemail)\.com$/i.test(email.trim());
 
 class RegisterIndividualDto {
   @IsOptional() @Transform(trim) @IsString() @Length(4, 80) companyCode?: string;
@@ -118,24 +120,26 @@ export class PortalController {
         };
       }
 
-      // Brand-new self-registration strictly requires a valid company join code or personal invitation token
-      const rawCode = body?.companyCode?.trim();
-      if (!rawCode) {
+      // Brand-new self-registration: enforce Gmail when REQUIRE_GMAIL_ACCOUNTS=true,
+      // and allow registering as a Guest (awaiting Admin activation) when no companyCode is supplied.
+      if (process.env.REQUIRE_GMAIL_ACCOUNTS === 'true' && !isGoogleEmail(identity.email)) {
         throw new ForbiddenException({
           statusCode: 403,
-          error: 'COMPANY_CODE_REQUIRED',
-          message: 'A valid company code is required to create an account',
+          error: 'GMAIL_REQUIRED',
+          message: 'Registration requires a Google (Gmail) email address',
         });
       }
-      const matched = await validateCompanyCode(tx, rawCode, identity.email);
-      if (!matched) {
+
+      const rawCode = body?.companyCode?.trim();
+      const matched = rawCode ? await validateCompanyCode(tx, rawCode, identity.email) : null;
+      if (rawCode && !matched) {
         throw new ForbiddenException({
           statusCode: 403,
           error: 'INVALID_COMPANY_CODE',
           message: 'Company code is invalid or expired',
         });
       }
-      if (matched.kind === 'invitation' && matched.invitation.role === 'ADMIN') {
+      if (matched?.kind === 'invitation' && matched.invitation.role === 'ADMIN') {
         requireMfa(identity, true);
       }
 
@@ -147,10 +151,88 @@ export class PortalController {
       this.accounts.requireActive(user, identity);
       await tx.patientProfile.createMany({ data: [{ userId: user.id }], skipDuplicates: true });
 
+      if (matched) {
+        const role = matched.kind === 'invitation' ? matched.invitation.role : 'MEMBER';
+        const membership = await tx.membership.create({
+          data: { companyId: matched.company.id, userId: user.id, role },
+          select: { id: true },
+        });
+        if (matched.kind === 'invitation') {
+          await tx.invitation.update({ where: { id: matched.invitation.id }, data: { consumedAt: new Date() } });
+          await tx.auditEvent.create({ data: { actorId: user.id, companyId: matched.company.id, resourceId: matched.invitation.id, action: 'invitation.accepted' } });
+        } else {
+          await tx.auditEvent.create({ data: { actorId: user.id, companyId: matched.company.id, resourceId: membership.id, action: 'membership.created' } });
+        }
+      } else {
+        await tx.auditEvent.create({ data: { actorId: user.id, resourceId: user.id, action: 'guest.registered' } });
+        const operators = await tx.user.findMany({
+          where: { platformRole: 'OPERATOR', disabledAt: null },
+          select: { id: true },
+          take: 15,
+        });
+        for (const op of operators) {
+          await createUserNotification(
+            tx,
+            op.id,
+            'SYSTEM',
+            'مستخدم ضيف جديد بانتظار التفعيل',
+            `سجّل ${user.displayName || user.email} (${user.email}) كضيف عبر Gmail بانتظار ربطه بشركة وتفعيله.`,
+          );
+        }
+      }
+
+      const profile = await tx.patientProfile.findUniqueOrThrow({ where: { userId: user.id }, select: { id: true } });
+      return {
+        id: user.id,
+        email: user.email,
+        name: user.displayName ?? identity.name,
+        platformRole: user.platformRole,
+        patientId: profile.id,
+        isGuest: !matched && user.platformRole !== 'OPERATOR',
+      };
+    });
+  }
+
+  @Post('me/join-company')
+  async joinCompany(@CurrentIdentity() identity: Identity, @Body() body: RegisterIndividualDto) {
+    const user = await this.accounts.current(identity);
+    const rawCode = body?.companyCode?.trim();
+    if (!rawCode) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'COMPANY_CODE_REQUIRED',
+        message: 'A valid company code is required',
+      });
+    }
+    return this.db.$transaction(async (tx) => {
+      const matched = await validateCompanyCode(tx, rawCode, user.email);
+      if (!matched) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'INVALID_COMPANY_CODE',
+          message: 'Company code is invalid or expired',
+        });
+      }
+      if (matched.kind === 'invitation' && matched.invitation.role === 'ADMIN') {
+        requireMfa(identity, true);
+      }
       const role = matched.kind === 'invitation' ? matched.invitation.role : 'MEMBER';
+      const existing = await tx.membership.findFirst({
+        where: role === 'MEMBER'
+          ? { userId: user.id, role: 'MEMBER', endedAt: null }
+          : { companyId: matched.company.id, userId: user.id, role, endedAt: null },
+        select: { id: true, companyId: true },
+      });
+      if (existing) {
+        throw new ConflictException(
+          existing.companyId === matched.company.id
+            ? 'You already have an active membership in this company'
+            : 'You already have an active membership in another company',
+        );
+      }
       const membership = await tx.membership.create({
         data: { companyId: matched.company.id, userId: user.id, role },
-        select: { id: true },
+        select: { id: true, companyId: true, role: true, joinedAt: true },
       });
       if (matched.kind === 'invitation') {
         await tx.invitation.update({ where: { id: matched.invitation.id }, data: { consumedAt: new Date() } });
@@ -158,9 +240,7 @@ export class PortalController {
       } else {
         await tx.auditEvent.create({ data: { actorId: user.id, companyId: matched.company.id, resourceId: membership.id, action: 'membership.created' } });
       }
-
-      const profile = await tx.patientProfile.findUniqueOrThrow({ where: { userId: user.id }, select: { id: true } });
-      return { id: user.id, email: user.email, name: user.displayName ?? identity.name, platformRole: user.platformRole, patientId: profile.id };
+      return { joined: true, companyName: matched.company.name, membership };
     });
   }
 
@@ -184,12 +264,18 @@ export class PortalController {
         take: 20,
       }),
     ]);
+    const isGuest =
+      user.platformRole !== 'OPERATOR' &&
+      !membership &&
+      doctorMemberships.length === 0 &&
+      callCenterMemberships.length === 0;
     return {
       id: user.id,
       email: user.email,
       name: user.displayName ?? identity.name,
       platformRole: user.platformRole,
       patientId: profile.id,
+      isGuest,
       membership,
       doctorMemberships: doctorMemberships.map((m) => ({
         id: m.id,

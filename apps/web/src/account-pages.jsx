@@ -150,6 +150,10 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
   const [rows, setRows, error] = useRows(api, `/operations/accounts?${new URLSearchParams({ q: query })}`);
   const [companies] = useRows(api, '/operations/companies');
   const [policy, setPolicy] = useRows(api, '/operations/policy');
+  const [activateCompany, setActivateCompany] = useState({});
+  const [activateRole, setActivateRole] = useState({});
+  const activeCompanies = (companies ?? []).filter((c) => c.status === 'ACTIVE');
+  const guestRows = (rows ?? []).filter((r) => r.isGuest);
   return <>
     <SectionTitle title="إدارة الحسابات والأفراد" detail="أضف أفرادًا جددًا وتحكم في حالة وصلاحية وحد الرفع اليومي لكل الحسابات." />
     <section className="panel">
@@ -172,6 +176,54 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
         <button disabled={saving || !policy}>حفظ الحدود الافتراضية</button>
       </form>
     </section>
+    {guestRows.length > 0 && (
+      <section className="panel" style={{ border: '2px solid #163569', background: '#f5f9ff' }}>
+        <h2>حسابات الضيوف بانتظار التفعيل ({guestRows.length})</h2>
+        <p className="muted">مستخدمون سجّلوا بحساب Gmail كضيوف. اختر الشركة واضغط «تفعيل وربط» ليصلهم إشعار وإيميل فوري.</p>
+        {guestRows.map((guest) => {
+          const selectedCo = activateCompany[guest.id] ?? activeCompanies[0]?.id ?? '';
+          const selectedRole = activateRole[guest.id] ?? 'MEMBER';
+          return (
+            <div className="record" key={guest.id} style={{ flexWrap: 'wrap', gap: '0.6rem' }}>
+              <div>
+                <strong><bdi>{guest.displayName || guest.email}</bdi></strong>
+                <small><bdi dir="ltr">{guest.email}</bdi> · ضيف بانتظار التفعيل · {date(guest.createdAt)}</small>
+              </div>
+              <div className="actions" style={{ flexWrap: 'wrap' }}>
+                <select
+                  value={selectedCo}
+                  onChange={(e) => setActivateCompany((p) => ({ ...p, [guest.id]: e.target.value }))}
+                >
+                  {activeCompanies.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+                <select
+                  value={selectedRole}
+                  onChange={(e) => setActivateRole((p) => ({ ...p, [guest.id]: e.target.value }))}
+                >
+                  <option value="MEMBER">عضو مشترك</option>
+                  <option value="CALL_CENTER">موظف كول سنتر</option>
+                  <option value="DOCTOR">طبيب (خيار إضافي)</option>
+                  <option value="ADMIN">مسؤول شركة</option>
+                </select>
+                <button
+                  disabled={saving || !selectedCo}
+                  onClick={() => run(async () => {
+                    const updated = await api(`/operations/accounts/${guest.id}/activate`, {
+                      body: { companyId: selectedCo, role: selectedRole },
+                    });
+                    setRows((prev) => prev?.map((item) => item.id === guest.id ? updated : item));
+                  })}
+                >
+                  تفعيل وربط بالشركة ✓
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </section>
+    )}
     <section className="panel">
       <h2>إضافة فرد جديد</h2>
       <form className="form" onSubmit={(event) => {
@@ -230,7 +282,7 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
         <div>
           <strong><bdi>{row.displayName || row.email}</bdi></strong>
           <small>
-            <bdi>{row.email}</bdi> · {row.platformRole === 'OPERATOR' ? 'أدمن المنصة' : 'فرد'} · {row.disabledAt ? 'موقوف' : row.pending ? 'بانتظار أول دخول' : 'نشط'} · ملفات: {row.dailyDocumentLimit !== null && row.dailyDocumentLimit !== undefined ? `${row.dailyDocumentLimit}/يوم (مخصص)` : `${policy?.defaultDailyDocumentLimit ?? 5}/يوم (افتراضي)`} · أسئلة: {row.dailyQuestionLimit !== null && row.dailyQuestionLimit !== undefined ? `${row.dailyQuestionLimit}/يوم (مخصص)` : `${policy?.defaultDailyQuestionLimit ?? 5}/يوم (افتراضي)`}
+            <bdi>{row.email}</bdi> · {row.platformRole === 'OPERATOR' ? 'أدمن المنصة' : row.isGuest ? 'ضيف · بانتظار التفعيل' : 'مشترك مفعّل'} · {row.disabledAt ? 'موقوف' : row.pending ? 'بانتظار أول دخول' : 'نشط'} · ملفات: {row.dailyDocumentLimit !== null && row.dailyDocumentLimit !== undefined ? `${row.dailyDocumentLimit}/يوم (مخصص)` : `${policy?.defaultDailyDocumentLimit ?? 5}/يوم (افتراضي)`} · أسئلة: {row.dailyQuestionLimit !== null && row.dailyQuestionLimit !== undefined ? `${row.dailyQuestionLimit}/يوم (مخصص)` : `${policy?.defaultDailyQuestionLimit ?? 5}/يوم (افتراضي)`}
             {row.memberships?.length ? ` · ${row.memberships.map((m) => `${m.companyName} (${m.role === 'ADMIN' ? 'مسؤول' : m.role === 'CALL_CENTER' ? 'كول سنتر' : m.role === 'DOCTOR' ? 'طبيب' : 'عضو'})`).join('، ')}` : ''}
           </small>
         </div>

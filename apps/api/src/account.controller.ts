@@ -34,8 +34,8 @@ const modelSelect = {
 const platformActions = [
   'company.requested', 'company.created', 'company.activated', 'company.settings.updated', 'company.join_code.rotated',
   'invitation.created', 'invitation.revoked', 'invitation.accepted', 'membership.created', 'membership.ended',
-  'platform.account.created', 'platform.account.disabled', 'platform.account.enabled', 'platform.account.role_changed',
-  'platform.account.limit_changed', 'platform.policy.updated',
+  'platform.account.created', 'platform.account.activated', 'platform.account.disabled', 'platform.account.enabled', 'platform.account.role_changed',
+  'platform.account.limit_changed', 'platform.policy.updated', 'guest.registered',
   'platform.model.created', 'platform.model.updated', 'platform.model.deleted', 'support.status.changed',
   'doctor.document.added', 'doctor.entry.added', 'doctor.clinic_qr.opened',
   'review.submitted', 'review.call_center.updated', 'review.doctor.responded',
@@ -52,6 +52,7 @@ function serializeAccount(row: Prisma.UserGetPayload<{ select: typeof accountSel
     disabledAt: row.disabledAt,
     createdAt: row.createdAt,
     pending: row.subject.startsWith('pending:'),
+    isGuest: !row.disabledAt && row.platformRole === 'USER' && row.memberships.length === 0,
     memberships: row.memberships.map((m) => ({
       id: m.id, role: m.role, companyId: m.companyId, companyName: m.company.name,
     })),
@@ -113,6 +114,11 @@ class AccountRoleDto {
 class AccountLimitDto {
   @IsOptional() @IsInt() @Min(0) @Max(1000) dailyDocumentLimit?: number | null;
   @IsOptional() @IsInt() @Min(0) @Max(1000) dailyQuestionLimit?: number | null;
+}
+
+class ActivateGuestDto {
+  @IsUUID('4') companyId!: string;
+  @IsOptional() @IsIn(['MEMBER', 'ADMIN', 'DOCTOR', 'CALL_CENTER']) role?: MembershipRole;
 }
 
 class PlatformPolicyDto {
@@ -246,6 +252,13 @@ export class AccountController {
   @Post('operations/accounts')
   async createAccount(@CurrentIdentity() identity: Identity, @Body() input: CreateAccountDto) {
     const actor = await this.operator(identity, true);
+    if (
+      process.env.REQUIRE_GMAIL_ACCOUNTS === 'true' &&
+      (input.platformRole ?? 'USER') === 'USER' &&
+      !/@(?:gmail|googlemail)\.com$/i.test(input.email)
+    ) {
+      throw new BadRequestException('User account email must be a Google (Gmail) address');
+    }
     return this.db.$transaction(async (tx) => {
       if (await tx.user.findUnique({ where: { email: input.email }, select: { id: true } })) {
         throw new ConflictException('An account with this email already exists');
@@ -274,6 +287,60 @@ export class AccountController {
       }
       return serializeAccount(await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: accountSelect }));
     });
+  }
+
+  @Post('operations/accounts/:id/activate')
+  async activateGuest(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: ActivateGuestDto,
+  ) {
+    const actor = await this.operator(identity, true);
+    const role: MembershipRole = input.role ?? 'MEMBER';
+    const result = await this.db.$transaction(async (tx) => {
+      const targetUser = await tx.user.findUnique({ where: { id }, select: { id: true, email: true, disabledAt: true } });
+      if (!targetUser) throw new NotFoundException('Account not found');
+      const company = await tx.company.findUnique({ where: { id: input.companyId }, select: { id: true, name: true, status: true } });
+      if (!company || company.status !== 'ACTIVE') throw new NotFoundException('Active company not found');
+
+      const duplicate = await tx.membership.findFirst({
+        where: role === 'MEMBER'
+          ? { userId: targetUser.id, role: 'MEMBER', endedAt: null }
+          : { companyId: company.id, userId: targetUser.id, role, endedAt: null },
+        select: { id: true, companyId: true },
+      });
+      if (duplicate) {
+        throw new ConflictException(
+          role === 'MEMBER' && duplicate.companyId !== company.id
+            ? 'User already has an active membership in another company'
+            : 'User already has an active membership with this role',
+        );
+      }
+
+      if (targetUser.disabledAt) {
+        await tx.user.update({ where: { id: targetUser.id }, data: { disabledAt: null } });
+      }
+      const membership = await tx.membership.create({
+        data: { companyId: company.id, userId: targetUser.id, role },
+        select: { id: true },
+      });
+      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: membership.id, action: 'membership.created' } });
+      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: targetUser.id, action: 'platform.account.activated' } });
+
+      const roleAr = role === 'ADMIN' ? 'مسؤول شركة' : role === 'CALL_CENTER' ? 'موظف كول سنتر' : role === 'DOCTOR' ? 'طبيب' : 'عضو مشترك';
+      await createUserNotification(
+        tx,
+        targetUser.id,
+        'SYSTEM',
+        `تم تفعيل حسابك في ${company.name}`,
+        `تمت ترقية حسابك من ضيف إلى ${roleAr} في ${company.name}. يمكنك الآن استخدام كامل مزايا المنصة.`,
+      );
+      const updated = await tx.user.findUniqueOrThrow({ where: { id: targetUser.id }, select: accountSelect });
+      return { account: serializeAccount(updated), email: targetUser.email, companyName: company.name, roleAr };
+    });
+
+    await this.mail.sendActivationEmail(result.email, result.companyName, result.roleAr);
+    return result.account;
   }
 
   @Post('operations/accounts/:id/state')

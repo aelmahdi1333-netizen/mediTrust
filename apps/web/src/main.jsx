@@ -461,23 +461,40 @@ function AccessPage() {
         </fieldset>
         {message === "unavailable" && <p className="error" role="alert">خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.</p>}
         {message === "callback" && <p className="error" role="alert">تسجيل الدخول ما اكتملش. جرّب تبدأ الجلسة من جديد.</p>}
-        {message === "company_code" && <p className="error" role="alert">لا يمكن إنشاء حساب بدون كود شركة صحيح. أدخل كود شركتك بالأسفل.</p>}
-        <a className="button access-submit" href={`/v1/auth/login?mode=${mode}${returnTo}`}>{current.action}</a>
-        {signInOptions?.google === true && mode === "individual" && (
-          <a className="button secondary access-submit access-google" href="/v1/auth/google">الدخول باستخدام Google</a>
+        {message === "company_code" && <p className="error" role="alert">كود الشركة غير صحيح أو منتهي الصلاحية. يمكنك المتابعة كضيف أو إدخال كود صحيح.</p>}
+        {mode === "individual" && (
+          <p className="access-hint" style={{ marginBottom: "0.75rem" }}>
+            يمكنك التسجيل بحساب <strong>Google (Gmail)</strong> كضيف فورًا حتى يقوم الأدمن بتفعيل حسابك وربطك بشركتك.
+          </p>
         )}
-        {mode !== "operations" && signInOptions && signInOptions.selfService !== false && (
-          <div className="access-links">
-            <button type="button" className="quiet" onClick={() => setShowRegister((v) => !v)}>
-              {showRegister ? "إخفاء إنشاء الحساب" : "إنشاء حساب جديد (بكود الشركة)"}
-            </button>
-            <a className="quiet" href="/v1/auth/recover">نسيت كلمة المرور؟</a>
+        {signInOptions?.google === true && mode === "individual" && (
+          <a className="button access-submit access-google" href="/v1/auth/google">
+            الدخول / التسجيل كضيف بحساب Google (Gmail)
+          </a>
+        )}
+        <a className={`button ${signInOptions?.google === true && mode === "individual" ? "secondary " : ""}access-submit`} href={`/v1/auth/login?mode=${mode}${returnTo}`}>
+          {current.action}
+        </a>
+        {mode !== "operations" && (
+          <div className="access-links" style={{ flexWrap: "wrap", gap: "0.6rem" }}>
+            {signInOptions?.selfService !== false && (
+              <>
+                <a className="quiet" href="/v1/auth/register">إنشاء حساب ضيف (Gmail)</a>
+                <button type="button" className="quiet" onClick={() => setShowRegister((v) => !v)}>
+                  {showRegister ? "إخفاء كود الشركة" : "لدي كود شركة (اختياري)"}
+                </button>
+                <a className="quiet" href="/v1/auth/recover">نسيت كلمة المرور؟</a>
+              </>
+            )}
+            <a className="quiet" href="https://accounts.google.com/signin/recovery" target="_blank" rel="noreferrer">
+              استعادة كلمة مرور Google (Gmail) ↗
+            </a>
           </div>
         )}
         {showRegister && mode !== "operations" && signInOptions?.selfService !== false && (
           <form className="form" onSubmit={startRegistration} style={{ marginTop: "1rem", borderTop: "1px solid var(--line)", paddingTop: "1rem" }}>
             <label>
-              كود الشركة (مطلوب لإنشاء حساب جديد)
+              كود الشركة (اختياري — للربط المباشر فورًا)
               <input
                 value={companyCode}
                 onChange={(e) => setCompanyCode(e.target.value)}
@@ -490,11 +507,11 @@ function AccessPage() {
               />
             </label>
             {codeError && <p className="error" role="alert">{codeError}</p>}
-            <button disabled={checkingCode}>{checkingCode ? "جاري التحقق من الكود…" : "التحقق والمتابعة لإنشاء الحساب"}</button>
+            <button disabled={checkingCode}>{checkingCode ? "جاري التحقق من الكود…" : "التحقق والمتابعة بكود الشركة"}</button>
           </form>
         )}
         {(signInOptions?.selfService === false || message === "managed") && (
-          <p className="access-hint">تواصل مع الإدارة لإنشاء حساب أو إعادة تعيين كلمة المرور.</p>
+          <p className="access-hint">تواصل مع الإدارة لإنشاء حساب أو تفعيل الدخول بحساب Google.</p>
         )}
         {mode !== "individual" && <p className="access-hint">جهّز رمز التحقق بخطوتين للدخول.</p>}
       </section>
@@ -2048,7 +2065,10 @@ function Portal() {
     }
   }
   const [needsCompanyCode, setNeedsCompanyCode] = useState(false);
+  const [needsGmail, setNeedsGmail] = useState(false);
   const [activationCode, setActivationCode] = useState("");
+  const [guestJoinCode, setGuestJoinCode] = useState("");
+  const [guestRequestText, setGuestRequestText] = useState("");
   const [activating, setActivating] = useState(false);
   useEffect(() => {
     api("/me")
@@ -2062,12 +2082,16 @@ function Portal() {
       })
       .then((account) => {
         setNeedsCompanyCode(false);
+        setNeedsGmail(false);
         setUser(account);
         return refresh();
       })
       .catch((e) => {
         if (e.status === 401) setUser(null);
-        else if (e.status === 403 && (e.code === "COMPANY_CODE_REQUIRED" || e.code === "INVALID_COMPANY_CODE")) {
+        else if (e.status === 403 && e.code === "GMAIL_REQUIRED") {
+          setNeedsGmail(true);
+          setUser(null);
+        } else if (e.status === 403 && (e.code === "COMPANY_CODE_REQUIRED" || e.code === "INVALID_COMPANY_CODE")) {
           try { sessionStorage.removeItem("meditrust_company_code"); } catch {}
           setNeedsCompanyCode(true);
           setUser(null);
@@ -2138,6 +2162,26 @@ function Portal() {
       <main className="emergency-page">
         <Brand />
         <Empty>جاري تحميل الحساب…</Empty>
+      </main>
+    );
+  if (needsGmail)
+    return (
+      <main className="emergency-page">
+        <Brand />
+        <section className="panel">
+          <h1>مطلوب حساب Google (Gmail)</h1>
+          <p className="muted">
+            التسجيل في بوابة mediTrust يتطلب بريدًا إلكترونيًا مرتبطًا بـ Google (<code>@gmail.com</code>) لسهولة التفعيل واستعادة كلمة المرور عبر Google.
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              onClick={() => api("/auth/logout", { body: {} }).then(() => location.assign("/login")).catch(setError)}
+            >
+              تسجيل الخروج والدخول بحساب Gmail
+            </button>
+          </div>
+        </section>
       </main>
     );
   if (needsCompanyCode)
@@ -2225,6 +2269,75 @@ function Portal() {
       <p className="notice" role="status">
         {saving ? "جاري الحفظ…" : note}
       </p>
+      {mode === "individual" && user.isGuest && (
+        <section
+          className="panel"
+          style={{
+            marginBottom: "1rem",
+            background: "#edf3fc",
+            border: "1px solid #163569",
+          }}
+        >
+          <div className="section-head" style={{ marginBottom: "0.4rem" }}>
+            <h2 style={{ margin: 0, color: "#163569" }}>
+              حساب ضيف (Gmail) · بانتظار التفعيل من الأدمن
+            </h2>
+            <span className="badge active">ضيف</span>
+          </div>
+          <p style={{ marginTop: 0 }}>
+            تم تسجيل دخولك بنجاح كضيف عبر <bdi dir="ltr">{user.email}</bdi>. سيقوم الأدمن بتفعيل حسابك وربطك بشركتك وسيصلك إشعار ورسالة على Gmail فور التفعيل.
+          </p>
+          <div className="two-col" style={{ gap: "0.75rem" }}>
+            <form
+              className="filter-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (guestJoinCode.trim().length < 4) return;
+                run(async () => {
+                  await api("/me/join-company", { body: { companyCode: guestJoinCode.trim() } });
+                  setGuestJoinCode("");
+                  setUser(await api("/me"));
+                });
+              }}
+            >
+              <label style={{ flex: 1 }}>
+                لديك كود شركة الآن؟ (تفعيل فوري)
+                <input
+                  value={guestJoinCode}
+                  onChange={(e) => setGuestJoinCode(e.target.value)}
+                  dir="ltr"
+                  placeholder="MT-XXXX-XXXX"
+                  maxLength={80}
+                />
+              </label>
+              <button disabled={saving || guestJoinCode.trim().length < 4}>تفعيل بالكود</button>
+            </form>
+            <form
+              className="filter-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const text = guestRequestText.trim() || "أرجو تفعيل حساب الضيف الخاص بي وربطي بشركتي.";
+                run(async () => {
+                  await api("/me/support", { body: { kind: "HELP", message: `طلب تفعيل حساب ضيف: ${text}` } });
+                  setGuestRequestText("");
+                  setNote("تم إرسال طلب التفعيل إلى الأدمن بنجاح.");
+                });
+              }}
+            >
+              <label style={{ flex: 1 }}>
+                اكتب اسم شركتك لإرسال تذكير للأدمن
+                <input
+                  value={guestRequestText}
+                  onChange={(e) => setGuestRequestText(e.target.value)}
+                  placeholder="مثال: موظف في شركة …"
+                  maxLength={300}
+                />
+              </label>
+              <button className="secondary" disabled={saving}>إرسال طلب تفعيل</button>
+            </form>
+          </div>
+        </section>
+      )}
       {page === "account" ? (
         <AccountPage user={user} mode={mode} api={api} run={run} saving={saving} onName={(name) => setUser((previous) => ({ ...previous, name }))} />
       ) : page === "support" ? (

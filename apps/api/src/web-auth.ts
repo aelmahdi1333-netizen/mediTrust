@@ -185,10 +185,12 @@ export class BrowserAuth {
       }
       if (intent === 'register' && this.db) {
         const rawCode = typeof request.query.code === 'string' ? request.query.code.trim() : '';
-        const matched = rawCode ? await validateCompanyCode(this.db, rawCode) : null;
-        if (!matched) {
-          if (acceptsSignInPage(request)) return response.redirect('/login?error=company_code');
-          throw new ForbiddenException('A valid company code is required to register');
+        if (rawCode) {
+          const matched = await validateCompanyCode(this.db, rawCode);
+          if (!matched) {
+            if (acceptsSignInPage(request)) return response.redirect('/login?error=company_code');
+            throw new ForbiddenException('Company code is invalid or expired');
+          }
         }
       }
       url = new URL((await metadata()).authorization);

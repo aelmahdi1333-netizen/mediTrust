@@ -320,6 +320,88 @@ class _AdminPanelState extends State<AdminPanel> {
     });
   }
 
+  Future<void> openActivateGuestDialog(Map<String, dynamic> acc) async {
+    final activeCompanies = companies
+        .where((c) => c['status'] == 'ACTIVE')
+        .toList();
+    if (activeCompanies.isEmpty) {
+      setState(() => error = 'أضف شركة مفعّلة أولًا لربط الضيف بها.');
+      return;
+    }
+    String selectedCompany = activeCompanies.first['id'] as String;
+    String selectedRole = 'MEMBER';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: Text('تفعيل الضيف: ${acc['displayName'] ?? acc['email']}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: selectedCompany,
+                  decoration: const InputDecoration(labelText: 'اختر الشركة'),
+                  items: [
+                    for (final c in activeCompanies)
+                      DropdownMenuItem<String>(
+                        value: c['id'] as String,
+                        child: Text(c['name'] as String),
+                      ),
+                  ],
+                  onChanged: (v) =>
+                      setDialog(() => selectedCompany = v ?? selectedCompany),
+                ),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedRole,
+                  decoration: const InputDecoration(labelText: 'الدور'),
+                  items: const [
+                    DropdownMenuItem(value: 'MEMBER', child: Text('عضو مشترك')),
+                    DropdownMenuItem(
+                      value: 'CALL_CENTER',
+                      child: Text('موظف كول سنتر'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'DOCTOR',
+                      child: Text('طبيب (خيار إضافي)'),
+                    ),
+                    DropdownMenuItem(value: 'ADMIN', child: Text('مسؤول شركة')),
+                  ],
+                  onChanged: (v) =>
+                      setDialog(() => selectedRole = v ?? 'MEMBER'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تفعيل وربط ✓'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    await run(() async {
+      await widget.request(
+        '/operations/accounts/${acc['id']}/activate',
+        body: {'companyId': selectedCompany, 'role': selectedRole},
+      );
+      await _fetchAll();
+      if (mounted) {
+        setState(
+          () => notice =
+              'تم تفعيل حساب الضيف وربطه بالشركة وإرسال إشعار وإيميل له.',
+        );
+      }
+    });
+  }
+
   Future<void> openAddAccount() async {
     String emailText = '';
     String displayNameText = '';
@@ -1022,6 +1104,30 @@ class _AdminPanelState extends State<AdminPanel> {
                 ),
             ],
           ] else if (section == 1) ...[
+            if (accounts.any((a) => a['isGuest'] == true)) ...[
+              const Text(
+                'ضيوف بانتظار التفعيل (Gmail)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              for (final g in accounts.where((a) => a['isGuest'] == true))
+                Card(
+                  color: const Color(0xffedf3fc),
+                  child: ListTile(
+                    title: Text((g['displayName'] ?? g['email']) as String),
+                    subtitle: Text('${g['email']} · ضيف بانتظار التفعيل'),
+                    trailing: FilledButton(
+                      onPressed: busy
+                          ? null
+                          : () => openActivateGuestDialog(
+                              Map<String, dynamic>.from(g as Map),
+                            ),
+                      child: const Text('تفعيل وربط'),
+                    ),
+                  ),
+                ),
+              const Divider(height: 20),
+            ],
             Card(
               child: ListTile(
                 title: const Text('الحدود اليومية الافتراضية'),
@@ -1039,10 +1145,16 @@ class _AdminPanelState extends State<AdminPanel> {
                 child: ListTile(
                   title: Text((a['displayName'] ?? a['email']) as String),
                   subtitle: Text(
-                    '${a['email']} · ${a['platformRole'] == 'OPERATOR' ? 'أدمن' : 'فرد'} · ${a['disabledAt'] != null ? 'موقوف' : (a['pending'] == true ? 'بانتظار أول دخول' : 'نشط')} · ملفات: ${a['dailyDocumentLimit'] ?? '$defaultDailyLimit (افتراضي)'} · أسئلة: ${a['dailyQuestionLimit'] ?? '$defaultDailyQuestionLimit (افتراضي)'}',
+                    '${a['email']} · ${a['platformRole'] == 'OPERATOR' ? 'أدمن' : (a['isGuest'] == true ? 'ضيف · بانتظار التفعيل' : 'مشترك مفعّل')} · ${a['disabledAt'] != null ? 'موقوف' : (a['pending'] == true ? 'بانتظار أول دخول' : 'نشط')} · ملفات: ${a['dailyDocumentLimit'] ?? '$defaultDailyLimit (افتراضي)'} · أسئلة: ${a['dailyQuestionLimit'] ?? '$defaultDailyQuestionLimit (افتراضي)'}',
                   ),
                   trailing: PopupMenuButton<String>(
                     onSelected: (action) {
+                      if (action == 'activate_guest') {
+                        openActivateGuestDialog(
+                          Map<String, dynamic>.from(a as Map),
+                        );
+                        return;
+                      }
                       if (action == 'edit_limit') {
                         openLimitDialog(
                           accountId: a['id'] as String,
@@ -1071,6 +1183,11 @@ class _AdminPanelState extends State<AdminPanel> {
                       });
                     },
                     itemBuilder: (_) => [
+                      if (a['isGuest'] == true)
+                        const PopupMenuItem(
+                          value: 'activate_guest',
+                          child: Text('تفعيل وربط بشركة'),
+                        ),
                       const PopupMenuItem(
                         value: 'edit_limit',
                         child: Text('تعديل الحدود اليومية'),

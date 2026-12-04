@@ -269,7 +269,11 @@ class PortalApi {
           response.statusCode,
           switch (response.statusCode) {
             401 => 'انتهت الجلسة. سجّل الدخول مرة أخرى.',
-            403 => serverCode == 'COMPANY_CODE_REQUIRED'
+            403 => serverCode == 'GMAIL_REQUIRED'
+                ? 'التسجيل يتطلب بريدًا إلكترونيًا مرتبطًا بـ Google (Gmail).'
+                : serverCode == 'GUEST_PENDING_ACTIVATION'
+                ? 'حسابك ما زال ضيفًا بانتظار التفعيل وربطه بشركة من الأدمن.'
+                : serverCode == 'COMPANY_CODE_REQUIRED'
                 ? 'يلزم إدخال كود الشركة لتفعيل حساب جديد.'
                 : serverCode == 'INVALID_COMPANY_CODE'
                 ? 'كود الشركة غير صحيح أو منتهي الصلاحية.'
@@ -1082,16 +1086,6 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> signIn(SignInMethod method) async {
-    String? verifiedCode;
-    if (method == SignInMethod.registration) {
-      final entered = await askCompanyCodeDialog();
-      if (entered == null) return;
-      if (entered.length < 4) {
-        if (mounted) setState(() => error = 'أدخل كود شركة صحيحًا.');
-        return;
-      }
-      verifiedCode = entered;
-    }
     await run(() async {
       if (method == SignInMethod.google ||
           method == SignInMethod.registration) {
@@ -1111,11 +1105,60 @@ class _HomeState extends State<Home> {
           throw const RequestError(503, 'تواصل مع الإدارة لإنشاء حساب.');
         }
       }
-      if (verifiedCode != null) {
-        await api.json('/auth/verify-company-code', body: {'code': verifiedCode});
-      }
       await api.login(method: method);
-      await refresh(companyCode: verifiedCode);
+      await refresh();
+    });
+  }
+
+  Future<void> openGuestJoinDialog() async {
+    final entered = await askCompanyCodeDialog();
+    if (entered == null || entered.length < 4) return;
+    await run(() async {
+      await api.json('/me/join-company', body: {'companyCode': entered});
+      await refresh();
+      if (mounted) {
+        setState(() => notice = 'تم تفعيل حسابك وربطه بالشركة بنجاح.');
+      }
+    });
+  }
+
+  Future<void> openGuestActivationRequestDialog() async {
+    String companyNote = '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('طلب تفعيل حساب الضيف'),
+        content: SingleChildScrollView(
+          child: TextFormField(
+            initialValue: companyNote,
+            onChanged: (v) => companyNote = v,
+            decoration: const InputDecoration(
+              labelText: 'اسم شركتك أو ملاحظة للأدمن',
+              hintText: 'مثال: موظف في شركة …',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('إرسال للأدمن'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await run(() async {
+      final msg = companyNote.trim().isEmpty
+          ? 'طلب تفعيل حساب ضيف وربطه بالشركة.'
+          : 'طلب تفعيل حساب ضيف: ${companyNote.trim()}';
+      await api.json('/me/support', body: {'kind': 'HELP', 'message': msg});
+      if (mounted) {
+        setState(() => notice = 'تم إرسال طلب التفعيل للأدمن بنجاح.');
+      }
     });
   }
 
@@ -2190,7 +2233,48 @@ class _HomeState extends State<Home> {
                   child: const Icon(Icons.notifications_outlined),
                 ),
               ),
-              if (account?['platformRole'] == 'OPERATOR')
+              if (account?['isGuest'] == true)
+            Card(
+              color: const Color(0xffedf3fc),
+              margin: const EdgeInsets.only(bottom: 10),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'حساب ضيف (Gmail) · بانتظار التفعيل من الأدمن',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: brandBlue,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'أنت مسجّل كضيف بحساب ${account?['email'] ?? ''}. سيصلك إشعار ورسالة Gmail فور قيام الأدمن بتفعيل حسابك وربطك بشركتك.',
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton.tonal(
+                          onPressed: busy ? null : openGuestJoinDialog,
+                          child: const Text('لدي كود شركة'),
+                        ),
+                        OutlinedButton(
+                          onPressed: busy
+                              ? null
+                              : openGuestActivationRequestDialog,
+                          child: const Text('إرسال طلب تفعيل للأدمن'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (account?['platformRole'] == 'OPERATOR')
                 IconButton(
                   tooltip: 'لوحة الأدمن',
                   onPressed: busy
@@ -2274,6 +2358,47 @@ class _HomeState extends State<Home> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (account?['isGuest'] == true)
+            Card(
+              color: const Color(0xffedf3fc),
+              margin: const EdgeInsets.only(bottom: 10),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'حساب ضيف (Gmail) · بانتظار التفعيل من الأدمن',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: brandBlue,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'أنت مسجّل كضيف بحساب ${account?['email'] ?? ''}. سيصلك إشعار ورسالة Gmail فور قيام الأدمن بتفعيل حسابك وربطك بشركتك.',
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton.tonal(
+                          onPressed: busy ? null : openGuestJoinDialog,
+                          child: const Text('لدي كود شركة'),
+                        ),
+                        OutlinedButton(
+                          onPressed: busy
+                              ? null
+                              : openGuestActivationRequestDialog,
+                          child: const Text('إرسال طلب تفعيل للأدمن'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (account?['platformRole'] == 'OPERATOR')
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -2448,16 +2573,19 @@ class SignInView extends StatelessWidget {
             const SizedBox(height: 24),
             Text('تسجيل الدخول', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
-            const Text('افتح سجلك الصحي، مستنداتك وبطاقة الطوارئ.'),
+            const Text(
+              'سجّل بحساب Google (Gmail) كضيف فورًا حتى يفعّل الأدمن حسابك ويربطك بشركتك.',
+            ),
             const SizedBox(height: 12),
             FilledButton.icon(
+              onPressed: onGoogle,
+              icon: const Icon(Icons.g_mobiledata),
+              label: const Text('الدخول باستخدام Google'),
+            ),
+            OutlinedButton.icon(
               onPressed: onIndividual,
               icon: const Icon(Icons.person_outline),
               label: const Text('دخول الأفراد'),
-            ),
-            OutlinedButton(
-              onPressed: onGoogle,
-              child: const Text('الدخول باستخدام Google'),
             ),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
@@ -2469,6 +2597,13 @@ class SignInView extends StatelessWidget {
                 TextButton(
                   onPressed: onRecover,
                   child: const Text('نسيت كلمة المرور؟'),
+                ),
+                TextButton(
+                  onPressed: () => launchUrl(
+                    Uri.parse('https://accounts.google.com/signin/recovery'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                  child: const Text('استعادة حساب Google (Gmail)'),
                 ),
               ],
             ),

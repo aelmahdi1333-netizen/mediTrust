@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
+import { isGoogleEmail } from '../../../dist/app.js';
 import { generateJoinCode, validateCompanyCode } from '../../../dist/companies.js';
 import { encryptModelApiKey, decryptModelApiKey } from '../../../dist/model-secrets.js';
 import { claudeExtraction, claudeReportQa, geminiExtraction, geminiReportQa, openAiReportQa } from '../../../dist/ocr-adapters.js';
@@ -191,4 +192,11 @@ test('lab trends parser handles Arabic numerals, ranges, and drug interaction ch
 
   const warnings = deterministicDrugWarnings(['Penicillin'], ['Aspirin 100mg'], 'Penicillin V');
   assert.ok(warnings.some((w) => w.severity === 'HIGH'));
+});
+
+test('isGoogleEmail enforces Google/Gmail domains for self-registered users', () => {
+  assert.equal(isGoogleEmail('patient@gmail.com'), true);
+  assert.equal(isGoogleEmail('User.Name@GOOGLEMAIL.COM '), true);
+  assert.equal(isGoogleEmail('person@yahoo.com'), false);
+  assert.equal(isGoogleEmail('fake@notgmail.com'), false);
 });
