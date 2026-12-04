@@ -3,7 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { AppModule } from './app.js';
-import { maxImageBytes } from './storage.js';
+import { maxDocumentBytes } from './storage.js';
 import { csrfAllowed, type WebRequest } from './web-auth.js';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -86,10 +86,19 @@ export async function createApp(quiet = false) {
     });
   }
   app.use('/v1/emergency/lookup', limitPerAddress(45));
+  app.use('/v1/auth/verify-company-code', limitPerAddress(10));
+  app.use('/v1/auth/refresh', limitPerAddress(30));
+  app.use('/v1/individuals/register', limitPerAddress(20));
+  app.use('/v1/me/ai-questions', limitPerAddress(20));
+  app.use('/v1/me/drug-interactions', limitPerAddress(15));
+  app.use('/v1/me/clinic-qr', limitPerAddress(20));
+  app.use('/v1/me/users/search', limitPerAddress(30));
+  app.use('/v1/doctor', limitPerAddress(60));
+  app.use('/v1/operations', limitPerAddress(120));
   const oidcRoutes = ['login', 'register', 'recover', 'google', 'password', 'sessions', 'callback'];
   app.use(oidcRoutes.map((route) => `/v1/auth/${route}`), limitPerAddress(90));
   app.useBodyParser('json', { limit: '16kb' });
-  app.useBodyParser('raw', { type: ['image/jpeg', 'image/png'], limit: maxImageBytes });
+  app.useBodyParser('raw', { type: ['image/jpeg', 'image/png', 'application/pdf'], limit: maxDocumentBytes });
   app.setGlobalPrefix('v1');
   app.useGlobalFilters(new HttpErrors());
   app.useGlobalPipes(new ValidationPipe({

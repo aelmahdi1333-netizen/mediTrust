@@ -1,6 +1,19 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { Controller, Get, Post, Req, Res, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
-import { required } from './db.js';
+import {
+  Body, Controller, ForbiddenException, Get, NotFoundException, Optional, Post, Req, Res,
+  ServiceUnavailableException, UnauthorizedException,
+} from '@nestjs/common';
+import { Transform } from 'class-transformer';
+import { IsString, Length } from 'class-validator';
+import { validateCompanyCode } from './companies.js';
+import { Db, required } from './db.js';
+
+class VerifyCompanyCodeDto {
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @Length(4, 80)
+  code!: string;
+}
 
 export type WebRequest = {
   headers: { accept?: string; cookie?: string; origin?: string; authorization?: string; 'x-portal-request'?: string };
@@ -9,9 +22,11 @@ export type WebRequest = {
 };
 type WebResponse = { setHeader(name: string, value: string | string[]): void; redirect(url: string): void };
 const session = 'medical_session';
+const refreshCookie = 'medical_refresh';
 const transaction = 'medical_login';
 const loginLifetime = 300;
 const registrationLifetime = 900;
+const refreshLifetime = 604800;
 type AuthIntent = 'login' | 'register' | 'google' | 'recover' | 'password';
 
 function key() {
@@ -99,10 +114,20 @@ function acceptsSignInPage(request: WebRequest) {
 
 @Controller('auth')
 export class BrowserAuth {
+  constructor(@Optional() private readonly db?: Db) {}
+
   @Get('options')
   options() {
     const selfService = process.env.IDENTITY_SMTP_PROVIDER !== 'disabled';
     return { google: selfService && process.env.WEB_OIDC_GOOGLE_ENABLED === 'true', selfService };
+  }
+
+  @Post('verify-company-code')
+  async verifyCompanyCode(@Body() dto: VerifyCompanyCodeDto) {
+    if (!this.db) throw new ServiceUnavailableException('Database unavailable');
+    const matched = await validateCompanyCode(this.db, dto.code);
+    if (!matched) throw new NotFoundException('Invalid or expired company code');
+    return { valid: true, companyName: matched.company.name };
   }
 
   @Get('login')
@@ -158,12 +183,21 @@ export class BrowserAuth {
         if (acceptsSignInPage(request)) return response.redirect('/login?error=managed');
         throw new Error('Self-service accounts are disabled');
       }
+      if (intent === 'register' && this.db) {
+        const rawCode = typeof request.query.code === 'string' ? request.query.code.trim() : '';
+        const matched = rawCode ? await validateCompanyCode(this.db, rawCode) : null;
+        if (!matched) {
+          if (acceptsSignInPage(request)) return response.redirect('/login?error=company_code');
+          throw new ForbiddenException('A valid company code is required to register');
+        }
+      }
       url = new URL((await metadata()).authorization);
       if (intent === 'recover') {
         if (!url.pathname.endsWith('/protocol/openid-connect/auth')) throw new Error('Unsupported recovery endpoint');
         url.pathname = url.pathname.replace(/\/auth$/, '/forgot-credentials');
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof ForbiddenException) throw err;
       if (acceptsSignInPage(request)) return response.redirect(`/login?mode=${workspace}&error=unavailable`);
       throw new ServiceUnavailableException('Identity provider unavailable');
     }
@@ -202,10 +236,15 @@ export class BrowserAuth {
       if (provider.requireIssuer && iss !== required('OIDC_ISSUER')) throw new Error();
       const exchange = await fetch(provider.token, { method: 'POST', body, signal: AbortSignal.timeout(7000), redirect: 'error' });
       if (!exchange.ok) throw new Error();
-      const result = await exchange.json() as { access_token?: unknown; token_type?: string; expires_in?: number };
+      const result = await exchange.json() as { access_token?: unknown; refresh_token?: unknown; token_type?: string; expires_in?: number };
       if (result.token_type?.toLowerCase() !== 'bearer' || typeof result.access_token !== 'string' || result.access_token.length > 2700) throw new Error();
-      const expires = typeof result.expires_in === 'number' && result.expires_in > 0 ? Math.min(600, Math.floor(result.expires_in)) : 300;
-      response.setHeader('Set-Cookie', [cookieHeader(transaction, '', 0), cookieHeader(session, seal(result.access_token, session), expires)]);
+      const maxSessionSeconds = Math.max(600, Number(process.env.SESSION_MAX_AGE_SECONDS || 86400));
+      const expires = typeof result.expires_in === 'number' && result.expires_in > 0 ? Math.min(maxSessionSeconds, Math.floor(result.expires_in)) : 3600;
+      const setCookies = [cookieHeader(transaction, '', 0), cookieHeader(session, seal(result.access_token, session), expires)];
+      if (typeof result.refresh_token === 'string' && result.refresh_token.length > 0 && result.refresh_token.length <= 2700) {
+        setCookies.push(cookieHeader(refreshCookie, seal(result.refresh_token, refreshCookie), refreshLifetime));
+      }
+      response.setHeader('Set-Cookie', setCookies);
       const next = ['account', 'support', 'timeline'].includes(page) ? page : timeline === true ? 'timeline' : '';
       response.redirect(`/?workspace=${workspace}${next ? `&page=${next}` : ''}`);
     } catch {
@@ -214,9 +253,50 @@ export class BrowserAuth {
     }
   }
 
+  @Post('refresh')
+  async refreshSession(@Req() request: WebRequest, @Res({ passthrough: true }) response: WebResponse) {
+    const sealedRefresh = cookie(request, refreshCookie);
+    if (!sealedRefresh) throw new UnauthorizedException('Refresh token unavailable');
+    let refreshToken: string;
+    try {
+      refreshToken = open(sealedRefresh, refreshCookie);
+    } catch {
+      response.setHeader('Set-Cookie', cookieHeader(refreshCookie, '', 0));
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+    try {
+      const provider = await metadata();
+      const body = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+        client_id: required('WEB_OIDC_CLIENT_ID'),
+      });
+      if (process.env.WEB_OIDC_CLIENT_SECRET) body.set('client_secret', process.env.WEB_OIDC_CLIENT_SECRET);
+      const exchange = await fetch(provider.token, { method: 'POST', body, signal: AbortSignal.timeout(7000), redirect: 'error' });
+      if (!exchange.ok) throw new Error();
+      const result = await exchange.json() as { access_token?: unknown; refresh_token?: unknown; token_type?: string; expires_in?: number };
+      if (result.token_type?.toLowerCase() !== 'bearer' || typeof result.access_token !== 'string' || result.access_token.length > 2700) throw new Error();
+      const maxSessionSeconds = Math.max(600, Number(process.env.SESSION_MAX_AGE_SECONDS || 86400));
+      const expires = typeof result.expires_in === 'number' && result.expires_in > 0 ? Math.min(maxSessionSeconds, Math.floor(result.expires_in)) : 3600;
+      const setCookies = [cookieHeader(session, seal(result.access_token, session), expires)];
+      if (typeof result.refresh_token === 'string' && result.refresh_token.length > 0 && result.refresh_token.length <= 2700) {
+        setCookies.push(cookieHeader(refreshCookie, seal(result.refresh_token, refreshCookie), refreshLifetime));
+      }
+      response.setHeader('Set-Cookie', setCookies);
+      return { refreshed: true, expiresIn: expires };
+    } catch {
+      response.setHeader('Set-Cookie', [cookieHeader(session, '', 0), cookieHeader(refreshCookie, '', 0)]);
+      throw new UnauthorizedException('Session refresh failed');
+    }
+  }
+
   @Post('logout')
-  logout(@Res({ passthrough: true }) response: WebResponse) {
-    response.setHeader('Set-Cookie', [cookieHeader(session, '', 0), cookieHeader(transaction, '', 0)]);
+  logout(@Res({ passthrough: true }) response: WebResponse, @Req() request?: WebRequest) {
+    const expired = [cookieHeader(session, '', 0), cookieHeader(transaction, '', 0)];
+    if (request && cookies(request, refreshCookie).length) {
+      expired.push(cookieHeader(refreshCookie, '', 0));
+    }
+    response.setHeader('Set-Cookie', expired);
     return { signedOut: true };
   }
 }

@@ -14,8 +14,8 @@ test('Claude sends a structured image request and validates the draft', async (c
   const request = context.mock.method(globalThis, 'fetch', (url, init) => {
     assert.equal(url, 'https://api.anthropic.com/v1/messages');
     assert.equal(init.redirect, 'error');
-    assert.equal(init.headers.get('authorization'), 'Bearer fixture-only-key');
-    assert.equal(init.headers.get('anthropic-version'), '2026-10-21');
+    assert.equal(init.headers.get('x-api-key'), 'fixture-only-key');
+    assert.equal(init.headers.get('anthropic-version'), '2023-06-01');
     const body = JSON.parse(init.body);
     assert.equal(body.model, 'fixture-claude');
     assert.equal(body.output_config.format.type, 'json_schema');

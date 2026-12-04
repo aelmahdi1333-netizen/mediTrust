@@ -8,6 +8,7 @@ import {
   IsOptional, IsString, IsUUID, Matches, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
+import { Db } from './db.js';
 import { Emergency } from './emergency.js';
 import { availableOcrProviders, selectOcrProvider } from './ocr-policy.js';
 import { PatientData, type EntryInput } from './patient-data.js';
@@ -77,10 +78,35 @@ class LookupDto {
   @IsString() @Matches(/^[\w-]{43}$/) token!: string;
 }
 
+class AiQuestionDto {
+  @Transform(trim) @IsString() @MinLength(2) @MaxLength(1000) question!: string;
+  @IsOptional() @IsUUID('4') documentId?: string;
+  @IsOptional() @IsUUID('4') aiModelId?: string;
+  @IsOptional() @IsBoolean() usePersonalKey?: boolean;
+}
+
+class UserAiConfigDto {
+  @IsOptional() @IsUUID('4') selectedModelId?: string | null;
+  @IsOptional() @IsIn(['gemini', 'openai', 'claude']) personalProvider?: 'gemini' | 'openai' | 'claude' | null;
+  @IsOptional() @Transform(trim) @IsString() @MinLength(1) @MaxLength(200) personalModelId?: string | null;
+  @IsOptional() @Transform(trim) @IsString() @MinLength(8) @MaxLength(500) apiKey?: string | null;
+  @IsOptional() @IsBoolean() clearApiKey?: boolean;
+  @IsOptional() @IsBoolean() usePersonalKey?: boolean;
+}
+
+class UserSearchQuery {
+  @Transform(trim) @IsString() @MinLength(2) @MaxLength(120) q!: string;
+}
+
+class ShareDocumentDto {
+  @IsUUID('4') recipientUserId!: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(500) note?: string;
+}
+
 @UseGuards(OidcGuard)
 @Controller('me')
 export class MedicalController {
-  constructor(private readonly accounts: Accounts, private readonly patients: PatientData, private readonly emergency: Emergency) {}
+  constructor(private readonly db: Db, private readonly accounts: Accounts, private readonly patients: PatientData, private readonly emergency: Emergency) {}
 
   @Get('medical-entries')
   async timeline(@CurrentIdentity() identity: Identity, @Query() query: TimelineQuery) {
@@ -139,10 +165,69 @@ export class MedicalController {
     return this.patients.listDocuments((await this.accounts.current(identity)).id);
   }
 
+  private async enabledServerModels() {
+    const rows = await this.db.aiModel.findMany({
+      where: { target: 'SERVER_OCR', enabled: true, provider: { not: null } },
+      select: { id: true, name: true, provider: true, modelId: true, isDefault: true, apiKeyEncrypted: true, endpointUrl: true },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      take: 100,
+    });
+    return rows
+      .filter((row) => {
+        if (row.provider === 'local') return Boolean(row.endpointUrl?.trim() || process.env.OLLAMA_OCR_URL?.trim());
+        if (row.apiKeyEncrypted) return true;
+        if (row.provider === 'openai') return Boolean(process.env.OPENAI_API_KEY?.trim());
+        if (row.provider === 'claude') return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+        if (row.provider === 'gemini') return Boolean(process.env.GEMINI_API_KEY?.trim());
+        return false;
+      })
+      .map(({ id, name, provider, modelId, isDefault }) => ({ id, name, provider, modelId, isDefault }));
+  }
+
   @Get('documents/processing-options')
   async processingOptions(@CurrentIdentity() identity: Identity) {
+    const user = await this.accounts.current(identity);
+    const [models, quota] = await Promise.all([this.enabledServerModels(), this.patients.documentQuota(user.id)]);
+    const providers = availableOcrProviders(models.map((item) => item.provider!).filter(Boolean));
+    return { providers, models: models.filter((item) => item.provider && (providers as readonly string[]).includes(item.provider)), quota };
+  }
+
+  @Get('mobile-models')
+  async mobileModels(@CurrentIdentity() identity: Identity) {
     await this.accounts.current(identity);
-    return { providers: availableOcrProviders() };
+    const rows = await this.db.aiModel.findMany({
+      where: { target: 'MOBILE_GGUF', enabled: true },
+      select: { id: true, name: true, modelId: true, endpointUrl: true, fileSizeBytes: true, sha256: true, isDefault: true },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      take: 50,
+    });
+    return rows.map((row) => ({ ...row, fileSizeBytes: row.fileSizeBytes?.toString() ?? null }));
+  }
+
+  @Get('ai-config')
+  async aiConfig(@CurrentIdentity() identity: Identity) {
+    return this.patients.getAiConfig((await this.accounts.current(identity)).id);
+  }
+
+  @Post('ai-config')
+  async saveAiConfig(@CurrentIdentity() identity: Identity, @Body() dto: UserAiConfigDto) {
+    return this.patients.saveAiConfig((await this.accounts.current(identity)).id, dto);
+  }
+
+  @Get('ai-questions')
+  async aiQuestions(@CurrentIdentity() identity: Identity) {
+    return this.patients.listAiQuestions((await this.accounts.current(identity)).id);
+  }
+
+  @Post('ai-questions')
+  async askAi(@CurrentIdentity() identity: Identity, @Body() dto: AiQuestionDto) {
+    return this.patients.askAiAboutReports(
+      (await this.accounts.current(identity)).id,
+      dto.question,
+      dto.documentId,
+      dto.aiModelId,
+      dto.usePersonalKey,
+    );
   }
 
   @Post('documents')
@@ -150,13 +235,51 @@ export class MedicalController {
     @Query() query: DocumentUploadQuery, @Body() body: unknown) {
     if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
     const user = await this.accounts.current(identity);
-    return this.patients.upload(user.id, query.kind, body, type.split(';', 1)[0], selectOcrProvider(query.provider, query.consent));
+    const models = await this.enabledServerModels();
+    return this.patients.upload(user.id, query.kind, body, type.split(';', 1)[0],
+      selectOcrProvider(query.provider, query.consent, models.map((item) => item.provider!).filter(Boolean)));
   }
 
   @Get('documents/:id/image')
   async image(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
-    const bytes = await this.patients.image((await this.accounts.current(identity)).id, id);
-    return new StreamableFile(bytes, { type: 'image/jpeg', length: bytes.length });
+    const { bytes, mimeType } = await this.patients.image((await this.accounts.current(identity)).id, id);
+    return new StreamableFile(bytes, { type: mimeType, length: bytes.length });
+  }
+
+  @Post('documents/:id/delete')
+  async deleteDocument(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
+    return this.patients.deleteDocument((await this.accounts.current(identity)).id, id);
+  }
+
+  @Post('documents/:id/share')
+  async shareDocument(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ShareDocumentDto) {
+    return this.patients.shareDocument((await this.accounts.current(identity)).id, id, dto.recipientUserId, dto.note);
+  }
+
+  @Get('users/search')
+  async searchUsers(@CurrentIdentity() identity: Identity, @Query() query: UserSearchQuery) {
+    return this.patients.searchUsersByName((await this.accounts.current(identity)).id, query.q);
+  }
+
+  @Get('shared-documents')
+  async sharedDocuments(@CurrentIdentity() identity: Identity) {
+    return this.patients.listSharedDocuments((await this.accounts.current(identity)).id);
+  }
+
+  @Get('shared-documents/:id/image')
+  async sharedImage(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
+    const { bytes, mimeType } = await this.patients.sharedDocumentImage((await this.accounts.current(identity)).id, id);
+    return new StreamableFile(bytes, { type: mimeType, length: bytes.length });
+  }
+
+  @Post('shared-documents/:id/accept')
+  async acceptShared(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
+    return this.patients.acceptSharedDocument((await this.accounts.current(identity)).id, id);
+  }
+
+  @Post('shared-documents/:id/delete')
+  async deleteShared(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
+    return this.patients.deleteSharedDocument((await this.accounts.current(identity)).id, id);
   }
 
   @Post('extractions/:id/approve')

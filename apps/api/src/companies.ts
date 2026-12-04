@@ -7,11 +7,52 @@ import { requireMfa, type Identity } from './auth.js';
 import { Db } from './db.js';
 import { Prisma, type MembershipRole, type User } from './generated/prisma/client.js';
 
-const companySummary = { id: true, name: true, status: true, createdAt: true, activatedAt: true } as const;
+const companySummary = { id: true, name: true, type: true, status: true, joinCode: true, createdAt: true, activatedAt: true } as const;
 const membershipSummary = { id: true, companyId: true, role: true, joinedAt: true, endedAt: true } as const;
 const inviteSummary = { id: true, role: true, expiresAt: true, consumedAt: true, revokedAt: true } as const;
 type IssuedInvitation = { summary: Prisma.InvitationGetPayload<{ select: typeof inviteSummary }>; email: string; token: string };
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateJoinCode(): string {
+  const bytes = randomBytes(8);
+  let raw = '';
+  for (let i = 0; i < 8; i += 1) raw += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  return `MT-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+}
+
+export async function validateCompanyCode(
+  db: Pick<Prisma.TransactionClient, 'company' | 'invitation'>,
+  rawCode: string | undefined,
+  email?: string,
+) {
+  const trimmed = typeof rawCode === 'string' ? rawCode.trim() : '';
+  if (trimmed.length < 4 || trimmed.length > 80) return null;
+  const upper = trimmed.toUpperCase();
+  const byJoinCode = await db.company.findFirst({
+    where: { joinCode: upper, status: 'ACTIVE' },
+    select: { id: true, name: true, status: true, joinCode: true },
+  });
+  if (byJoinCode) return { kind: 'join_code' as const, company: byJoinCode };
+  if (/^[A-Za-z0-9_-]{43}$/.test(trimmed)) {
+    const invitation = await db.invitation.findUnique({
+      where: { tokenHash: hash(trimmed) },
+      include: { company: { select: { id: true, name: true, status: true, joinCode: true } } },
+    });
+    const now = new Date();
+    if (
+      invitation &&
+      !invitation.consumedAt &&
+      !invitation.revokedAt &&
+      invitation.expiresAt > now &&
+      invitation.company.status === 'ACTIVE' &&
+      (!email || invitation.email === email)
+    ) {
+      return { kind: 'invitation' as const, company: invitation.company, invitation };
+    }
+  }
+  return null;
+}
 
 async function audit(tx: Prisma.TransactionClient, actorId: string, companyId: string, resourceId: string, action: string) {
   await tx.auditEvent.create({ data: { actorId, companyId, resourceId, action } });
@@ -116,7 +157,10 @@ export class Companies {
         throw new ConflictException('Company already has an active administrator');
       }
       if (company.status === 'PENDING') {
-        await tx.company.update({ where: { id: companyId }, data: { status: 'ACTIVE', activatedAt: new Date() } });
+        await tx.company.update({
+          where: { id: companyId },
+          data: { status: 'ACTIVE', activatedAt: new Date(), joinCode: company.joinCode ?? generateJoinCode() },
+        });
         await audit(tx, user.id, companyId, companyId, 'company.activated');
       }
       return this.createInvitation(tx, user, companyId, company.requester.email, 'ADMIN');
@@ -138,14 +182,29 @@ export class Companies {
     return this.db.$transaction(async (tx) => {
       await requireAdmin(tx, user, companyId);
       const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: {
-        id: true, name: true, portalLabel: true, supportEmail: true, accentColor: true,
+        id: true, name: true, type: true, joinCode: true, portalLabel: true, supportEmail: true, accentColor: true,
       } });
       const active = await tx.membership.count({ where: { companyId, role: 'MEMBER', endedAt: null } });
       const ended = await tx.membership.count({ where: { companyId, role: 'MEMBER', endedAt: { not: null } } });
       const pending = await tx.invitation.count({ where: { companyId, role: 'MEMBER', consumedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } });
-      const activity = await tx.auditEvent.findMany({ where: { companyId, action: { in: ['company.activated', 'company.settings.updated', 'invitation.created', 'invitation.accepted', 'invitation.revoked', 'membership.ended'] } },
+      const activity = await tx.auditEvent.findMany({ where: { companyId, action: { in: ['company.activated', 'company.settings.updated', 'company.join_code.rotated', 'invitation.created', 'invitation.accepted', 'invitation.revoked', 'membership.ended'] } },
         select: { id: true, action: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 30 });
       return { company, active, ended, pending, activity };
+    });
+  }
+
+  async rotateJoinCode(user: User, identity: Identity, companyId: string) {
+    requireMfa(identity, true);
+    return this.db.$transaction(async (tx) => {
+      await lockCompany(tx, companyId);
+      await requireAdmin(tx, user, companyId);
+      const updated = await tx.company.update({
+        where: { id: companyId },
+        data: { joinCode: generateJoinCode() },
+        select: { id: true, joinCode: true },
+      });
+      await audit(tx, user.id, companyId, companyId, 'company.join_code.rotated');
+      return updated;
     });
   }
 
@@ -169,8 +228,8 @@ export class Companies {
       await lockCompany(tx, companyId);
       await requireAdmin(tx, user, companyId);
       return tx.membership.findMany({
-        where: { companyId, role: 'MEMBER' },
-        select: { ...membershipSummary, user: { select: { email: true } } },
+        where: { companyId, role: { in: ['MEMBER', 'DOCTOR'] } },
+        select: { ...membershipSummary, user: { select: { email: true, displayName: true } } },
         orderBy: { joinedAt: 'desc' }, take: 100,
       });
     });
@@ -182,19 +241,19 @@ export class Companies {
       await lockCompany(tx, companyId);
       await requireAdmin(tx, user, companyId);
       return tx.invitation.findMany({
-        where: { companyId, role: 'MEMBER' }, select: { ...inviteSummary, email: true },
+        where: { companyId, role: { in: ['MEMBER', 'DOCTOR'] } }, select: { ...inviteSummary, email: true },
         orderBy: { createdAt: 'desc' }, take: 100,
       });
     });
   }
 
-  async invite(user: User, identity: Identity, companyId: string, email: string, manual = false) {
+  async invite(user: User, identity: Identity, companyId: string, email: string, manual = false, role: MembershipRole = 'MEMBER') {
     requireMfa(identity, manual);
     const delivery = await this.db.$transaction(async (tx) => {
       await lockCompany(tx, companyId);
       await requireAdmin(tx, user, companyId);
       if (!manual) this.mail.configuration();
-      return this.createInvitation(tx, user, companyId, email, 'MEMBER');
+      return this.createInvitation(tx, user, companyId, email, role === 'DOCTOR' ? 'DOCTOR' : 'MEMBER');
     });
     return this.deliver(delivery, manual);
   }

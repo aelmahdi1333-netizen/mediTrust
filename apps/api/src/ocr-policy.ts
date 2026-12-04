@@ -1,14 +1,15 @@
 import { BadRequestException } from '@nestjs/common';
 import type { OcrProvider } from './generated/prisma/client.js';
 
-const selectableProviders = ['manual', 'local', 'openai', 'claude'] as const;
+const selectableProviders = ['manual', 'local', 'openai', 'claude', 'gemini'] as const;
 
-export function needsExternalConsent(provider: string): provider is 'openai' | 'claude' {
-  return provider === 'openai' || provider === 'claude';
+export function needsExternalConsent(provider: string): provider is 'openai' | 'claude' | 'gemini' {
+  return provider === 'openai' || provider === 'claude' || provider === 'gemini';
 }
 
-export function availableOcrProviders() {
+export function availableOcrProviders(extraProviders: Iterable<string> = []) {
   const configured = new Set((process.env.OCR_AVAILABLE_PROVIDERS ?? '').split(',').map((item) => item.trim()));
+  for (const extra of extraProviders) configured.add(extra);
   return selectableProviders.filter((provider) => provider === 'manual' ||
     (configured.has(provider) && (!needsExternalConsent(provider) || process.env.OCR_EXTERNAL_APPROVED === 'true')));
 }
@@ -19,12 +20,12 @@ export function syntheticOcrEnabled() {
 
 export type OcrSelection = { provider: OcrProvider; explicit: boolean; externalConsentAt: Date | null };
 
-export function selectOcrProvider(value: unknown, consent: unknown): OcrSelection {
+export function selectOcrProvider(value: unknown, consent: unknown, extraProviders: Iterable<string> = []): OcrSelection {
   if (value === undefined) {
     if (consent !== undefined) throw new BadRequestException('Select an external provider before granting consent');
     return { provider: syntheticOcrEnabled() ? 'mock' : 'manual', explicit: false, externalConsentAt: null };
   }
-  const available = availableOcrProviders().find((provider) => provider === value);
+  const available = availableOcrProviders(extraProviders).find((provider) => provider === value);
   if (!available) throw new BadRequestException('Document processing provider is unavailable');
   const external = needsExternalConsent(available);
   if (external && consent !== '1') throw new BadRequestException('External document processing requires consent');

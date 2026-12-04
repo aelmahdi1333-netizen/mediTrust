@@ -19,30 +19,48 @@ enum CompanyStatus {
   ACTIVE
 }
 
+enum CompanyType {
+  COMPANY
+  HOSPITAL
+}
+
 enum MembershipRole {
   ADMIN
   MEMBER
+  DOCTOR
+  CALL_CENTER
 }
 
 model User {
   id             String         @id @default(uuid()) @db.Uuid
   subject        String         @unique
   email          String         @unique
-  platformRole   PlatformRole   @default(USER)
-  disabledAt     DateTime?
-  displayName    String?
+  platformRole       PlatformRole   @default(USER)
+  disabledAt         DateTime?
+  displayName        String?
+  dailyDocumentLimit Int?
+  dailyQuestionLimit Int?
   sessionsValidAfter DateTime? @db.Timestamptz(3)
   createdAt      DateTime       @default(now())
   patientProfile PatientProfile?
   memberships    Membership[]
   requests       Company[]
   supportRequests SupportRequest[]
+  sentShares     DocumentShare[] @relation("SentShares")
+  receivedShares DocumentShare[] @relation("ReceivedShares")
+  doctorSubmissions DoctorSubmission[] @relation("DoctorSubmissions")
+  receivedDoctorSubmissions DoctorSubmission[] @relation("PatientDoctorSubmissions")
+  notifications  Notification[]
+  usedClinicPasses ClinicAccessPass[] @relation("ClinicPassDoctor")
+  reviewedRequests PrescriptionReviewRequest[] @relation("ReviewReviewer")
+  assignedReviewRequests PrescriptionReviewRequest[] @relation("ReviewAssignedDoctor")
 }
 
 enum SupportKind {
   HELP
   CORRECTION
   DELETION
+  QUOTA_INCREASE
 }
 
 enum SupportStatus {
@@ -71,8 +89,13 @@ model PatientProfile {
   createdAt DateTime @default(now())
   entries   MedicalEntry[]
   documents Document[]
-  emergency EmergencyProfile?
-  tasks     PersonalTask[]
+  emergency   EmergencyProfile?
+  tasks       PersonalTask[]
+  aiQuestions AiQuestion[]
+  aiConfig    UserAiConfig?
+  clinicPasses ClinicAccessPass[]
+  reviewRequests PrescriptionReviewRequest[]
+  dependents  FamilyDependent[]
 }
 
 enum TaskKind {
@@ -122,6 +145,31 @@ enum OcrProvider {
   local
   openai
   claude
+  gemini
+}
+
+enum ModelTarget {
+  SERVER_OCR
+  MOBILE_GGUF
+}
+
+model AiModel {
+  id            String       @id @default(uuid()) @db.Uuid
+  name          String
+  target        ModelTarget
+  provider      OcrProvider?
+  modelId          String
+  endpointUrl      String?
+  apiKeyEncrypted  String?
+  fileSizeBytes    BigInt?
+  sha256        String?
+  enabled       Boolean      @default(true)
+  isDefault     Boolean      @default(false)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  userConfigs   UserAiConfig[]
+
+  @@index([target, enabled])
 }
 
 model MedicalEntry {
@@ -149,6 +197,7 @@ model Document {
   patient     PatientProfile @relation(fields: [patientId], references: [id], onDelete: NoAction)
   kind        DocumentKind
   status      DocumentStatus @default(QUEUED)
+  mimeType    String         @default("image/jpeg")
   objectKey   String         @unique
   sha256      String
   createdAt   DateTime       @default(now())
@@ -182,16 +231,20 @@ model EmergencyProfile {
 model Company {
   id            String        @id @default(uuid()) @db.Uuid
   name          String
+  type          CompanyType   @default(COMPANY)
   status        CompanyStatus @default(PENDING)
   requesterId   String        @db.Uuid
   requester     User          @relation(fields: [requesterId], references: [id])
   createdAt     DateTime      @default(now())
   activatedAt   DateTime?
+  joinCode      String?       @unique
   portalLabel   String?
   supportEmail  String?
   accentColor   String?
   memberships   Membership[]
   invitations   Invitation[]
+  doctorSubmissions DoctorSubmission[]
+  reviewRequests PrescriptionReviewRequest[]
 
   @@index([requesterId, createdAt])
 }
@@ -236,4 +289,182 @@ model AuditEvent {
   @@index([companyId, createdAt])
   @@index([actorId, createdAt])
   @@index([action, resourceId, createdAt])
+}
+
+model PlatformPolicy {
+  id                        Int      @id @default(1)
+  defaultDailyDocumentLimit Int      @default(5)
+  defaultDailyQuestionLimit Int      @default(5)
+  updatedAt                 DateTime @updatedAt
+}
+
+model AiQuestion {
+  id              String         @id @default(uuid()) @db.Uuid
+  patientId       String         @db.Uuid
+  patient         PatientProfile @relation(fields: [patientId], references: [id], onDelete: NoAction)
+  documentId      String?        @db.Uuid
+  question        String
+  answer          String
+  model           String
+  usedPersonalKey Boolean        @default(false)
+  createdAt       DateTime       @default(now())
+
+  @@index([patientId, createdAt])
+}
+
+model UserAiConfig {
+  patientId        String         @id @db.Uuid
+  patient          PatientProfile @relation(fields: [patientId], references: [id], onDelete: NoAction)
+  selectedModelId  String?        @db.Uuid
+  selectedModel    AiModel?       @relation(fields: [selectedModelId], references: [id], onDelete: SetNull)
+  personalProvider OcrProvider?
+  personalModelId  String?
+  apiKeyEncrypted  String?
+  usePersonalKey   Boolean        @default(false)
+  updatedAt        DateTime       @updatedAt
+}
+
+model DocumentShare {
+  id              String       @id @default(uuid()) @db.Uuid
+  senderUserId    String       @db.Uuid
+  sender          User         @relation("SentShares", fields: [senderUserId], references: [id], onDelete: NoAction)
+  recipientUserId String       @db.Uuid
+  recipient       User         @relation("ReceivedShares", fields: [recipientUserId], references: [id], onDelete: NoAction)
+  kind            DocumentKind
+  mimeType        String       @default("image/jpeg")
+  title           String
+  objectKey       String       @unique
+  sha256          String
+  draft           Json?
+  note            String?
+  createdAt       DateTime     @default(now())
+  acceptedAt      DateTime?
+
+  @@index([recipientUserId, createdAt])
+  @@index([senderUserId, createdAt])
+}
+
+model DoctorSubmission {
+  id            String       @id @default(uuid()) @db.Uuid
+  doctorUserId  String       @db.Uuid
+  doctor        User         @relation("DoctorSubmissions", fields: [doctorUserId], references: [id], onDelete: NoAction)
+  companyId     String       @db.Uuid
+  company       Company      @relation(fields: [companyId], references: [id], onDelete: NoAction)
+  patientUserId String       @db.Uuid
+  patient       User         @relation("PatientDoctorSubmissions", fields: [patientUserId], references: [id], onDelete: NoAction)
+  kind          String
+  title         String
+  documentId    String?      @db.Uuid
+  entryId       String?      @db.Uuid
+  note          String?
+  createdAt     DateTime     @default(now())
+
+  @@index([doctorUserId, createdAt])
+  @@index([patientUserId, createdAt])
+  @@index([companyId, createdAt])
+}
+
+model ClinicAccessPass {
+  id             String         @id @default(uuid()) @db.Uuid
+  patientId      String         @db.Uuid
+  patient        PatientProfile @relation(fields: [patientId], references: [id], onDelete: NoAction)
+  tokenHash      String         @unique
+  expiresAt      DateTime       @db.Timestamptz(3)
+  revokedAt      DateTime?      @db.Timestamptz(3)
+  usedAt         DateTime?      @db.Timestamptz(3)
+  usedByDoctorId String?        @db.Uuid
+  usedByDoctor   User?          @relation("ClinicPassDoctor", fields: [usedByDoctorId], references: [id], onDelete: NoAction)
+  createdAt      DateTime       @default(now())
+
+  @@index([patientId, createdAt])
+}
+
+enum NotificationKind {
+  DOCTOR_REPORT
+  SHARED_DOCUMENT
+  REVIEW_UPDATE
+  QUOTA_UPDATE
+  TASK_REMINDER
+  SYSTEM
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  user      User             @relation(fields: [userId], references: [id], onDelete: NoAction)
+  kind      NotificationKind
+  title     String
+  body      String
+  readAt    DateTime?        @db.Timestamptz(3)
+  createdAt DateTime         @default(now())
+
+  @@index([userId, createdAt])
+}
+
+enum ReviewTarget {
+  CALL_CENTER
+  DOCTOR
+}
+
+enum ReviewRequestStatus {
+  SUBMITTED
+  IN_REVIEW
+  VERIFIED
+  NEEDS_CLARIFICATION
+  REFERRED_TO_DOCTOR
+  CLOSED
+}
+
+model PrescriptionReviewRequest {
+  id               String              @id @default(uuid()) @db.Uuid
+  patientId        String              @db.Uuid
+  patient          PatientProfile      @relation(fields: [patientId], references: [id], onDelete: NoAction)
+  companyId        String?             @db.Uuid
+  company          Company?            @relation(fields: [companyId], references: [id], onDelete: NoAction)
+  documentId       String?             @db.Uuid
+  target           ReviewTarget        @default(CALL_CENTER)
+  assignedDoctorId String?             @db.Uuid
+  assignedDoctor   User?               @relation("ReviewAssignedDoctor", fields: [assignedDoctorId], references: [id], onDelete: NoAction)
+  title            String
+  patientNotes     String?
+  status           ReviewRequestStatus @default(SUBMITTED)
+  reviewerNote     String?
+  reviewedBy       String?             @db.Uuid
+  reviewer         User?               @relation("ReviewReviewer", fields: [reviewedBy], references: [id], onDelete: NoAction)
+  reviewedByRole   String?
+  reviewedAt       DateTime?           @db.Timestamptz(3)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@index([patientId, createdAt])
+  @@index([companyId, status, createdAt])
+  @@index([target, status, createdAt])
+}
+
+enum DependentRelation {
+  SPOUSE
+  CHILD
+  PARENT
+  OTHER
+}
+
+model FamilyDependent {
+  id             String            @id @default(uuid()) @db.Uuid
+  patientId      String            @db.Uuid
+  patient        PatientProfile    @relation(fields: [patientId], references: [id], onDelete: NoAction)
+  fullName       String
+  relation       DependentRelation
+  birthDate      DateTime?         @db.Date
+  bloodType      String?
+  allergies      String?
+  conditions     String?
+  medications    String?
+  emergencyNotes String?
+  tokenHash      String?           @unique
+  tokenEncrypted String?
+  publishedAt    DateTime?         @db.Timestamptz(3)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@index([patientId, createdAt])
 }

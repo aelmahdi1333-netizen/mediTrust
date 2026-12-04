@@ -1,0 +1,194 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHash } from 'node:crypto';
+import { generateJoinCode, validateCompanyCode } from '../../../dist/companies.js';
+import { encryptModelApiKey, decryptModelApiKey } from '../../../dist/model-secrets.js';
+import { claudeExtraction, claudeReportQa, geminiExtraction, geminiReportQa, openAiReportQa } from '../../../dist/ocr-adapters.js';
+import { safeDocument } from '../../../dist/storage.js';
+import { buildLabTrends, deterministicDrugWarnings, parseArabicNumber, parseReferenceRange } from '../../../dist/v2-helpers.js';
+
+const image = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+
+test('encryptModelApiKey round-trips and detects tampering', (context) => {
+  const prev = process.env.AI_MODEL_KEY;
+  process.env.AI_MODEL_KEY = 'unit-test-secret-key-32-bytes-long!!';
+  context.after(() => {
+    if (prev === undefined) delete process.env.AI_MODEL_KEY;
+    else process.env.AI_MODEL_KEY = prev;
+  });
+
+  const cipher = encryptModelApiKey('sk-demo-key-1234567890');
+  assert.notEqual(cipher, 'sk-demo-key-1234567890');
+  assert.equal(decryptModelApiKey(cipher), 'sk-demo-key-1234567890');
+  assert.throws(() => decryptModelApiKey(cipher.slice(0, -2) + 'AA'));
+});
+
+test('geminiExtraction sends x-goog-api-key header and validates JSON schema output', async (context) => {
+  const rows = [{ title: 'Hemoglobin', details: { value: '13.4', unit: 'g/dL', range: '12-16' } }];
+  const mockFetch = context.mock.method(globalThis, 'fetch', (url, init) => {
+    assert.match(String(url), /generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-2\.5-flash:generateContent$/);
+    assert.equal(init.headers['x-goog-api-key'], 'demo-gemini-key');
+    assert.equal(init.redirect, 'error');
+    return Response.json({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ rows }) }] } }],
+    });
+  });
+
+  const result = await geminiExtraction('gemini-2.5-flash', 'demo-gemini-key', 'LAB_REPORT', image);
+  assert.deepEqual(result.rows, rows);
+  assert.equal(mockFetch.mock.callCount(), 1);
+});
+
+test('report Q&A adapters work for Gemini, OpenAI, and Claude', async (context) => {
+  const mockFetch = context.mock.method(globalThis, 'fetch', (url) => {
+    const target = String(url);
+    if (target.includes('generativelanguage.googleapis.com')) {
+      return Response.json({
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'إجابة Gemini' }] } }],
+      });
+    }
+    if (target.includes('api.openai.com')) {
+      return Response.json({
+        status: 'completed',
+        output: [{ content: [{ type: 'output_text', text: 'إجابة OpenAI' }] }],
+      });
+    }
+    return Response.json({
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: 'إجابة Claude' }],
+    });
+  });
+
+  assert.equal(await geminiReportQa('gemini-2.5-flash', 'k1', 'سؤال؟', 'سياق'), 'إجابة Gemini');
+  assert.equal(await openAiReportQa('gpt-4.1-mini', 'k2', 'سؤال؟', 'سياق'), 'إجابة OpenAI');
+  assert.equal(await claudeReportQa('claude-sonnet', 'k3', 'سؤال؟', 'سياق'), 'إجابة Claude');
+  assert.equal(mockFetch.mock.callCount(), 3);
+});
+
+test('generateJoinCode produces high-entropy MT-XXXX-XXXX codes and validateCompanyCode enforces active codes', async () => {
+  const seen = new Set();
+  for (let i = 0; i < 20; i += 1) {
+    const code = generateJoinCode();
+    assert.match(code, /^MT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    seen.add(code);
+  }
+  assert.equal(seen.size, 20);
+
+  const validInviteToken = 'a'.repeat(43);
+  const validInviteHash = createHash('sha256').update(validInviteToken).digest('hex');
+  const fakeDb = {
+    company: {
+      async findFirst({ where }) {
+        if (where.joinCode === 'MT-ABCD-2345' && where.status === 'ACTIVE') {
+          return { id: 'comp-1', name: 'شركة اختبار', status: 'ACTIVE', joinCode: 'MT-ABCD-2345' };
+        }
+        return null;
+      },
+    },
+    invitation: {
+      async findUnique({ where }) {
+        if (where.tokenHash === validInviteHash) {
+          return {
+            id: 'inv-1',
+            email: 'member@co.test',
+            role: 'MEMBER',
+            consumedAt: null,
+            revokedAt: null,
+            expiresAt: new Date(Date.now() + 60_000),
+            company: { id: 'comp-1', name: 'شركة اختبار', status: 'ACTIVE', joinCode: 'MT-ABCD-2345' },
+          };
+        }
+        return null;
+      },
+    },
+  };
+
+  const byJoin = await validateCompanyCode(fakeDb, ' mt-abcd-2345 ');
+  assert.equal(byJoin?.kind, 'join_code');
+  assert.equal(byJoin?.company.id, 'comp-1');
+
+  const byInvite = await validateCompanyCode(fakeDb, validInviteToken, 'member@co.test');
+  assert.equal(byInvite?.kind, 'invitation');
+  assert.equal(byInvite?.invitation.id, 'inv-1');
+
+  assert.equal(await validateCompanyCode(fakeDb, validInviteToken, 'other@co.test'), null);
+  assert.equal(await validateCompanyCode(fakeDb, 'MT-INVALID-9999'), null);
+  assert.equal(await validateCompanyCode(fakeDb, ''), null);
+});
+
+test('geminiExtraction falls back from retired 2.5 or 503 model to gemini-3.5-flash and ignores thought parts', async (context) => {
+  const rows = [{ title: 'Suprax', details: { strength: '100mg', dose: '2.5ml', frequency: '12h', duration: null } }];
+  let calls = 0;
+  context.mock.method(globalThis, 'fetch', (url) => {
+    calls += 1;
+    if (String(url).includes('gemini-2.5-flash')) {
+      return new Response(JSON.stringify({ error: { code: 404, message: 'retired' } }), { status: 404 });
+    }
+    assert.match(String(url), /gemini-3\.5-flash:generateContent$/);
+    return Response.json({
+      candidates: [{
+        finishReason: 'STOP',
+        content: {
+          parts: [
+            { thought: true, text: 'internal reasoning' },
+            { text: JSON.stringify({ rows }) },
+          ],
+        },
+      }],
+    });
+  });
+
+  const result = await geminiExtraction('gemini-2.5-flash', 'demo-key', 'PRESCRIPTION', image);
+  assert.deepEqual(result.rows, rows);
+  assert.equal(calls, 2);
+});
+
+test('safeDocument validates PDF headers up to 10 MB and rejects corrupt PDFs', async () => {
+  const validPdf = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF');
+  const accepted = await safeDocument(validPdf, 'application/pdf');
+  assert.equal(accepted.mimeType, 'application/pdf');
+  assert.equal(accepted.ext, 'pdf');
+  assert.equal(accepted.bytes.equals(validPdf), true);
+
+  await assert.rejects(() => safeDocument(Buffer.from('NOT-A-PDF-HEADER'), 'application/pdf'));
+  await assert.rejects(() => safeDocument(Buffer.alloc(10 * 1024 * 1024 + 5, 0x25), 'application/pdf'));
+});
+
+test('claudeExtraction sends x-api-key + anthropic-version headers and PDF document blocks', async (context) => {
+  const rows = [{ title: 'HbA1c', details: { value: '6.1', unit: '%', range: '4.0-5.6' } }];
+  const pdf = Buffer.from('%PDF-1.4\n%%EOF');
+  context.mock.method(globalThis, 'fetch', (url, init) => {
+    assert.match(String(url), /api\.anthropic\.com\/v1\/messages$/);
+    assert.equal(init.headers.get('x-api-key'), 'sk-ant-demo');
+    assert.equal(init.headers.get('anthropic-version'), '2023-06-01');
+    const body = JSON.parse(init.body);
+    assert.equal(body.messages[0].content[0].type, 'document');
+    assert.equal(body.messages[0].content[0].source.media_type, 'application/pdf');
+    return Response.json({
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: JSON.stringify({ rows }) }],
+    });
+  });
+
+  const out = await claudeExtraction('claude-sonnet-4-5', 'sk-ant-demo', 'LAB_REPORT', pdf, 'application/pdf');
+  assert.deepEqual(out.rows, rows);
+});
+
+test('lab trends parser handles Arabic numerals, ranges, and drug interaction checks', () => {
+  assert.equal(parseArabicNumber('١٣٫٥ mg/dL'), 13.5);
+  assert.deepEqual(parseReferenceRange('70 - 110 mg/dL'), { min: 70, max: 110 });
+  assert.deepEqual(parseReferenceRange('< 5.7'), { min: null, max: 5.7 });
+
+  const series = buildLabTrends([
+    { id: '1', title: 'HbA1c', details: { value: '6.8', unit: '%', range: '4.0-5.6' }, occurredOn: new Date('2026-01-01'), createdAt: new Date('2026-01-01') },
+    { id: '2', title: 'hba1c', details: { value: '5.4', unit: '%', range: '4.0-5.6' }, occurredOn: new Date('2026-06-01'), createdAt: new Date('2026-06-01') },
+  ]);
+  assert.equal(series.length, 1);
+  assert.equal(series[0].points.length, 2);
+  assert.equal(series[0].points[0].status, 'HIGH');
+  assert.equal(series[0].points[1].status, 'NORMAL');
+
+  const warnings = deterministicDrugWarnings(['Penicillin'], ['Aspirin 100mg'], 'Penicillin V');
+  assert.ok(warnings.some((w) => w.severity === 'HIGH'));
+});

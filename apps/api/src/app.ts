@@ -1,21 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import {
-  Body, ConflictException, Controller, Get, Header, Module, Param,
+  Body, ConflictException, Controller, ForbiddenException, Get, Header, Module, Param,
   ParseUUIDPipe, Post, UseGuards,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsIn, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
-import { Accounts, CurrentIdentity, OidcGuard, type Identity } from './auth.js';
-import { Companies, InvitationsMail } from './companies.js';
+import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
+import { Companies, InvitationsMail, validateCompanyCode } from './companies.js';
 import { Db } from './db.js';
+import { DoctorController } from './doctor.controller.js';
 import { Emergency } from './emergency.js';
 import { EmergencyController, MedicalController } from './medical.controller.js';
 import { PatientData } from './patient-data.js';
 import { BrowserAuth } from './web-auth.js';
 import { openApi } from './openapi.js';
 import { AccountController } from './account.controller.js';
+import { V2FeaturesController } from './v2-features.controller.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
+
+class RegisterIndividualDto {
+  @IsOptional() @Transform(trim) @IsString() @Length(4, 80) companyCode?: string;
+}
 
 class CompanyRequest {
   @Transform(trim)
@@ -34,6 +40,8 @@ class InviteMember extends InviteDelivery {
   @IsEmail()
   @MaxLength(254)
   email!: string;
+
+  @IsOptional() @IsIn(['MEMBER', 'DOCTOR', 'CALL_CENTER']) role?: 'MEMBER' | 'DOCTOR' | 'CALL_CENTER';
 }
 
 class AcceptInvitation {
@@ -71,16 +79,88 @@ export class PortalController {
   constructor(private readonly db: Db, private readonly accounts: Accounts, private readonly companies: Companies) {}
 
   @Post('individuals/register')
-  async register(@CurrentIdentity() identity: Identity) {
+  async register(@CurrentIdentity() identity: Identity, @Body() body?: RegisterIndividualDto) {
     return this.db.$transaction(async (tx) => {
-      await tx.$executeRaw`INSERT INTO "User" (id, subject, email)
-        VALUES (${randomUUID()}::uuid, ${identity.subject}, ${identity.email}) ON CONFLICT DO NOTHING`;
+      const existingBySubject = await tx.user.findUnique({ where: { subject: identity.subject } });
+      if (existingBySubject) {
+        if (existingBySubject.email !== identity.email) throw new ConflictException('Identity requires verification by support');
+        this.accounts.requireActive(existingBySubject, identity);
+        await tx.patientProfile.createMany({ data: [{ userId: existingBySubject.id }], skipDuplicates: true });
+        const profile = await tx.patientProfile.findUniqueOrThrow({ where: { userId: existingBySubject.id }, select: { id: true } });
+        return {
+          id: existingBySubject.id,
+          email: existingBySubject.email,
+          name: existingBySubject.displayName ?? identity.name,
+          platformRole: existingBySubject.platformRole,
+          patientId: profile.id,
+        };
+      }
+
+      const pending = await tx.user.findUnique({ where: { email: identity.email } });
+      if (pending) {
+        if (!pending.subject.startsWith('pending:')) {
+          throw new ConflictException('Identity requires verification by support');
+        }
+        await tx.user.updateMany({
+          where: { id: pending.id, subject: pending.subject, email: identity.email },
+          data: { subject: identity.subject, ...(pending.displayName ? {} : identity.name ? { displayName: identity.name } : {}) },
+        });
+        const claimed = await tx.user.findUniqueOrThrow({ where: { id: pending.id } });
+        this.accounts.requireActive(claimed, identity);
+        await tx.patientProfile.createMany({ data: [{ userId: claimed.id }], skipDuplicates: true });
+        const profile = await tx.patientProfile.findUniqueOrThrow({ where: { userId: claimed.id }, select: { id: true } });
+        return {
+          id: claimed.id,
+          email: claimed.email,
+          name: claimed.displayName ?? identity.name,
+          platformRole: claimed.platformRole,
+          patientId: profile.id,
+        };
+      }
+
+      // Brand-new self-registration strictly requires a valid company join code or personal invitation token
+      const rawCode = body?.companyCode?.trim();
+      if (!rawCode) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'COMPANY_CODE_REQUIRED',
+          message: 'A valid company code is required to create an account',
+        });
+      }
+      const matched = await validateCompanyCode(tx, rawCode, identity.email);
+      if (!matched) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'INVALID_COMPANY_CODE',
+          message: 'Company code is invalid or expired',
+        });
+      }
+      if (matched.kind === 'invitation' && matched.invitation.role === 'ADMIN') {
+        requireMfa(identity, true);
+      }
+
+      const userId = randomUUID();
+      await tx.$executeRaw`INSERT INTO "User" (id, subject, email, "displayName")
+        VALUES (${userId}::uuid, ${identity.subject}, ${identity.email}, ${identity.name}) ON CONFLICT DO NOTHING`;
       const user = await tx.user.findUnique({ where: { subject: identity.subject } });
       if (!user || user.email !== identity.email) throw new ConflictException('Identity requires verification by support');
       this.accounts.requireActive(user, identity);
       await tx.patientProfile.createMany({ data: [{ userId: user.id }], skipDuplicates: true });
+
+      const role = matched.kind === 'invitation' ? matched.invitation.role : 'MEMBER';
+      const membership = await tx.membership.create({
+        data: { companyId: matched.company.id, userId: user.id, role },
+        select: { id: true },
+      });
+      if (matched.kind === 'invitation') {
+        await tx.invitation.update({ where: { id: matched.invitation.id }, data: { consumedAt: new Date() } });
+        await tx.auditEvent.create({ data: { actorId: user.id, companyId: matched.company.id, resourceId: matched.invitation.id, action: 'invitation.accepted' } });
+      } else {
+        await tx.auditEvent.create({ data: { actorId: user.id, companyId: matched.company.id, resourceId: membership.id, action: 'membership.created' } });
+      }
+
       const profile = await tx.patientProfile.findUniqueOrThrow({ where: { userId: user.id }, select: { id: true } });
-      return { id: user.id, email: user.email, name: user.displayName ?? identity.name, patientId: profile.id };
+      return { id: user.id, email: user.email, name: user.displayName ?? identity.name, platformRole: user.platformRole, patientId: profile.id };
     });
   }
 
@@ -88,11 +168,43 @@ export class PortalController {
   async me(@CurrentIdentity() identity: Identity) {
     const user = await this.accounts.current(identity);
     const profile = await this.db.patientProfile.findUniqueOrThrow({ where: { userId: user.id }, select: { id: true } });
-    const membership = await this.db.membership.findFirst({
-      where: { userId: user.id, role: 'MEMBER', endedAt: null, company: { status: 'ACTIVE' } },
-      select: { id: true, companyId: true, joinedAt: true, company: { select: { name: true, portalLabel: true, supportEmail: true, accentColor: true } } },
-    });
-    return { id: user.id, email: user.email, name: user.displayName ?? identity.name, patientId: profile.id, membership };
+    const [membership, doctorMemberships, callCenterMemberships] = await Promise.all([
+      this.db.membership.findFirst({
+        where: { userId: user.id, role: 'MEMBER', endedAt: null, company: { status: 'ACTIVE' } },
+        select: { id: true, companyId: true, joinedAt: true, company: { select: { name: true, type: true, portalLabel: true, supportEmail: true, accentColor: true } } },
+      }),
+      this.db.membership.findMany({
+        where: { userId: user.id, role: 'DOCTOR', endedAt: null, company: { status: 'ACTIVE' } },
+        select: { id: true, companyId: true, company: { select: { id: true, name: true, type: true } } },
+        take: 20,
+      }),
+      this.db.membership.findMany({
+        where: { userId: user.id, role: { in: ['CALL_CENTER', 'ADMIN'] }, endedAt: null, company: { status: 'ACTIVE' } },
+        select: { id: true, role: true, companyId: true, company: { select: { id: true, name: true, type: true } } },
+        take: 20,
+      }),
+    ]);
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.displayName ?? identity.name,
+      platformRole: user.platformRole,
+      patientId: profile.id,
+      membership,
+      doctorMemberships: doctorMemberships.map((m) => ({
+        id: m.id,
+        companyId: m.company.id,
+        companyName: m.company.name,
+        companyType: m.company.type,
+      })),
+      callCenterMemberships: callCenterMemberships.map((m) => ({
+        id: m.id,
+        role: m.role,
+        companyId: m.company.id,
+        companyName: m.company.name,
+        companyType: m.company.type,
+      })),
+    };
   }
 
   @Post('company-requests')
@@ -132,6 +244,11 @@ export class PortalController {
     });
   }
 
+  @Post('companies/:companyId/join-code/rotate')
+  async rotateJoinCode(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string) {
+    return this.companies.rotateJoinCode(await this.accounts.current(identity), identity, companyId);
+  }
+
   @Get('companies/:companyId/memberships')
   async members(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string) {
     return this.companies.members(await this.accounts.current(identity), identity, companyId);
@@ -144,7 +261,7 @@ export class PortalController {
 
   @Post('companies/:companyId/invitations')
   async invite(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string, @Body() body: InviteMember) {
-    return this.companies.invite(await this.accounts.current(identity), identity, companyId, body.email, body.delivery === 'manual');
+    return this.companies.invite(await this.accounts.current(identity), identity, companyId, body.email, body.delivery === 'manual', body.role ?? 'MEMBER');
   }
 
   @Post('companies/:companyId/invitations/:invitationId/revoke')
@@ -168,6 +285,6 @@ export class PortalController {
   }
 }
 
-@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController],
+@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController, DoctorController, V2FeaturesController],
   providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency] })
 export class AppModule {}

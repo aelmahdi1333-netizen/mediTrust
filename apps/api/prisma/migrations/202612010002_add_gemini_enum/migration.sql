@@ -1,0 +1,1 @@
+ALTER TYPE "OcrProvider" ADD VALUE IF NOT EXISTS 'gemini';

@@ -92,3 +92,11 @@ test('worker handles legacy jobs manually and never switches selected providers'
   assert.equal(updates[4].status, 'FAILED');
   assert.equal(fetch.mock.callCount(), 2);
 });
+
+test('operator-configured database OCR models extend available providers', (context) => {
+  configure(context, {
+    NODE_ENV: 'production', OCR_PROVIDER: 'manual', OCR_AVAILABLE_PROVIDERS: '', OCR_EXTERNAL_APPROVED: 'false',
+  });
+  assert.deepEqual(availableOcrProviders(['local', 'openai']), ['manual', 'local']);
+  assert.equal(selectOcrProvider('local', undefined, ['local']).provider, 'local');
+});

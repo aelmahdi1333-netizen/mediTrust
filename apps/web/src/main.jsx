@@ -1,7 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
-import { AccountPage, PlatformAccounts, PlatformActivity, PublicInformation, SupportPage } from "./account-pages.jsx";
+import { AccountPage, PlatformAccounts, PlatformActivity, PlatformCompanies, PlatformModels, PublicInformation, SupportPage } from "./account-pages.jsx";
+import { DoctorWorkspace, ShareDocumentPanel, SharedDocumentsPanel } from "./doctor-and-share.jsx";
+import {
+  AdminAnalyticsPage,
+  CallCenterWorkspace,
+  ClinicQrPanel,
+  DependentsPage,
+  LabTrendsAndInteractions,
+  MedicalSummaryPrintModal,
+  NotificationsBell,
+  ReviewsCenterPage,
+} from "./v2-pages.jsx";
 import "./styles.css";
 import "./workspace.css";
 import {
@@ -42,6 +53,7 @@ const keys = {
   MEDICATION: ["dose", "strength", "frequency", "duration", "note"],
   LAB_RESULT: ["value", "unit", "range", "note"],
 };
+const number = new Intl.NumberFormat("ar-EG");
 const day = (value, lang = "ar") =>
   value
     ? new Intl.DateTimeFormat(lang, {
@@ -50,12 +62,29 @@ const day = (value, lang = "ar") =>
       }).format(new Date(value))
     : "—";
 
+let refreshInFlight = null;
+async function tryRefreshSession() {
+  if (!refreshInFlight) {
+    refreshInFlight = fetch("/v1/auth/refresh", {
+      method: "POST",
+      headers: { "X-Portal-Request": "1" },
+    })
+      .then((r) => r.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
+
 async function api(
   path,
   {
     body,
     type = "application/json",
     method = body === undefined ? "GET" : "POST",
+    _retried = false,
   } = {},
 ) {
   const headers = { "X-Portal-Request": "1" };
@@ -68,10 +97,17 @@ async function api(
         ? JSON.stringify(body)
         : body,
   });
+  if (response.status === 401 && !_retried && !path.startsWith("/auth/")) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      return api(path, { body, type, method, _retried: true });
+    }
+  }
   const result = await response.json();
   if (!response.ok)
     throw Object.assign(new Error(result.message || "تعذّر إتمام الطلب"), {
       status: response.status,
+      code: result.error,
     });
   return result;
 }
@@ -82,7 +118,7 @@ function Brand() {
       <span className="brand-mark" aria-hidden="true">
         +
       </span>
-      <strong>ملفي</strong>
+      <strong>mediTrust</strong>
     </a>
   );
 }
@@ -255,7 +291,7 @@ function SignIn({ error }) {
             aria-label="الصفحات المتاحة في البوابة"
           >
             <span className="landing-index-heading">
-              <span aria-hidden="true">✚</span> جوّه ملفي
+              <span aria-hidden="true">✚</span> جوّه mediTrust
             </span>
             <a href="#personal">
               <span className="landing-icon" aria-hidden="true">
@@ -345,17 +381,40 @@ function AccessPage() {
   const requested = query.get("mode");
   const [mode, setMode] = useState(Object.hasOwn(accessModes, requested) ? requested : "individual");
   const [signInOptions, setSignInOptions] = useState(null);
+  const [showRegister, setShowRegister] = useState(query.get("error") === "company_code");
+  const [companyCode, setCompanyCode] = useState("");
+  const [checkingCode, setCheckingCode] = useState(false);
+  const [codeError, setCodeError] = useState(null);
   const message = query.get("error");
   const returnTo = ["account", "support"].includes(query.get("page")) ? `&page=${query.get("page")}` : "";
   const current = accessModes[mode];
   useEffect(() => {
     api("/auth/options").then(setSignInOptions).catch(() => {});
   }, []);
+  async function startRegistration(event) {
+    event.preventDefault();
+    const trimmed = companyCode.trim();
+    if (trimmed.length < 4) {
+      setCodeError("أدخل كود الشركة الصحيح أولًا.");
+      return;
+    }
+    setCheckingCode(true);
+    setCodeError(null);
+    try {
+      await api("/auth/verify-company-code", { body: { code: trimmed } });
+      try { sessionStorage.setItem("meditrust_company_code", trimmed); } catch {}
+      location.assign(`/v1/auth/register?code=${encodeURIComponent(trimmed)}`);
+    } catch (err) {
+      setCodeError(err?.status === 429 ? "محاولات كثيرة جدًا. انتظر دقيقة وحاول مجددًا." : "كود الشركة غير صحيح أو منتهي الصلاحية. اطلب الكود من شركتك.");
+    } finally {
+      setCheckingCode(false);
+    }
+  }
   return (
     <main className="access-layout">
       <section className="access-aside">
         <Brand />
-        <h1>ادخل على مساحة ملفي</h1>
+        <h1>ادخل على مساحة mediTrust</h1>
         <p>اختار حسابك علشان تفتح سجلك الصحي أو تدير عضويات شركتك.</p>
       </section>
       <section className="access-panel" aria-labelledby="access-title">
@@ -373,15 +432,37 @@ function AccessPage() {
         </fieldset>
         {message === "unavailable" && <p className="error" role="alert">خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.</p>}
         {message === "callback" && <p className="error" role="alert">تسجيل الدخول ما اكتملش. جرّب تبدأ الجلسة من جديد.</p>}
+        {message === "company_code" && <p className="error" role="alert">لا يمكن إنشاء حساب بدون كود شركة صحيح. أدخل كود شركتك بالأسفل.</p>}
         <a className="button access-submit" href={`/v1/auth/login?mode=${mode}${returnTo}`}>{current.action}</a>
         {signInOptions?.google === true && mode === "individual" && (
           <a className="button secondary access-submit access-google" href="/v1/auth/google">الدخول باستخدام Google</a>
         )}
         {mode !== "operations" && signInOptions && signInOptions.selfService !== false && (
           <div className="access-links">
-            <a className="quiet" href="/v1/auth/register">إنشاء حساب</a>
+            <button type="button" className="quiet" onClick={() => setShowRegister((v) => !v)}>
+              {showRegister ? "إخفاء إنشاء الحساب" : "إنشاء حساب جديد (بكود الشركة)"}
+            </button>
             <a className="quiet" href="/v1/auth/recover">نسيت كلمة المرور؟</a>
           </div>
+        )}
+        {showRegister && mode !== "operations" && signInOptions?.selfService !== false && (
+          <form className="form" onSubmit={startRegistration} style={{ marginTop: "1rem", borderTop: "1px solid var(--line)", paddingTop: "1rem" }}>
+            <label>
+              كود الشركة (مطلوب لإنشاء حساب جديد)
+              <input
+                value={companyCode}
+                onChange={(e) => setCompanyCode(e.target.value)}
+                dir="ltr"
+                required
+                minLength={4}
+                maxLength={80}
+                placeholder="مثال: MT-XXXX-XXXX"
+                autoComplete="off"
+              />
+            </label>
+            {codeError && <p className="error" role="alert">{codeError}</p>}
+            <button disabled={checkingCode}>{checkingCode ? "جاري التحقق من الكود…" : "التحقق والمتابعة لإنشاء الحساب"}</button>
+          </form>
         )}
         {(signInOptions?.selfService === false || message === "managed") && (
           <p className="access-hint">تواصل مع الإدارة لإنشاء حساب أو إعادة تعيين كلمة المرور.</p>
@@ -480,11 +561,29 @@ function Review({ doc, run, onClose }) {
         </button>
       </header>
       <div className="review-grid">
-        <img
-          className="source"
-          src={`/v1/me/documents/${doc.id}/image`}
-          alt="صورة المستند المرفوع"
-        />
+        {doc.mimeType === "application/pdf" ? (
+          <div className="source" style={{ display: "grid", gap: "0.5rem" }}>
+            <iframe
+              title="معاينة ملف PDF"
+              src={`/v1/me/documents/${doc.id}/image`}
+              style={{ width: "100%", minHeight: "480px", border: "1px solid var(--line)", borderRadius: "10px" }}
+            />
+            <a
+              className="quiet"
+              href={`/v1/me/documents/${doc.id}/image`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              فتح ملف PDF في نافذة جديدة ↗
+            </a>
+          </div>
+        ) : (
+          <img
+            className="source"
+            src={`/v1/me/documents/${doc.id}/image`}
+            alt="صورة المستند المرفوع"
+          />
+        )}
         <div>
           <p className="muted">
             راجع كل قيمة ووحدة على الصورة قبل الاعتماد. الحقول الفارغة تحتاج
@@ -744,7 +843,7 @@ function EmergencySettings({ card, run }) {
         {card?.active && qr ? (
           <>
             <div className="print-card">
-              <strong>ملفي · بطاقة طوارئ</strong>
+              <strong>mediTrust · بطاقة طوارئ</strong>
               <img src={qr} alt="رمز QR لملخص الطوارئ" />
               <p>امسح الكود بكاميرا الموبايل</p>
             </div>
@@ -1039,10 +1138,41 @@ function Company({
               <div className="overview-columns">
                 <Activity items={shown.activity} title="آخر عمليات الشركة" />
                 <section className="panel">
-                  <h2>بيانات البوابة</h2>
+                  <h2>بيانات البوابة وكود التسجيل</h2>
                   <p>{shown.company.portalLabel || shown.company.name}</p>
                   {shown.company.supportEmail && (
                     <p dir="ltr">{shown.company.supportEmail}</p>
+                  )}
+                  {shown.company.joinCode && (
+                    <div className="record" style={{ marginTop: "0.75rem" }}>
+                      <div>
+                        <small>كود الشركة لإنشاء حسابات الموظفين</small>
+                        <strong dir="ltr">{shown.company.joinCode}</strong>
+                      </div>
+                      <div className="actions">
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => navigator.clipboard?.writeText(shown.company.joinCode)}
+                        >
+                          نسخ الكود
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost"
+                          disabled={saving}
+                          onClick={() => {
+                            if (!window.confirm("تجديد كود الشركة؟ الكود القديم سيتوقف فورًا.")) return;
+                            run(async () => {
+                              await api(`${base}/join-code/rotate`, { body: {} });
+                              setData(await load(base));
+                            });
+                          }}
+                        >
+                          تجديد الكود
+                        </button>
+                      </div>
+                    </div>
                   )}
                   <button
                     className="secondary company-panel"
@@ -1053,6 +1183,9 @@ function Company({
                 </section>
               </div>
             </div>
+          )}
+          {page === "call-center" && company && (
+            <CallCenterWorkspace api={api} run={run} saving={saving} />
           )}
           {page === "members" && (
             <section className="panel">
@@ -1191,7 +1324,7 @@ function Company({
                     const fields = new FormData(form);
                     run(async () => {
                       const invitation = await api(base + "/invitations", {
-                        body: { email: fields.get("email"), delivery: fields.get("delivery") },
+                        body: { email: fields.get("email"), delivery: fields.get("delivery"), role: fields.get("role") || "MEMBER" },
                       });
                       setIssued(invitation.token ? { ...invitation, scope: base } : null);
                       form.reset();
@@ -1202,6 +1335,14 @@ function Company({
                   <label>
                     بريد العضو
                     <input name="email" type="email" required />
+                  </label>
+                  <label>
+                    الدور
+                    <select name="role" defaultValue="MEMBER">
+                      <option value="MEMBER">عضو (فرد)</option>
+                      <option value="CALL_CENTER">موظف كول سنتر</option>
+                      <option value="DOCTOR">طبيب (خيار إضافي / مستشفى)</option>
+                    </select>
                   </label>
                   <label>
                     طريقة التسليم
@@ -1312,33 +1453,336 @@ const processingNames = {
   local: "موديل محلي على خادم البوابة",
   openai: "OpenAI (ChatGPT)",
   claude: "Claude (Anthropic)",
+  gemini: "Google Gemini",
 };
+
+const personalModelDefaults = {
+  gemini: "gemini-3.5-flash",
+  openai: "gpt-4o-mini",
+  claude: "claude-sonnet-4-5",
+};
+
+function ReportAiAssistant({ documents, saving }) {
+  const [items, setItems] = useState([]);
+  const [quota, setQuota] = useState(null);
+  const [models, setModels] = useState([]);
+  const [savedConfig, setSavedConfig] = useState(null);
+  const [aiModelId, setAiModelId] = useState("");
+  const [usePersonalKey, setUsePersonalKey] = useState(false);
+  const [showPersonalForm, setShowPersonalForm] = useState(false);
+  const [personalProvider, setPersonalProvider] = useState("gemini");
+  const [personalModelId, setPersonalModelId] = useState("gemini-3.5-flash");
+  const [personalApiKey, setPersonalApiKey] = useState("");
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configNotice, setConfigNotice] = useState(null);
+  const [showQuotaRequest, setShowQuotaRequest] = useState(false);
+  const [requestedQuota, setRequestedQuota] = useState("20");
+  const [quotaNote, setQuotaNote] = useState("");
+  const [requestingQuota, setRequestingQuota] = useState(false);
+  const [quotaNotice, setQuotaNotice] = useState(null);
+  const [question, setQuestion] = useState("");
+  const [documentId, setDocumentId] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    api("/me/ai-questions")
+      .then((res) => {
+        if (!active) return;
+        setItems(res.items ?? []);
+        setQuota(res.quota ?? null);
+        const list = res.availableModels ?? [];
+        setModels(list);
+        const cfg = res.savedConfig ?? null;
+        setSavedConfig(cfg);
+        if (cfg?.personalProvider) {
+          setPersonalProvider(cfg.personalProvider);
+          setPersonalModelId(cfg.personalModelId || personalModelDefaults[cfg.personalProvider] || "");
+        }
+        if (cfg?.usePersonalKey && cfg?.hasPersonalKey) {
+          setUsePersonalKey(true);
+        }
+        const preferred = cfg?.selectedModelId && list.some((m) => m.id === cfg.selectedModelId)
+          ? cfg.selectedModelId
+          : (list[0]?.id || "");
+        if (preferred) setAiModelId((prev) => prev || preferred);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [documents.length]);
+
+  const remaining = quota?.remainingToday ?? 5;
+  const usingPersonalActive = Boolean(usePersonalKey && savedConfig?.hasPersonalKey && savedConfig?.personalProvider);
+  const canAsk = !saving && !asking && documents.length > 0 && (usingPersonalActive || remaining > 0);
+
+  async function savePersonalModel(event) {
+    event.preventDefault();
+    if (savingConfig) return;
+    setSavingConfig(true);
+    setAskError(null);
+    setConfigNotice(null);
+    try {
+      const updated = await api("/me/ai-config", {
+        body: {
+          personalProvider,
+          personalModelId: personalModelId.trim() || personalModelDefaults[personalProvider],
+          ...(personalApiKey.trim() ? { apiKey: personalApiKey.trim() } : {}),
+          usePersonalKey: true,
+        },
+      });
+      setSavedConfig(updated);
+      setUsePersonalKey(Boolean(updated.usePersonalKey));
+      setPersonalApiKey("");
+      setShowPersonalForm(false);
+      setConfigNotice("تم حفظ الموديل وتشفير الـ API Key في قاعدة البيانات لحسابك.");
+    } catch (err) {
+      setAskError(err?.message || "تعذّر حفظ إعدادات الموديل الشخصي.");
+    } finally {
+      setSavingConfig(false);
+    }
+  }
+
+  async function clearPersonalModel() {
+    if (savingConfig) return;
+    setSavingConfig(true);
+    setAskError(null);
+    setConfigNotice(null);
+    try {
+      const updated = await api("/me/ai-config", { body: { clearApiKey: true, usePersonalKey: false } });
+      setSavedConfig(updated);
+      setUsePersonalKey(false);
+      setConfigNotice("تم حذف المفتاح الشخصي والعودة لموديل الإدارة الرئيسي.");
+    } catch (err) {
+      setAskError(err?.message || "تعذّر حذف المفتاح الشخصي.");
+    } finally {
+      setSavingConfig(false);
+    }
+  }
+
+  async function submitQuotaRequest(event) {
+    event.preventDefault();
+    if (requestingQuota) return;
+    setRequestingQuota(true);
+    setAskError(null);
+    setQuotaNotice(null);
+    try {
+      const msg = `أطلب زيادة الحد اليومي لأسئلة الذكاء الاصطناعي إلى ${requestedQuota} سؤال/يوم.${quotaNote.trim() ? ` ملاحظة: ${quotaNote.trim()}` : ""}`;
+      await api("/me/support", { body: { kind: "QUOTA_INCREASE", message: msg } });
+      setQuotaNotice("تم إرسال طلب زيادة الأسئلة إلى الأدمن بنجاح.");
+      setShowQuotaRequest(false);
+      setQuotaNote("");
+    } catch (err) {
+      setAskError(err?.message || "تعذّر إرسال الطلب للإدارة.");
+    } finally {
+      setRequestingQuota(false);
+    }
+  }
+
+  const activeButtonName = usingPersonalActive
+    ? `${savedConfig.personalProvider} (موديلي المحفوظ)`
+    : (models.find((m) => m.id === aiModelId)?.name || "الموديل الرئيسي");
+
+  return (
+    <section className="panel">
+      <h2>اسأل الذكاء الاصطناعي عن تقاريرك</h2>
+      {quota && (
+        <small>
+          المتبقي اليوم مجانًا (الموديل الرئيسي للإدارة): {number.format(quota.remainingToday)} من {number.format(quota.dailyLimit)} أسئلة
+        </small>
+      )}
+      <div className="actions" style={{ marginTop: "0.5rem", marginBottom: "0.75rem" }}>
+        <button type="button" className="secondary" onClick={() => setShowQuotaRequest((v) => !v)}>
+          {showQuotaRequest ? "إغلاق طلب الزيادة" : "طلب زيادة عدد الأسئلة من الأدمن"}
+        </button>
+        <button type="button" className="ghost" onClick={() => setShowPersonalForm((v) => !v)}>
+          {savedConfig?.hasPersonalKey ? "إعدادات موديلي الشخصي المحفوظ ✓" : "حفظ موديل و API Key خاص بي (مشفّر)"}
+        </button>
+      </div>
+
+      {quotaNotice && <p className="notice" role="status">{quotaNotice}</p>}
+      {configNotice && <p className="notice" role="status">{configNotice}</p>}
+      {askError && <p className="error" role="alert">{askError}</p>}
+
+      {showQuotaRequest && (
+        <form className="form" onSubmit={submitQuotaRequest} style={{ marginBottom: "1rem", padding: "0.75rem", border: "1px solid var(--line)", borderRadius: "10px" }}>
+          <strong>طلب زيادة عدد الأسئلة اليومية من الأدمن</strong>
+          <div className="two-col">
+            <label>
+              العدد اليومي المطلوب
+              <select value={requestedQuota} onChange={(e) => setRequestedQuota(e.target.value)}>
+                <option value="10">10 أسئلة / يوم</option>
+                <option value="20">20 سؤال / يوم</option>
+                <option value="50">50 سؤال / يوم</option>
+                <option value="100">100 سؤال / يوم</option>
+              </select>
+            </label>
+            <label>
+              سبب أو ملاحظة (اختياري)
+              <input value={quotaNote} onChange={(e) => setQuotaNote(e.target.value)} maxLength={400} placeholder="مثال: لدي تقارير تحاليل كثيرة للمتابعة" />
+            </label>
+          </div>
+          <button disabled={requestingQuota}>{requestingQuota ? "جاري الإرسال…" : "إرسال الطلب للأدمن"}</button>
+        </form>
+      )}
+
+      {showPersonalForm && (
+        <form className="form" onSubmit={savePersonalModel} style={{ marginBottom: "1rem", padding: "0.75rem", border: "1px solid var(--line)", borderRadius: "10px" }}>
+          <strong>موديلك الشخصي (يُحفظ ومفتاحه مشفّر في قاعدة البيانات لإيميلك)</strong>
+          <div className="two-col">
+            <label>
+              المزوّد
+              <select
+                value={personalProvider}
+                onChange={(e) => {
+                  const p = e.target.value;
+                  setPersonalProvider(p);
+                  setPersonalModelId(personalModelDefaults[p] || "");
+                }}
+              >
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">ChatGPT (OpenAI)</option>
+                <option value="claude">Claude (Anthropic)</option>
+              </select>
+            </label>
+            <label>
+              Model ID
+              <input value={personalModelId} onChange={(e) => setPersonalModelId(e.target.value)} dir="ltr" required maxLength={200} />
+            </label>
+          </div>
+          <label>
+            {savedConfig?.hasPersonalKey ? "تحديث API Key (اتركه فارغًا للإبقاء على المفتاح المحفوظ والمشفّر)" : "API Key الخاص بك (يُحفظ مشفّرًا في قاعدة البيانات)"}
+            <input
+              type="password"
+              value={personalApiKey}
+              onChange={(e) => setPersonalApiKey(e.target.value)}
+              dir="ltr"
+              required={!savedConfig?.hasPersonalKey}
+              minLength={savedConfig?.hasPersonalKey ? 0 : 8}
+              maxLength={500}
+              placeholder="الصق الـ API Key هنا"
+            />
+          </label>
+          <div className="actions">
+            <button disabled={savingConfig}>{savingConfig ? "جاري الحفظ…" : "حفظ وتشفير في حسابي"}</button>
+            {savedConfig?.hasPersonalKey && (
+              <button type="button" className="ghost danger" disabled={savingConfig} onClick={clearPersonalModel}>
+                حذف المفتاح الشخصي
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+
+      <form className="form" onSubmit={async (event) => {
+        event.preventDefault();
+        if (!canAsk || !question.trim()) return;
+        setAsking(true);
+        setAskError(null);
+        try {
+          const res = await api("/me/ai-questions", {
+            body: {
+              question: question.trim(),
+              ...(documentId ? { documentId } : {}),
+              ...(!usingPersonalActive && aiModelId ? { aiModelId } : {}),
+              usePersonalKey: usingPersonalActive,
+            },
+          });
+          setItems((prev) => [res.item, ...prev]);
+          setQuota(res.quota);
+          setQuestion("");
+        } catch (err) {
+          const limitText = quota?.dailyLimit != null ? ` (${number.format(quota.dailyLimit)} أسئلة يوميًا)` : "";
+          setAskError(err?.status === 429 ? `وصلت للحد اليومي المسموح${limitText}. يمكنك طلب زيادة الحد من الأدمن.` : (err?.message || "تعذّر الحصول على إجابة."));
+        } finally {
+          setAsking(false);
+        }
+      }}>
+        {savedConfig?.hasPersonalKey && (
+          <label>وضع التشغيل
+            <select
+              value={usingPersonalActive ? "personal" : "platform"}
+              onChange={(e) => {
+                const nextPersonal = e.target.value === "personal";
+                setUsePersonalKey(nextPersonal);
+                api("/me/ai-config", { body: { usePersonalKey: nextPersonal } }).then(setSavedConfig).catch(() => {});
+              }}
+            >
+              <option value="platform">الموديل الرئيسي للإدارة (مجاني · متبقي {number.format(remaining)} اليوم)</option>
+              <option value="personal">موديلي الشخصي المحفوظ ({savedConfig.personalProvider} · {savedConfig.personalModelId})</option>
+            </select>
+          </label>
+        )}
+        {!usingPersonalActive && models.length > 0 && (
+          <label>اختر الموديل الرئيسي
+            <select
+              value={aiModelId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setAiModelId(nextId);
+                api("/me/ai-config", { body: { selectedModelId: nextId } }).then(setSavedConfig).catch(() => {});
+              }}
+            >
+              {models.map((m) => <option key={m.id} value={m.id}>{m.name} ({m.provider} · {m.modelId})</option>)}
+            </select>
+          </label>
+        )}
+        <label>اختر التقرير (اختياري)
+          <select value={documentId} onChange={(e) => setDocumentId(e.target.value)}>
+            <option value="">كل التقارير المرفوعة والسجل</option>
+            {documents.map((d) => <option key={d.id} value={d.id}>{label[d.kind]} · {day(d.createdAt)}</option>)}
+          </select>
+        </label>
+        <label>سؤالك عن التقرير
+          <textarea rows={3} required minLength={2} maxLength={1000} value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="مثال: اشرح لي نتائج التحليل ده بشكل مبسط" />
+        </label>
+        <button disabled={!canAsk}>
+          {asking ? "جاري التحليل…" : `اسأل ${activeButtonName}`}
+        </button>
+      </form>
+      {items.map((item) => (
+        <div className="record" key={item.id}>
+          <div>
+            <strong>{item.question}</strong>
+            <p style={{ whiteSpace: "pre-wrap" }}>{item.answer}</p>
+            <small>{item.model} · {day(item.createdAt)}</small>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
 
 function DocumentUpload({ run, saving }) {
   const [available, setAvailable] = useState([]);
+  const [quota, setQuota] = useState(null);
   const [provider, setProvider] = useState("manual");
   const [consent, setConsent] = useState(false);
   const [optionsError, setOptionsError] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const external = provider === "openai" || provider === "claude";
+  const external = provider === "openai" || provider === "claude" || provider === "gemini";
 
   useEffect(() => {
     let active = true;
     api("/me/documents/processing-options")
-      .then(({ providers }) => {
+      .then(({ providers, quota: nextQuota }) => {
         if (!Array.isArray(providers) || !providers.includes("manual")) {
           throw new Error("تعذّر تحميل طرق قراءة المستند.");
         }
-        if (active) setAvailable(Object.keys(processingNames).filter((choice) => providers.includes(choice)));
+        if (active) {
+          setAvailable(Object.keys(processingNames).filter((choice) => providers.includes(choice)));
+          setQuota(nextQuota ?? null);
+        }
       })
       .catch((error) => { if (active) setOptionsError(error); });
     return () => { active = false; };
   }, [attempt]);
 
-  const canUpload = available.includes(provider) && (!external || consent);
+  const canUpload = available.includes(provider) && (!external || consent) && (quota ? quota.remainingToday > 0 : true);
   return (
     <section className="panel">
       <h2>رفع مستند</h2>
+      {quota && <small>المتبقي اليوم: {number.format(quota.remainingToday)} من {number.format(quota.dailyLimit)} ملفات</small>}
       <form className="form" onSubmit={(event) => {
         event.preventDefault();
         if (!canUpload) return;
@@ -1354,8 +1798,12 @@ function DocumentUpload({ run, saving }) {
             if (error.status === 409) {
               throw new Error("الصورة دي مرفوعة بطريقة قراءة تانية. افتحها من قائمة المستندات.");
             }
+            if (error.status === 429) {
+              throw new Error("وصلت للحد اليومي المسموح لرفع المستندات.");
+            }
             throw error;
           }
+          setAttempt((n) => n + 1);
           form.reset();
           setProvider("manual");
           setConsent(false);
@@ -1398,9 +1846,9 @@ function DocumentUpload({ run, saving }) {
           </>
         )}
         <label className="upload-label">
-          صورة واضحة للورقة
-          <input name="image" required type="file" accept="image/jpeg,image/png" onChange={() => setConsent(false)} />
-          <small>JPG أو PNG · لحد 6 ميجابايت</small>
+          صورة أو ملف PDF للورقة
+          <input name="image" required type="file" accept="image/jpeg,image/png,application/pdf" onChange={() => setConsent(false)} />
+          <small>JPG أو PNG أو PDF · لحد 10 ميجابايت</small>
         </label>
         <button disabled={saving || !canUpload}>رفع المستند</button>
       </form>
@@ -1412,7 +1860,7 @@ function Portal() {
   const query = new URLSearchParams(location.search);
   const requested = query.get("workspace");
   const mode =
-    requested === "company" || requested === "operations"
+    requested === "company" || requested === "operations" || requested === "doctor" || requested === "callcenter"
       ? requested
       : "individual";
   const target = query.get("page");
@@ -1430,6 +1878,10 @@ function Portal() {
   const [activity, setActivity] = useState([]);
   const [tasks, setTasks] = useState({ open: [], completed: [] });
   const [documents, setDocuments] = useState([]);
+  const [sharedDocs, setSharedDocs] = useState({ received: [], sent: [] });
+  const [sharingDoc, setSharingDoc] = useState(null);
+  const [reviewDocId, setReviewDocId] = useState("");
+  const [showPrintReport, setShowPrintReport] = useState(false);
   const [card, setCard] = useState(null);
   const [companies, setCompanies] = useState([]);
   const [requests, setRequests] = useState([]);
@@ -1475,10 +1927,21 @@ function Portal() {
       ]);
       setCompanies(workspace);
       setRequests(all);
-    } else if (mode === "operations")
-      setQueue(await api("/operations/company-requests"));
-    else {
-      const [timeline, docs, emergency, overview, reminders, events] =
+    } else if (mode === "operations") {
+      try {
+        setQueue(await api("/operations/company-requests"));
+      } catch (err) {
+        if (err?.status === 403) {
+          setQueue([]);
+          setError(new Error("صلاحية الأدمن غير مفعّلة أو تحتاج التحقق بخطوتين (MFA)."));
+          return;
+        }
+        throw err;
+      }
+    } else if (mode === "doctor" || mode === "callcenter") {
+      return;
+    } else {
+      const [timeline, docs, emergency, overview, reminders, events, shared] =
         await Promise.all([
           api("/me/medical-entries"),
           api("/me/documents"),
@@ -1486,10 +1949,12 @@ function Portal() {
           api("/me/overview"),
           api("/me/tasks"),
           api("/me/activity"),
+          api("/me/shared-documents").catch(() => ({ received: [], sent: [] })),
         ]);
       setEntries(timeline.items);
       setNext(timeline.next);
       setDocuments(docs);
+      setSharedDocs(shared);
       setCard(emergency);
       setStats(overview);
       setTasks(reminders);
@@ -1497,20 +1962,32 @@ function Portal() {
       if (criteria) setFiltered(await api(filterPath(criteria)));
     }
   }
+  const [needsCompanyCode, setNeedsCompanyCode] = useState(false);
+  const [activationCode, setActivationCode] = useState("");
+  const [activating, setActivating] = useState(false);
   useEffect(() => {
     api("/me")
       .catch(async (e) => {
         if (e.status !== 403) throw e;
-        await api("/individuals/register", { body: {} });
+        let storedCode = "";
+        try { storedCode = sessionStorage.getItem("meditrust_company_code") || ""; } catch {}
+        await api("/individuals/register", { body: storedCode ? { companyCode: storedCode } : {} });
+        try { sessionStorage.removeItem("meditrust_company_code"); } catch {}
         return api("/me");
       })
       .then((account) => {
+        setNeedsCompanyCode(false);
         setUser(account);
         return refresh();
       })
       .catch((e) => {
         if (e.status === 401) setUser(null);
-        else {
+        else if (e.status === 403 && (e.code === "COMPANY_CODE_REQUIRED" || e.code === "INVALID_COMPANY_CODE")) {
+          try { sessionStorage.removeItem("meditrust_company_code"); } catch {}
+          setNeedsCompanyCode(true);
+          setUser(null);
+          setError(e.code === "INVALID_COMPANY_CODE" ? new Error("كود الشركة غير صحيح أو منتهي الصلاحية.") : null);
+        } else {
           setUser((prev) => prev ?? null);
           setError(e);
         }
@@ -1578,6 +2055,61 @@ function Portal() {
         <Empty>جاري تحميل الحساب…</Empty>
       </main>
     );
+  if (needsCompanyCode)
+    return (
+      <main className="emergency-page">
+        <Brand />
+        <section className="panel">
+          <h1>تفعيل الحساب بكود الشركة</h1>
+          <p className="muted">لأمان المنصة، لا يمكن إنشاء أو تفعيل حساب جديد بدون كود من شركتك.</p>
+          <ErrorText error={error} />
+          <form
+            className="form"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (activating || activationCode.trim().length < 4) return;
+              setActivating(true);
+              setError(null);
+              try {
+                await api("/individuals/register", { body: { companyCode: activationCode.trim() } });
+                const account = await api("/me");
+                setNeedsCompanyCode(false);
+                setUser(account);
+                await refresh();
+              } catch (err) {
+                setError(new Error(err?.code === "INVALID_COMPANY_CODE" ? "كود الشركة غير صحيح أو منتهي الصلاحية." : (err?.message || "تعذّر تفعيل الحساب.")));
+              } finally {
+                setActivating(false);
+              }
+            }}
+          >
+            <label>
+              كود الشركة أو كود الدعوة
+              <input
+                value={activationCode}
+                onChange={(e) => setActivationCode(e.target.value)}
+                dir="ltr"
+                required
+                minLength={4}
+                maxLength={80}
+                placeholder="مثال: MT-XXXX-XXXX"
+                autoComplete="off"
+              />
+            </label>
+            <div className="actions">
+              <button disabled={activating}>{activating ? "جاري التفعيل…" : "تفعيل الحساب"}</button>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => api("/auth/logout", { body: {} }).then(() => location.assign("/login")).catch(setError)}
+              >
+                تسجيل الخروج
+              </button>
+            </div>
+          </form>
+        </section>
+      </main>
+    );
   if (!user) return <SignIn error={error} />;
   const displayed = filtered?.items ?? entries;
   const timelineCursor = filtered ? filtered.next : next;
@@ -1595,6 +2127,7 @@ function Portal() {
       navigate={navigate}
       user={user}
       alerts={stats.documents?.REVIEW ?? 0}
+      topRight={<NotificationsBell api={api} onNavigate={navigate} />}
       onUpload={() => navigate("documents")}
       onSearch={startSearch}
       onLogout={() =>
@@ -1611,12 +2144,31 @@ function Portal() {
         <AccountPage user={user} mode={mode} api={api} run={run} saving={saving} onName={(name) => setUser((previous) => ({ ...previous, name }))} />
       ) : page === "support" ? (
         <SupportPage api={api} run={run} saving={saving} companyEmail={user.membership?.company?.supportEmail} />
+      ) : mode === "operations" && page === "platform-analytics" ? (
+        <AdminAnalyticsPage api={api} />
+      ) : mode === "operations" && page === "platform-call-center" ? (
+        <CallCenterWorkspace api={api} run={run} saving={saving} />
       ) : mode === "operations" && page === "platform-accounts" ? (
-        <PlatformAccounts api={api} run={run} saving={saving} />
+        <PlatformAccounts api={api} run={run} saving={saving} currentUserId={user.id} />
+      ) : mode === "operations" && page === "platform-models" ? (
+        <PlatformModels api={api} run={run} saving={saving} />
       ) : mode === "operations" && page === "platform-support" ? (
         <SupportPage api={api} run={run} saving={saving} operator />
       ) : mode === "operations" && page === "platform-activity" ? (
         <PlatformActivity api={api} />
+      ) : mode === "operations" ? (
+        <PlatformCompanies
+          api={api}
+          run={run}
+          saving={saving}
+          queue={queue}
+          InvitationCode={InvitationCode}
+          onCompanyActivated={async () => setQueue(await api("/operations/company-requests"))}
+        />
+      ) : mode === "doctor" ? (
+        <DoctorWorkspace api={api} run={run} saving={saving} />
+      ) : mode === "callcenter" ? (
+        <CallCenterWorkspace api={api} run={run} saving={saving} />
       ) : mode !== "individual" ? (
         <Company
           mode={mode}
@@ -1665,7 +2217,10 @@ function Portal() {
           )}
           {page === "timeline" && (
             <>
-              <button className="secondary" disabled={saving} onClick={downloadHistory}>تنزيل السجل الصحي</button>
+              <div className="actions" style={{ marginBottom: "0.75rem" }}>
+                <button className="secondary" disabled={saving} onClick={downloadHistory}>تنزيل السجل الصحي (JSON)</button>
+                <button type="button" onClick={() => setShowPrintReport(true)}>طباعة / حفظ تقرير طبي PDF</button>
+              </div>
               <SectionTitle
                 title="السجل الطبي"
                 detail="ابحث في تاريخك أو اعرض نوعًا محددًا من البنود."
@@ -1824,8 +2379,19 @@ function Portal() {
               <>
                 <SectionTitle
                   title="مركز المستندات"
-                  detail="تابع حالة القراءة وراجع البيانات المستخرجة قبل إدخالها في سجلك."
+                  detail="تابع حالة القراءة، أدخل البيانات يدويًا، احذف المستند أو أرسله لمستخدم آخر بالبحث بالاسم."
                 />
+                {sharingDoc && (
+                  <ShareDocumentPanel
+                    api={api}
+                    doc={sharingDoc}
+                    onClose={() => setSharingDoc(null)}
+                    onSent={async () => {
+                      setNote("تم إرسال المستند بنجاح.");
+                      setSharedDocs(await api("/me/shared-documents").catch(() => ({ received: [], sent: [] })));
+                    }}
+                  />
+                )}
                 <div className="two-col">
                   <section className="panel">
                     <h2>مستنداتي</h2>
@@ -1858,7 +2424,14 @@ function Portal() {
                       <div className="record" key={doc.id}>
                         <div>
                           <strong>{label[doc.kind]}</strong>
-                          <small>{day(doc.createdAt)}{Object.hasOwn(processingNames, doc.requestedProvider) ? ` · ${processingNames[doc.requestedProvider]}` : ""}</small>
+                          <small>
+                            {day(doc.createdAt)}
+                            {doc.provider && !Object.hasOwn(processingNames, doc.provider) && !doc.provider.includes(":")
+                              ? ` · ${doc.provider}`
+                              : Object.hasOwn(processingNames, doc.requestedProvider)
+                                ? ` · ${processingNames[doc.requestedProvider]}`
+                                : ""}
+                          </small>
                         </div>
                         <div className="actions">
                           <span
@@ -1866,38 +2439,92 @@ function Portal() {
                           >
                             {label[doc.status]}
                           </span>
-                          {doc.status === "REVIEW" ? (
+                          {(doc.status === "REVIEW" || doc.status === "FAILED") && (
                             <button
                               className="secondary"
                               onClick={() => setReview(doc)}
                             >
-                              مراجعة
+                              {doc.status === "FAILED" ? "إدخال يدوي" : "مراجعة"}
                             </button>
-                          ) : (
-                            <a
-                              className="quiet"
-                              href={`/v1/me/documents/${doc.id}/image`}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              الصورة
-                            </a>
                           )}
+                          <a
+                            className="quiet"
+                            href={`/v1/me/documents/${doc.id}/image`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {doc.mimeType === "application/pdf" ? "ملف PDF" : "الصورة"}
+                          </a>
+                          <button
+                            type="button"
+                            className="ghost"
+                            disabled={saving}
+                            onClick={() => {
+                              setReviewDocId(doc.id);
+                              navigate("reviews");
+                            }}
+                          >
+                            مراجعة كول سنتر
+                          </button>
+                          <button
+                            type="button"
+                            className="ghost"
+                            disabled={saving}
+                            onClick={() => setSharingDoc(doc)}
+                          >
+                            إرسال
+                          </button>
+                          <button
+                            type="button"
+                            className="ghost danger"
+                            disabled={saving}
+                            onClick={() => {
+                              if (!window.confirm("حذف هذا المستند نهائيًا؟")) return;
+                              run(async () => {
+                                await api(`/me/documents/${doc.id}/delete`, { body: {} });
+                                if (sharingDoc?.id === doc.id) setSharingDoc(null);
+                              });
+                            }}
+                          >
+                            حذف
+                          </button>
                         </div>
                       </div>
                     ))}
                   </section>
                   <DocumentUpload run={run} saving={saving} />
+                  <SharedDocumentsPanel
+                    api={api}
+                    shared={sharedDocs}
+                    run={run}
+                    saving={saving}
+                    onChanged={refresh}
+                  />
+                  <ReportAiAssistant documents={documents} saving={saving} />
                 </div>
               </>
             ))}
+          {page === "trends" && <LabTrendsAndInteractions api={api} />}
+          {page === "reviews" && (
+            <ReviewsCenterPage
+              api={api}
+              run={run}
+              saving={saving}
+              documents={documents}
+              initialDocumentId={reviewDocId}
+            />
+          )}
+          {page === "dependents" && (
+            <DependentsPage api={api} run={run} saving={saving} />
+          )}
           {page === "emergency" && (
             <>
               <SectionTitle
-                title="بطاقة الطوارئ"
-                detail="تحكّم في الملخص اللي يظهر عند مسح البطاقة."
+                title="بطاقة الطوارئ وكود العيادة المؤقت"
+                detail="تحكّم في بطاقة الطوارئ الدائمة أو ولّد كود QR مؤقت لمدة 15 دقيقة لزيارة الطبيب."
               />
               <EmergencySettings card={card} run={run} />
+              <ClinicQrPanel api={api} />
             </>
           )}
           {page === "membership" && (
@@ -1932,10 +2559,45 @@ function Portal() {
           )}
         </>
       )}
+      {showPrintReport && (
+        <MedicalSummaryPrintModal
+          api={api}
+          onClose={() => setShowPrintReport(false)}
+        />
+      )}
     </WorkspaceShell>
   );
 }
 
+class PortalErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <main className="emergency-page">
+          <Brand />
+          <section className="panel">
+            <h1>حدث خطأ غير متوقع في عرض الصفحة</h1>
+            <p>حدّث الصفحة أو أعد المحاولة.</p>
+            <button onClick={() => location.reload()}>تحديث الصفحة</button>
+          </section>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const route = location.pathname.replace(/\/$/, "") || "/";
 const Root = { "/": Portal, "/login": AccessPage, "/e": EmergencyPage }[route];
-createRoot(document.getElementById("root")).render(Root ? <Root /> : <PublicInformation page={route} Brand={Brand} />);
+createRoot(document.getElementById("root")).render(
+  <PortalErrorBoundary>
+    {Root ? <Root /> : <PublicInformation page={route} Brand={Brand} />}
+  </PortalErrorBoundary>,
+);

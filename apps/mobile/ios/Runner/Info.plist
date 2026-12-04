@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>ملفي</string>
+	<string>mediTrust</string>
 	<key>NSCameraUsageDescription</key>
 	<string>التقاط صورة روشتة أو تحليل لرفعها إلى ملفك الطبي.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -21,7 +21,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>medical_portal</string>
+	<string>mediTrust</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

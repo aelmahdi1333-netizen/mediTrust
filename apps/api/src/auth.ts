@@ -47,7 +47,7 @@ export class OidcGuard implements CanActivate {
         audience: this.audience,
         algorithms: ['RS256'],
         requiredClaims: ['exp', 'iat', 'sub'],
-        maxTokenAge: '10 minutes',
+        maxTokenAge: process.env.OIDC_MAX_TOKEN_AGE?.trim() || '24 hours',
         clockTolerance: 5,
       });
       const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
@@ -81,7 +81,8 @@ export const CurrentIdentity = createParamDecorator(
 export function requireMfa(identity: Identity, recent = false) {
   const now = Math.floor(Date.now() / 1000);
   const { authTime } = identity;
-  if (!identity.mfa || (recent && (typeof authTime !== 'number' || !Number.isFinite(authTime) || authTime > now + 5 || now - authTime > 300))) {
+  const recentWindow = Math.max(300, Number(process.env.MFA_RECENT_SECONDS || 3600));
+  if (!identity.mfa || (recent && (typeof authTime !== 'number' || !Number.isFinite(authTime) || authTime > now + 5 || now - authTime > recentWindow))) {
     throw new ForbiddenException(recent ? 'Recent MFA required' : 'MFA required');
   }
 }
@@ -91,7 +92,21 @@ export class Accounts {
   constructor(private readonly db: Db) {}
 
   async current(identity: Identity): Promise<User> {
-    const user = await this.db.user.findUnique({ where: { subject: identity.subject } });
+    let user = await this.db.user.findUnique({ where: { subject: identity.subject } });
+    if (!user) {
+      const pending = await this.db.user.findUnique({ where: { email: identity.email } });
+      if (pending && pending.subject.startsWith('pending:')) {
+        user = await this.db.$transaction(async (tx) => {
+          const claimed = await tx.user.updateMany({
+            where: { id: pending.id, subject: pending.subject, email: identity.email },
+            data: { subject: identity.subject, ...(pending.displayName ? {} : identity.name ? { displayName: identity.name } : {}) },
+          });
+          if (!claimed.count) throw new ForbiddenException();
+          await tx.patientProfile.createMany({ data: [{ userId: pending.id }], skipDuplicates: true });
+          return tx.user.findUniqueOrThrow({ where: { id: pending.id } });
+        });
+      }
+    }
     if (!user || user.email !== identity.email) throw new ForbiddenException();
     this.requireActive(user, identity);
     return user;

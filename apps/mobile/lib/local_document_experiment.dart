@@ -9,11 +9,54 @@ import 'package:path_provider/path_provider.dart';
 
 const _ocr = MethodChannel('medical_portal/local_ocr');
 const _modelName = 'qwen3-1.7b-q4.gguf';
+const _defaultModelBytes = 1282439584;
+
+Future<Uint8List?> pickLocalPdf() async =>
+    _ocr.invokeMethod<Uint8List>('pickSourcePdf');
 
 Future<String> readLocalPrintedText(Uint8List bytes) async =>
     (await _ocr.invokeMethod<String>('readPrintedText', bytes) ?? '').trim();
 
-Future<List<String>> draftOnDevice(String transcript, {String? focus}) async {
+Future<List<Map<String, dynamic>>> inspectInstalledMobileModels(
+  List<dynamic> serverModels,
+) async {
+  final directory = await getExternalStorageDirectory();
+  final out = <Map<String, dynamic>>[];
+  for (final raw in serverModels) {
+    if (raw is! Map) continue;
+    final modelId = (raw['modelId'] ?? '').toString();
+    final expectedSize = int.tryParse((raw['fileSizeBytes'] ?? '').toString());
+    var installed = false;
+    var sizeMatches = false;
+    if (directory != null && modelId.isNotEmpty) {
+      final f = File('${directory.path}/$modelId');
+      if (await f.exists()) {
+        final len = await f.length();
+        installed = len > 4;
+        sizeMatches = expectedSize == null || len == expectedSize;
+      }
+    }
+    out.add({
+      'id': raw['id'],
+      'name': raw['name'],
+      'modelId': modelId,
+      'endpointUrl': raw['endpointUrl'],
+      'fileSizeBytes': expectedSize,
+      'sha256': raw['sha256'],
+      'isDefault': raw['isDefault'] == true,
+      'installed': installed,
+      'sizeMatches': sizeMatches,
+    });
+  }
+  return out;
+}
+
+Future<List<String>> draftOnDevice(
+  String transcript, {
+  String? focus,
+  String? modelFileName,
+  int? expectedFileSizeBytes,
+}) async {
   final text = transcript.trim();
   if (text.isEmpty) return [];
   if (text.length > 8000) {
@@ -21,8 +64,16 @@ Future<List<String>> draftOnDevice(String transcript, {String? focus}) async {
   }
   final directory = await getExternalStorageDirectory();
   if (directory == null) throw const LocalModelMissing();
-  final file = File('${directory.path}/$_modelName');
-  if (!await file.exists() || await file.length() != 1282439584) {
+  final targetName =
+      (modelFileName != null && modelFileName.endsWith('.gguf'))
+      ? modelFileName
+      : _modelName;
+  final expectedSize =
+      expectedFileSizeBytes ??
+      (targetName == _modelName ? _defaultModelBytes : null);
+  final file = File('${directory.path}/$targetName');
+  if (!await file.exists() ||
+      (expectedSize != null && await file.length() != expectedSize)) {
     throw const LocalModelMissing();
   }
   final header = await file.openRead(0, 4).first;

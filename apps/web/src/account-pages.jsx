@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, SectionTitle } from './workspace.jsx';
 
-const types = { HELP: 'دعم الحساب', CORRECTION: 'تصحيح بيانات', DELETION: 'طلب حذف بيانات' };
+const types = {
+  HELP: 'دعم الحساب',
+  CORRECTION: 'تصحيح بيانات',
+  DELETION: 'طلب حذف بيانات',
+  QUOTA_INCREASE: 'طلب زيادة أسئلة الذكاء الاصطناعي',
+};
 const states = { OPEN: 'مفتوح', IN_PROGRESS: 'قيد المراجعة', RESOLVED: 'مغلق' };
 const date = (value) => new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium' }).format(new Date(value));
 
@@ -31,7 +36,7 @@ export function PublicInformation({ page, Brand }) {
     <article className="panel">
       {page === '/privacy' ? <div className="form">
         <h1>خصوصية بياناتك</h1>
-        <p>ملفي بيحفظ بيانات الحساب والعضوية والبنود والمستندات اللي تضيفها لسجلك الصحي.</p>
+        <p>mediTrust بيحفظ بيانات الحساب والعضوية والبنود والمستندات اللي تضيفها لسجلك الصحي.</p>
         <p>إدارة الشركة تستخدم بيانات العضوية لإدارة الأعضاء والدعوات. صاحب الملف هو اللي يختار البنود اللي تظهر في بطاقة الطوارئ، وأي شخص معاه الكود يقدر يفتح الملخص المنشور.</p>
         <p>تقدر توقف مشاركة البطاقة من حسابك، وتنزّل نسخة من بنود السجل بعد التحقق بخطوتين. من الدعم تقدر تطلب تصحيح بيانات أو حذفها عشان يتراجع طلبك.</p>
         <a className="quiet" href="/support">الدعم وطلبات البيانات</a>
@@ -102,44 +107,450 @@ export function SupportPage({ api, run, saving, operator = false, companyEmail }
       <h2>{operator ? 'الطلبات' : 'طلباتي'}</h2>
       <RowStatus rows={rows} error={error} empty="مفيش طلبات لعرضها." />
       {rows?.map((row) => <div className="record" key={row.id}>
-        <div><strong>{types[row.kind]} · {states[row.status]}</strong><small>{date(row.createdAt)} {operator && <bdi>{row.user.email}</bdi>}</small><p>{row.message}</p></div>
-        {operator && <label>الحالة <select value={row.status} disabled={saving} onChange={(event) => {
-          const status = event.target.value;
-          run(async () => {
-            const updated = await api(`${path}/${row.id}/state`, { body: { status } });
-            setRows((previous) => previous.map((item) => item.id === row.id ? { ...item, ...updated } : item));
-          });
-        }}>{Object.entries(states).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>}
+        <div>
+          <strong>{types[row.kind] || row.kind} · {states[row.status]}</strong>
+          <small>
+            {date(row.createdAt)} {operator && <><bdi>{row.user.displayName || row.user.email}</bdi> (<bdi dir="ltr">{row.user.email}</bdi>)</>}
+            {operator && row.kind === 'QUOTA_INCREASE' && ` · الحد الحالي للأسئلة: ${row.user.dailyQuestionLimit ?? '5 (افتراضي)'}/يوم`}
+          </small>
+          <p>{row.message}</p>
+        </div>
+        {operator && <div className="actions">
+          {row.kind === 'QUOTA_INCREASE' && row.user?.id && (
+            <button type="button" className="secondary" disabled={saving} onClick={() => {
+              const input = window.prompt(`تعيين الحد اليومي الجديد للأسئلة للمستخدم ${row.user.email} (0 إلى 1000):`, row.user.dailyQuestionLimit ?? 20);
+              if (input === null) return;
+              const nextLimit = Number(input.trim());
+              if (!Number.isInteger(nextLimit) || nextLimit < 0 || nextLimit > 1000) return;
+              run(async () => {
+                await api(`/operations/accounts/${row.user.id}/limit`, { body: { dailyQuestionLimit: nextLimit } });
+                const updated = await api(`${path}/${row.id}/state`, { body: { status: 'RESOLVED' } });
+                setRows((previous) => previous.map((item) => item.id === row.id
+                  ? { ...item, ...updated, user: { ...item.user, dailyQuestionLimit: nextLimit } }
+                  : item));
+              });
+            }}>تعديل حد الأسئلة وإغلاق</button>
+          )}
+          <label>الحالة <select value={row.status} disabled={saving} onChange={(event) => {
+            const status = event.target.value;
+            run(async () => {
+              const updated = await api(`${path}/${row.id}/state`, { body: { status } });
+              setRows((previous) => previous.map((item) => item.id === row.id ? { ...item, ...updated } : item));
+            });
+          }}>{Object.entries(states).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>
+        </div>}
       </div>)}
       {operator && <a className="quiet" href="/v1/auth/login?mode=operations">إعادة التحقق بخطوتين</a>}
     </section>
   </>;
 }
 
-export function PlatformAccounts({ api, run, saving }) {
+export function PlatformAccounts({ api, run, saving, currentUserId }) {
   const [query, setQuery] = useState('');
   const [rows, setRows, error] = useRows(api, `/operations/accounts?${new URLSearchParams({ q: query })}`);
+  const [companies] = useRows(api, '/operations/companies');
+  const [policy, setPolicy] = useRows(api, '/operations/policy');
   return <>
-    <SectionTitle title="إدارة الحسابات" />
+    <SectionTitle title="إدارة الحسابات والأفراد" detail="أضف أفرادًا جددًا وتحكم في حالة وصلاحية وحد الرفع اليومي لكل الحسابات." />
     <section className="panel">
+      <h2>الحدود اليومية الافتراضية</h2>
+      <form className="filter-form" onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const docLimit = Number(data.get('defaultDailyDocumentLimit'));
+        const qLimit = Number(data.get('defaultDailyQuestionLimit'));
+        if (!Number.isInteger(docLimit) || docLimit < 0 || docLimit > 1000) return;
+        if (!Number.isInteger(qLimit) || qLimit < 0 || qLimit > 1000) return;
+        run(async () => setPolicy(await api('/operations/policy', { body: { defaultDailyDocumentLimit: docLimit, defaultDailyQuestionLimit: qLimit } })));
+      }}>
+        <label>عدد الملفات يوميًا لكل فرد
+          <input name="defaultDailyDocumentLimit" type="number" min={0} max={1000} required key={`d-${policy?.defaultDailyDocumentLimit}`} defaultValue={policy?.defaultDailyDocumentLimit ?? 5} />
+        </label>
+        <label>عدد أسئلة Gemini يوميًا لكل فرد
+          <input name="defaultDailyQuestionLimit" type="number" min={0} max={1000} required key={`q-${policy?.defaultDailyQuestionLimit}`} defaultValue={policy?.defaultDailyQuestionLimit ?? 5} />
+        </label>
+        <button disabled={saving || !policy}>حفظ الحدود الافتراضية</button>
+      </form>
+    </section>
+    <section className="panel">
+      <h2>إضافة فرد جديد</h2>
+      <form className="form" onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = Object.fromEntries(new FormData(form));
+        const body = {
+          email: data.email,
+          ...(data.displayName?.trim() ? { displayName: data.displayName.trim() } : {}),
+          platformRole: data.platformRole || 'USER',
+          ...(data.dailyDocumentLimit?.trim() ? { dailyDocumentLimit: Number(data.dailyDocumentLimit) } : {}),
+          ...(data.dailyQuestionLimit?.trim() ? { dailyQuestionLimit: Number(data.dailyQuestionLimit) } : {}),
+          ...(data.companyId ? { companyId: data.companyId, companyRole: data.companyRole || 'MEMBER' } : {}),
+        };
+        run(async () => {
+          const created = await api('/operations/accounts', { body });
+          setRows((previous) => [created, ...(previous ?? [])]);
+          form.reset();
+        });
+      }}>
+        <div className="two-col">
+          <label>البريد الإلكتروني <input name="email" type="email" dir="ltr" required maxLength={254} placeholder="person@example.com" /></label>
+          <label>الاسم (اختياري) <input name="displayName" maxLength={80} placeholder="الاسم الكامل" /></label>
+        </div>
+        <div className="two-col">
+          <label>صلاحية المنصة <select name="platformRole" defaultValue="USER">
+            <option value="USER">مستخدم (فرد)</option>
+            <option value="OPERATOR">أدمن المنصة</option>
+          </select></label>
+          <label>ربط بشركة (اختياري) <select name="companyId" defaultValue="">
+            <option value="">بدون شركة</option>
+            {companies?.filter((c) => c.status === 'ACTIVE').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select></label>
+        </div>
+        <div className="two-col">
+          <label>الدور في الشركة / المستشفى (عند اختيار جهة) <select name="companyRole" defaultValue="MEMBER">
+            <option value="MEMBER">عضو (فرد)</option>
+            <option value="CALL_CENTER">موظف كول سنتر</option>
+            <option value="DOCTOR">طبيب (خيار إضافي / مستشفى)</option>
+            <option value="ADMIN">مسؤول جهة</option>
+          </select></label>
+          <label>حد الملفات اليومي (اختياري) <input name="dailyDocumentLimit" type="number" min={0} max={1000} placeholder={`الافتراضي (${policy?.defaultDailyDocumentLimit ?? 5})`} /></label>
+        </div>
+        <label>حد أسئلة الذكاء الاصطناعي اليومي (اختياري) <input name="dailyQuestionLimit" type="number" min={0} max={1000} placeholder={`الافتراضي (${policy?.defaultDailyQuestionLimit ?? 5})`} /></label>
+        <button disabled={saving}>إضافة الحساب</button>
+      </form>
+    </section>
+    <section className="panel">
+      <h2>جميع الحسابات</h2>
       <form className="filter-form" onSubmit={(event) => { event.preventDefault(); setQuery(new FormData(event.currentTarget).get('q').trim()); }}>
         <label>البريد أو اسم العرض <input name="q" maxLength={120} type="search" /></label>
         <button>بحث</button>
       </form>
       <RowStatus rows={rows} error={error} empty="مفيش حسابات مطابقة." />
       {rows?.map((row) => <div className="record" key={row.id}>
-        <div><strong><bdi>{row.displayName || row.email}</bdi></strong><small><bdi>{row.email}</bdi> · {row.disabledAt ? 'موقوف' : 'نشط'}</small></div>
-        {row.platformRole === 'USER' && <button className="secondary" disabled={saving} onClick={() => {
-          const disabled = !row.disabledAt;
-          if (disabled && !window.confirm('إيقاف الحساب وإنهاء صلاحية دخوله الحالية؟')) return;
-          run(async () => {
-            const updated = await api(`/operations/accounts/${row.id}/state`, { body: { disabled } });
-            setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
-          });
-        }}>{row.disabledAt ? 'إعادة التفعيل' : 'إيقاف الحساب'}</button>}
+        <div>
+          <strong><bdi>{row.displayName || row.email}</bdi></strong>
+          <small>
+            <bdi>{row.email}</bdi> · {row.platformRole === 'OPERATOR' ? 'أدمن المنصة' : 'فرد'} · {row.disabledAt ? 'موقوف' : row.pending ? 'بانتظار أول دخول' : 'نشط'} · ملفات: {row.dailyDocumentLimit !== null && row.dailyDocumentLimit !== undefined ? `${row.dailyDocumentLimit}/يوم (مخصص)` : `${policy?.defaultDailyDocumentLimit ?? 5}/يوم (افتراضي)`} · أسئلة: {row.dailyQuestionLimit !== null && row.dailyQuestionLimit !== undefined ? `${row.dailyQuestionLimit}/يوم (مخصص)` : `${policy?.defaultDailyQuestionLimit ?? 5}/يوم (افتراضي)`}
+            {row.memberships?.length ? ` · ${row.memberships.map((m) => `${m.companyName} (${m.role === 'ADMIN' ? 'مسؤول' : m.role === 'CALL_CENTER' ? 'كول سنتر' : m.role === 'DOCTOR' ? 'طبيب' : 'عضو'})`).join('، ')}` : ''}
+          </small>
+        </div>
+        <div className="actions">
+          <button className="secondary" disabled={saving} onClick={() => {
+            const input = window.prompt('أدخل الحد اليومي للملفات (0 إلى 1000) أو اتركه فارغًا للافتراضي:', row.dailyDocumentLimit ?? '');
+            if (input === null) return;
+            const trimmed = input.trim();
+            const nextLimit = trimmed === '' ? null : Number(trimmed);
+            if (nextLimit !== null && (!Number.isInteger(nextLimit) || nextLimit < 0 || nextLimit > 1000)) return;
+            run(async () => {
+              const updated = await api(`/operations/accounts/${row.id}/limit`, { body: { dailyDocumentLimit: nextLimit } });
+              setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
+            });
+          }}>حد الملفات</button>
+          <button className="secondary" disabled={saving} onClick={() => {
+            const input = window.prompt('أدخل الحد اليومي لأسئلة الذكاء الاصطناعي (0 إلى 1000) أو اتركه فارغًا للافتراضي:', row.dailyQuestionLimit ?? '');
+            if (input === null) return;
+            const trimmed = input.trim();
+            const nextLimit = trimmed === '' ? null : Number(trimmed);
+            if (nextLimit !== null && (!Number.isInteger(nextLimit) || nextLimit < 0 || nextLimit > 1000)) return;
+            run(async () => {
+              const updated = await api(`/operations/accounts/${row.id}/limit`, { body: { dailyQuestionLimit: nextLimit } });
+              setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
+            });
+          }}>حد الأسئلة</button>
+          {row.id !== currentUserId && <>
+            <button className="secondary" disabled={saving} onClick={() => {
+              const nextRole = row.platformRole === 'OPERATOR' ? 'USER' : 'OPERATOR';
+              run(async () => {
+                const updated = await api(`/operations/accounts/${row.id}/role`, { body: { platformRole: nextRole } });
+                setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
+              });
+            }}>{row.platformRole === 'OPERATOR' ? 'تحويل لفرد' : 'ترقية لأدمن'}</button>
+            <button className="secondary" disabled={saving} onClick={() => {
+              const disabled = !row.disabledAt;
+              if (disabled && !window.confirm('إيقاف الحساب وإنهاء صلاحية دخوله الحالية؟')) return;
+              run(async () => {
+                const updated = await api(`/operations/accounts/${row.id}/state`, { body: { disabled } });
+                setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
+              });
+            }}>{row.disabledAt ? 'إعادة التفعيل' : 'إيقاف الحساب'}</button>
+          </>}
+        </div>
       </div>)}
       <a className="quiet" href="/v1/auth/login?mode=operations">إعادة التحقق بخطوتين</a>
     </section>
+  </>;
+}
+
+const modelTargets = { SERVER_OCR: 'موديل قراءة مستندات (خادم)', MOBILE_GGUF: 'موديل محلي للموبايل (GGUF)' };
+const ocrProviders = { local: 'Ollama محلي', openai: 'ChatGPT (OpenAI)', claude: 'Claude (Anthropic)', gemini: 'Google Gemini' };
+
+export function PlatformModels({ api, run, saving }) {
+  const [rows, setRows, error] = useRows(api, '/operations/models');
+  const [target, setTarget] = useState('SERVER_OCR');
+  const [provider, setProvider] = useState('gemini');
+  return <>
+    <SectionTitle title="إدارة الموديلز" detail="اختر المزوّد (Claude أو ChatGPT أو Gemini أو محلي) وأضف الـ API Key الخاص به." />
+    <section className="panel">
+      <h2>إضافة موديل جديد</h2>
+      <form className="form" onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = Object.fromEntries(new FormData(form));
+        const body = {
+          name: data.name,
+          target: data.target,
+          ...(data.target === 'SERVER_OCR' ? { provider: data.provider } : {}),
+          modelId: data.modelId,
+          ...(data.apiKey?.trim() ? { apiKey: data.apiKey.trim() } : {}),
+          ...(data.endpointUrl?.trim() ? { endpointUrl: data.endpointUrl.trim() } : {}),
+          ...(data.fileSizeBytes?.trim() ? { fileSizeBytes: data.fileSizeBytes.trim() } : {}),
+          ...(data.sha256?.trim() ? { sha256: data.sha256.trim() } : {}),
+          enabled: true,
+          isDefault: data.isDefault === 'on',
+        };
+        run(async () => {
+          const created = await api('/operations/models', { body });
+          setRows((previous) => [created, ...(previous ?? []).map((item) =>
+            created.isDefault && item.target === created.target && item.provider === created.provider
+              ? { ...item, isDefault: false } : item)]);
+          form.reset();
+          setTarget('SERVER_OCR');
+          setProvider('gemini');
+        });
+      }}>
+        <div className="two-col">
+          <label>اسم العرض <input name="name" required maxLength={120} placeholder="مثال: Gemini Flash أو ChatGPT أو Claude" /></label>
+          <label>نوع الموديل <select name="target" value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value="SERVER_OCR">موديل ذكاء اصطناعي (خادم)</option>
+            <option value="MOBILE_GGUF">موديل محلي للموبايل (GGUF)</option>
+          </select></label>
+        </div>
+        <div className="two-col">
+          {target === 'SERVER_OCR' && <label>المزوّد <select name="provider" value={provider} onChange={(e) => setProvider(e.target.value)}>
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">ChatGPT (OpenAI)</option>
+            <option value="claude">Claude (Anthropic)</option>
+            <option value="local">Ollama محلي</option>
+          </select></label>}
+          <label>{target === 'MOBILE_GGUF' ? 'اسم ملف GGUF' : 'معرّف الموديل (Model ID)'}
+            <input name="modelId" dir="ltr" required maxLength={200} placeholder={target === 'MOBILE_GGUF' ? 'qwen3-1.7b-q4.gguf' : provider === 'openai' ? 'gpt-4.1-mini' : provider === 'claude' ? 'claude-sonnet-4-5' : provider === 'gemini' ? 'gemini-3.5-flash' : 'qwen2.5vl:7b'} />
+          </label>
+        </div>
+        {target === 'SERVER_OCR' && provider !== 'local' && (
+          <label>مفتاح API للموديل (API Key)
+            <input name="apiKey" type="password" dir="ltr" maxLength={500} placeholder="الصق الـ API Key هنا (يُحفظ مشفرًا على الخادم)" />
+          </label>
+        )}
+        {(target === 'MOBILE_GGUF' || provider === 'local') && (
+          <label>{target === 'MOBILE_GGUF' ? 'رابط التنزيل HTTPS (اختياري)' : 'رابط Ollama المحلي (اختياري، مثل http://ollama:11434/api/chat)'}
+            <input name="endpointUrl" dir="ltr" maxLength={500} placeholder={target === 'MOBILE_GGUF' ? 'https://...' : 'http://ollama:11434/api/chat'} />
+          </label>
+        )}
+        {target === 'MOBILE_GGUF' && <div className="two-col">
+          <label>حجم الملف بالبايت (اختياري) <input name="fileSizeBytes" dir="ltr" placeholder="1282439584" /></label>
+          <label>SHA-256 (اختياري) <input name="sha256" dir="ltr" maxLength={64} placeholder="64 حرف hex" /></label>
+        </div>}
+        <label className="check"><input type="checkbox" name="isDefault" /> تعيين كموديل افتراضي لهذا النوع</label>
+        <button disabled={saving}>إضافة الموديل</button>
+      </form>
+    </section>
+    <section className="panel">
+      <h2>الموديلز المضافة</h2>
+      <RowStatus rows={rows} error={error} empty="مفيش موديلز مضافة حاليًا. يتم استخدام إعدادات البيئة الافتراضية." />
+      {rows?.map((row) => <div className="record" key={row.id}>
+        <div>
+          <strong>{row.name} {row.isDefault ? '· افتراضي' : ''}</strong>
+          <small>
+            {modelTargets[row.target]} {row.provider ? `· ${ocrProviders[row.provider] || row.provider}` : ''} · <bdi dir="ltr">{row.modelId}</bdi> · {row.enabled ? 'مفعّل' : 'معطّل'} {row.target === 'SERVER_OCR' && row.provider !== 'local' ? `· ${row.hasApiKey ? 'API Key محفوظ' : 'يستخدم مفتاح البيئة'}` : ''}
+          </small>
+        </div>
+        <div className="actions">
+          {row.target === 'SERVER_OCR' && row.provider !== 'local' && (
+            <button className="secondary" disabled={saving} onClick={() => {
+              const key = window.prompt('أدخل API Key الجديد (أو اتركه فارغًا لاستخدام مفتاح البيئة):');
+              if (key === null) return;
+              run(async () => {
+                const updated = await api(`/operations/models/${row.id}/key`, { body: { apiKey: key.trim() || null } });
+                setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
+              });
+            }}>تحديث API Key</button>
+          )}
+          <button className="secondary" disabled={saving} onClick={() => run(async () => {
+            const updated = await api(`/operations/models/${row.id}/state`, { body: { enabled: !row.enabled } });
+            setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
+          })}>{row.enabled ? 'تعطيل' : 'تفعيل'}</button>
+          {!row.isDefault && <button className="secondary" disabled={saving} onClick={() => run(async () => {
+            const updated = await api(`/operations/models/${row.id}/state`, { body: { isDefault: true } });
+            setRows((previous) => previous?.map((item) => item.id === row.id ? updated
+              : (item.target === updated.target && item.provider === updated.provider ? { ...item, isDefault: false } : item)));
+          })}>تعيين كافتراضي</button>}
+          <button className="secondary" disabled={saving} onClick={() => {
+            if (!window.confirm('حذف هذا الموديل؟')) return;
+            run(async () => {
+              await api(`/operations/models/${row.id}/delete`, { body: {} });
+              setRows((previous) => previous?.filter((item) => item.id !== row.id));
+            });
+          }}>حذف</button>
+        </div>
+      </div>)}
+    </section>
+  </>;
+}
+
+export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated, InvitationCode }) {
+  const [companies, setCompanies, error] = useRows(api, '/operations/companies');
+  const [issued, setIssued] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [details, setDetails] = useState(null);
+
+  const loadDetails = async (companyId) => {
+    setSelectedId(companyId);
+    setDetails(await api(`/operations/companies/${companyId}`));
+  };
+
+  return <>
+    <SectionTitle title="إدارة الشركات والمستشفيات" detail="أضف شركات أو مستشفيات، فعّل الطلبات، وأضف مسؤولين وأطباء وأفرادًا لأي جهة." />
+    <section className="panel">
+      <h2>إضافة شركة أو مستشفى جديد</h2>
+      <form className="form" onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = Object.fromEntries(new FormData(form));
+        run(async () => {
+          const res = await api('/operations/companies', {
+            body: {
+              name: data.name,
+              type: data.type || 'COMPANY',
+              adminEmail: data.adminEmail,
+              ...(data.portalLabel?.trim() ? { portalLabel: data.portalLabel.trim() } : {}),
+              ...(data.supportEmail?.trim() ? { supportEmail: data.supportEmail.trim() } : {}),
+              delivery: data.delivery || 'direct',
+            },
+          });
+          setCompanies((previous) => [{ ...res.company, adminCount: data.delivery === 'direct' ? 1 : 0, doctorCount: 0, memberCount: 0 }, ...(previous ?? [])]);
+          setIssued(res.invitation?.token ? res.invitation : null);
+          form.reset();
+        });
+      }}>
+        <div className="two-col">
+          <label>اسم الشركة أو المستشفى <input name="name" required minLength={2} maxLength={120} placeholder="مثال: مستشفى الشفاء أو شركة الرعاية" /></label>
+          <label>نوع الجهة <select name="type" defaultValue="COMPANY">
+            <option value="COMPANY">شركة / مركز كول سنتر</option>
+            <option value="HOSPITAL">مستشفى / عيادة (خيار طبيب إضافي)</option>
+          </select></label>
+        </div>
+        <div className="two-col">
+          <label>بريد المسؤول <input name="adminEmail" type="email" dir="ltr" required maxLength={254} placeholder="admin@hospital.com" /></label>
+          <label>اسم البوابة (اختياري) <input name="portalLabel" maxLength={100} /></label>
+        </div>
+        <div className="two-col">
+          <label>بريد الدعم (اختياري) <input name="supportEmail" type="email" dir="ltr" maxLength={254} /></label>
+          <label>طريقة ربط المسؤول <select name="delivery" defaultValue="direct">
+            <option value="direct">ربط مباشر بالبريد الإلكتروني (يفعّل فورًا)</option>
+            <option value="manual">إنشاء كود دعوة يدوي</option>
+            <option value="email">إرسال دعوة بالبريد</option>
+          </select></label>
+        </div>
+        <button disabled={saving}>إضافة وتفعيل الجهة</button>
+      </form>
+    </section>
+
+    {queue?.length > 0 && <section className="panel company-panel">
+      <h2>طلبات تسجيل الشركات المعلّقة</h2>
+      {queue.map((item) => <div className="record" key={item.id}>
+        <div><strong>{item.name}</strong><small>{date(item.createdAt)}</small></div>
+        <div className="actions">
+          <button disabled={saving} onClick={() => run(async () => {
+            setIssued(await api(`/operations/companies/${item.id}/activate`, { body: { delivery: 'manual' } }));
+            onCompanyActivated?.();
+          })}>{item.status === 'ACTIVE' ? 'تجديد كود المسؤول' : 'تفعيل وإنشاء كود'}</button>
+          <button className="secondary" disabled={saving} onClick={() => run(async () => {
+            await api(`/operations/companies/${item.id}/activate`, { body: { delivery: 'email' } });
+            setIssued(null);
+            onCompanyActivated?.();
+          })}>إرسال بالبريد</button>
+        </div>
+      </div>)}
+    </section>}
+
+    {issued?.token && InvitationCode && <InvitationCode key={issued.id} invitation={issued} onClose={() => setIssued(null)} />}
+
+    <section className="panel">
+      <h2>جميع الشركات</h2>
+      <RowStatus rows={companies} error={error} empty="لا توجد شركات مسجلة بعد." />
+      {companies?.map((company) => <div className="record" key={company.id}>
+        <div>
+          <strong>{company.name} {company.type === 'HOSPITAL' ? '· مستشفى' : ''}</strong>
+          <small>
+            {company.status === 'ACTIVE' ? 'مفعّلة' : 'قيد الانتظار'} · مسؤولون: {company.adminCount ?? 0} · كول سنتر: {company.callCenterCount ?? 0} · أطباء: {company.doctorCount ?? 0} · أفراد: {company.memberCount ?? 0}
+            {company.joinCode ? <> · كود التسجيل: <strong dir="ltr">{company.joinCode}</strong></> : ''}
+          </small>
+        </div>
+        <div className="actions">
+          {company.joinCode && (
+            <button type="button" className="ghost" onClick={() => navigator.clipboard?.writeText(company.joinCode)}>نسخ الكود</button>
+          )}
+          <button type="button" className="ghost" disabled={saving} onClick={() => {
+            if (!window.confirm('تجديد كود تسجيل هذه الشركة؟')) return;
+            run(async () => {
+              const res = await api(`/operations/companies/${company.id}/join-code/rotate`, { body: {} });
+              setCompanies((prev) => prev?.map((c) => c.id === company.id ? { ...c, joinCode: res.joinCode } : c));
+              if (details?.company?.id === company.id) {
+                setDetails((d) => d ? { ...d, company: { ...d.company, joinCode: res.joinCode } } : d);
+              }
+            });
+          }}>تجديد الكود</button>
+          <button className="secondary" disabled={saving} onClick={() => run(() => loadDetails(company.id))}>إدارة الأعضاء</button>
+        </div>
+      </div>)}
+    </section>
+
+    {details && selectedId === details.company.id && <section className="panel">
+      <h2>أعضاء شركة: {details.company.name}</h2>
+      <form className="form" onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = Object.fromEntries(new FormData(form));
+        run(async () => {
+          const res = await api(`/operations/companies/${details.company.id}/members`, {
+            body: { email: data.email, role: data.role, delivery: data.delivery || 'direct' },
+          });
+          setIssued(res.invitation?.token ? res.invitation : null);
+          await loadDetails(details.company.id);
+          setCompanies(await api('/operations/companies'));
+          form.reset();
+        });
+      }}>
+        <div className="two-col">
+          <label>بريد الفرد أو الطبيب أو المسؤول <input name="email" type="email" dir="ltr" required maxLength={254} /></label>
+          <label>الدور <select name="role" defaultValue="MEMBER">
+            <option value="MEMBER">عضو (فرد)</option>
+            <option value="CALL_CENTER">موظف كول سنتر</option>
+            <option value="DOCTOR">طبيب (خيار إضافي / مستشفى)</option>
+            <option value="ADMIN">مسؤول الجهة</option>
+          </select></label>
+        </div>
+        <label>طريقة الإضافة <select name="delivery" defaultValue="direct">
+          <option value="direct">ربط مباشر بالبريد</option>
+          <option value="manual">كود دعوة يدوي</option>
+          <option value="email">إرسال بالبريد</option>
+        </select></label>
+        <button disabled={saving}>إضافة للشركة</button>
+      </form>
+      <h3>العضويات الحالية</h3>
+      {!details.memberships.length && <p>لا يوجد أعضاء بعد.</p>}
+      {details.memberships.map((m) => <div className="record" key={m.id}>
+        <div>
+          <strong><bdi>{m.user.displayName || m.user.email}</bdi></strong>
+          <small><bdi>{m.user.email}</bdi> · {m.role === 'ADMIN' ? 'مسؤول' : m.role === 'CALL_CENTER' ? 'كول سنتر' : m.role === 'DOCTOR' ? 'طبيب' : 'عضو'} · {m.endedAt ? 'منتهية' : 'نشطة'}</small>
+        </div>
+        {!m.endedAt && <button className="secondary" disabled={saving} onClick={() => run(async () => {
+          await api(`/operations/companies/${details.company.id}/memberships/${m.id}/end`, { body: {} });
+          await loadDetails(details.company.id);
+          setCompanies(await api('/operations/companies'));
+        })}>إنهاء العضوية</button>}
+      </div>)}
+    </section>}
   </>;
 }
 

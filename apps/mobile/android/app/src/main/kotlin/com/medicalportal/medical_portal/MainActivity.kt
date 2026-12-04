@@ -16,7 +16,9 @@ import java.io.IOException
 
 class MainActivity : FlutterActivity() {
     private val pickImageRequest = 8204
+    private val pickPdfRequest = 8205
     private var imageResult: MethodChannel.Result? = null
+    private var pdfResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -46,6 +48,25 @@ class MainActivity : FlutterActivity() {
                         } catch (_: Exception) {
                             imageResult = null
                             result.error("image_picker_unavailable", null, null)
+                        }
+                    }
+                    return@setMethodCallHandler
+                }
+                if (call.method == "pickSourcePdf") {
+                    if (pdfResult != null) {
+                        result.error("pdf_picker_busy", null, null)
+                    } else {
+                        pdfResult = result
+                        try {
+                            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                type = "application/pdf"
+                                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                            }, pickPdfRequest)
+                        } catch (_: Exception) {
+                            pdfResult = null
+                            result.error("pdf_picker_unavailable", null, null)
                         }
                     }
                     return@setMethodCallHandler
@@ -94,6 +115,44 @@ class MainActivity : FlutterActivity() {
     @Deprecated("The provider result is forwarded by FlutterActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickPdfRequest) {
+            val result = pdfResult ?: return
+            pdfResult = null
+            if (resultCode != RESULT_OK) {
+                result.success(null)
+                return
+            }
+            Thread {
+                try {
+                    val uri = requireNotNull(data?.data)
+                    require(uri.scheme == "content")
+                    val input = requireNotNull(contentResolver.openInputStream(uri))
+                    val bytes = input.use {
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val count = it.read(buffer)
+                            if (count == -1) break
+                            require(output.size() + count <= 10 * 1024 * 1024)
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
+                    }
+                    require(
+                        bytes.size >= 8 &&
+                            bytes[0] == 0x25.toByte() &&
+                            bytes[1] == 0x50.toByte() &&
+                            bytes[2] == 0x44.toByte() &&
+                            bytes[3] == 0x46.toByte() &&
+                            bytes[4] == 0x2D.toByte()
+                    )
+                    runOnUiThread { result.success(bytes) }
+                } catch (_: Exception) {
+                    runOnUiThread { result.error("invalid_pdf", null, null) }
+                }
+            }.start()
+            return
+        }
         if (requestCode != pickImageRequest) return
         val result = imageResult ?: return
         imageResult = null

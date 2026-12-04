@@ -14,8 +14,13 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'admin_panel.dart';
+import 'doctor_panel.dart';
 import 'local_document_experiment.dart';
+import 'request_error.dart';
+export 'request_error.dart';
 import 'personal_record.dart';
+import 'v2_panels.dart';
 
 const apiOrigin = String.fromEnvironment('PORTAL_API_ORIGIN');
 const oidcIssuer = String.fromEnvironment('PORTAL_OIDC_ISSUER');
@@ -68,12 +73,15 @@ class MedicalPortal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'ملفي',
+    title: 'mediTrust',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(seedColor: brandBlue)
-          .copyWith(primary: brandBlue),
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: brandBlue,
+        primary: brandBlue,
+        secondary: const Color(0xff102a55),
+      ),
     ),
     builder: (_, child) =>
         Directionality(textDirection: TextDirection.rtl, child: child!),
@@ -81,11 +89,7 @@ class MedicalPortal extends StatelessWidget {
   );
 }
 
-class RequestError implements Exception {
-  const RequestError(this.status, this.message);
-  final int status;
-  final String message;
-}
+
 
 enum SignInMethod { password, registration, google }
 
@@ -93,13 +97,14 @@ enum DocumentProcessing {
   manual('إدخال يدوي بعد الرفع'),
   local('موديل محلي على خادم البوابة'),
   openai('OpenAI'),
-  claude('Claude');
+  claude('Claude'),
+  gemini('Google Gemini');
 
   const DocumentProcessing(this.label);
 
   final String label;
 
-  bool get external => this == openai || this == claude;
+  bool get external => this == openai || this == claude || this == gemini;
 }
 
 Set<DocumentProcessing> documentProcessingOptions(Object? data) {
@@ -173,7 +178,45 @@ class PortalApi {
       throw const RequestError(401, 'تعذّر تسجيل الدخول.');
     }
     await storage.write(key: 'medical_access', value: access);
+    if (response.refreshToken != null && response.refreshToken!.isNotEmpty) {
+      await storage.write(key: 'medical_refresh', value: response.refreshToken);
+    }
     token = access;
+  }
+
+  Future<bool> tryRefresh() async {
+    final savedRefresh = await storage.read(key: 'medical_refresh');
+    if (savedRefresh == null || savedRefresh.isEmpty) return false;
+    final issuer = Uri.tryParse(oidcIssuer);
+    if (issuer == null || !isTrustedPortalUrl(issuer) || clientId.isEmpty) {
+      return false;
+    }
+    try {
+      final refreshed = await auth.token(
+        TokenRequest(
+          clientId,
+          redirect,
+          issuer: oidcIssuer,
+          refreshToken: savedRefresh,
+          allowInsecureConnections: localAccounts && issuer.scheme == 'http',
+          scopes: const ['openid', 'email', 'profile'],
+        ),
+      );
+      final nextAccess = refreshed.accessToken;
+      if (nextAccess == null || nextAccess.isEmpty) return false;
+      await storage.write(key: 'medical_access', value: nextAccess);
+      if (refreshed.refreshToken != null &&
+          refreshed.refreshToken!.isNotEmpty) {
+        await storage.write(
+          key: 'medical_refresh',
+          value: refreshed.refreshToken,
+        );
+      }
+      token = nextAccess;
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> restore() async =>
@@ -182,12 +225,14 @@ class PortalApi {
   Future<void> logout() async {
     token = null;
     await storage.delete(key: 'medical_access');
+    await storage.delete(key: 'medical_refresh');
   }
 
   Future<http.Response> send(
     String path, {
     Object? body,
     String type = 'application/json',
+    bool retried = false,
   }) async {
     final request = http.Request(body == null ? 'GET' : 'POST', uri(path))
       ..followRedirects = false;
@@ -206,14 +251,42 @@ class PortalApi {
           .send(request)
           .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 401 && !retried && token != null) {
+        final ok = await tryRefresh();
+        if (ok) {
+          return await send(path, body: body, type: type, retried: true);
+        }
+      }
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw RequestError(response.statusCode, switch (response.statusCode) {
-          401 => 'انتهت الجلسة. سجّل الدخول مرة أخرى.',
-          403 => 'الصلاحية غير متاحة أو تحتاج إعادة التحقق.',
-          404 => 'العنصر غير متاح أو الدعوة غير صالحة.',
-          409 => 'الحالة اتغيّرت. حدّث الصفحة وحاول مرة أخرى.',
-          _ => 'تعذّر إتمام الطلب. راجع البيانات وحاول مرة أخرى.',
-        });
+        String? serverCode;
+        try {
+          final parsed = jsonDecode(utf8.decode(response.bodyBytes));
+          if (parsed is Map && parsed['error'] is String) {
+            serverCode = parsed['error'] as String;
+          }
+        } catch (_) {}
+        throw RequestError(
+          response.statusCode,
+          switch (response.statusCode) {
+            401 => 'انتهت الجلسة. سجّل الدخول مرة أخرى.',
+            403 => serverCode == 'COMPANY_CODE_REQUIRED'
+                ? 'يلزم إدخال كود الشركة لتفعيل حساب جديد.'
+                : serverCode == 'INVALID_COMPANY_CODE'
+                ? 'كود الشركة غير صحيح أو منتهي الصلاحية.'
+                : 'الصلاحية غير متاحة أو تحتاج إعادة التحقق.',
+            404 => path.contains('/verify-company-code')
+                ? 'كود الشركة غير صحيح أو منتهي الصلاحية.'
+                : 'العنصر غير متاح أو الدعوة غير صالحة.',
+            409 => 'الحالة اتغيّرت. حدّث الصفحة وحاول مرة أخرى.',
+            429 => path.contains('/ai-questions')
+                ? 'وصلت للحد اليومي المسموح للأسئلة. يمكنك طلب الزيادة من الأدمن.'
+                : path.contains('/verify-company-code')
+                ? 'محاولات كثيرة. انتظر دقيقة وحاول مجددًا.'
+                : 'وصلت للحد اليومي المسموح لرفع المستندات.',
+            _ => 'تعذّر إتمام الطلب. راجع البيانات وحاول مرة أخرى.',
+          },
+          code: serverCode,
+        );
       }
       return response;
     } finally {
@@ -224,12 +297,18 @@ class PortalApi {
   Future<dynamic> json(String path, {Object? body}) async =>
       jsonDecode(utf8.decode((await send(path, body: body)).bodyBytes));
 
-  Future<Map<String, dynamic>> account() async {
+  Future<Map<String, dynamic>> account({String? companyCode}) async {
     try {
       return await json('/me') as Map<String, dynamic>;
     } on RequestError catch (error) {
       if (error.status != 403) rethrow;
-      await json('/individuals/register', body: {});
+      final trimmed = companyCode?.trim();
+      await json(
+        '/individuals/register',
+        body: trimmed != null && trimmed.isNotEmpty
+            ? {'companyCode': trimmed}
+            : {},
+      );
       return await json('/me') as Map<String, dynamic>;
     }
   }
@@ -244,6 +323,16 @@ const activityLabels = {
   'medical.document.created': 'رفع مستند',
   'medical.document.approved': 'اعتماد نتيجة المراجعة',
   'medical.document.rejected': 'رفض مسودة مستند',
+  'medical.document.deleted': 'حذف مستند',
+  'medical.document.shared': 'إرسال مستند لمستخدم',
+  'medical.document.shared_accepted': 'قبول مستند مشترك',
+  'doctor.document.added': 'إضافة تقرير من طبيب المستشفى',
+  'doctor.entry.added': 'إضافة بند طبي من طبيب المستشفى',
+  'doctor.clinic_qr.opened': 'فتح ملخص مريض عبر QR العيادة',
+  'medical.clinic_qr.created': 'توليد كود QR مؤقت للعيادة',
+  'review.submitted': 'إرسال روشتة للمراجعة (الكول سنتر / الطبيب)',
+  'review.call_center.updated': 'تحديث مراجعة الكول سنتر',
+  'review.doctor.responded': 'رد الطبيب على مراجعة اختيارية',
   'medical.emergency.published': 'نشر بطاقة الطوارئ',
   'medical.emergency.rotated': 'استبدال بطاقة الطوارئ',
   'medical.emergency.revoked': 'إيقاف بطاقة الطوارئ',
@@ -264,7 +353,20 @@ class _HomeState extends State<Home> {
   final picker = ImagePicker();
   final qrKey = GlobalKey();
   final historySearch = TextEditingController();
+  final aiQuestionInput = TextEditingController();
   List<dynamic> entries = [], documents = [];
+  List<dynamic> sharedReceived = [], sharedSent = [];
+  List<dynamic> aiQuestions = [];
+  List<dynamic> availableAiModels = [];
+  Map<String, dynamic>? aiQuota;
+  Map<String, dynamic>? aiSavedConfig;
+  bool usePersonalAi = false;
+  bool needsCompanyCode = false;
+  String companyCodeInput = '';
+  String? notice;
+  Map<String, dynamic>? documentQuota;
+  String? aiDocumentId;
+  String? aiModelId;
   List<dynamic> archivedEntries = [];
   List<dynamic> openTasks = [], completedTasks = [];
   Map<String, dynamic>? account, card;
@@ -274,6 +376,9 @@ class _HomeState extends State<Home> {
   List<dynamic> activity = [];
   String timelineQuery = '', timelineKind = 'all', searchKind = 'all';
   Uint8List? pendingImage;
+  String pendingMimeType = 'image/jpeg';
+  int unreadNotifications = 0;
+  List<dynamic> serverMobileModels = [];
   String uploadKind = 'PRESCRIPTION';
   Set<DocumentProcessing> availableProcessing = const {};
   DocumentProcessing uploadProcessing = DocumentProcessing.manual;
@@ -294,22 +399,48 @@ class _HomeState extends State<Home> {
   @override
   void dispose() {
     historySearch.dispose();
+    aiQuestionInput.dispose();
     super.dispose();
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({String? companyCode}) async {
     final session = api.token;
-    final current = await api.account();
+    late final Map<String, dynamic> current;
+    try {
+      current = await api.account(companyCode: companyCode);
+    } on RequestError catch (issue) {
+      if (issue.status == 403 &&
+          (issue.code == 'COMPANY_CODE_REQUIRED' ||
+              issue.code == 'INVALID_COMPANY_CODE')) {
+        if (mounted) {
+          setState(() {
+            needsCompanyCode = true;
+            account = null;
+            if (issue.code == 'INVALID_COMPANY_CODE') {
+              error = 'كود الشركة غير صحيح أو منتهي الصلاحية.';
+            }
+          });
+        }
+        return;
+      }
+      rethrow;
+    }
     final result = await Future.wait([
       api.json(timelinePath()),
       api.json('/me/documents'),
       api.json('/me/emergency'),
       api.json('/me/tasks'),
       loadDocumentProcessingOptions(),
+      api.json('/me/ai-questions').catchError((_) => null),
+      api.json('/me/shared-documents').catchError((_) => null),
+      api.json('/me/notifications').catchError((_) => null),
+      api.json('/me/mobile-models').catchError((_) => <dynamic>[]),
       if (showArchived) api.json(timelinePath(archived: true)),
     ]);
     if (!mounted || api.token != session) return;
     setState(() {
+      needsCompanyCode = false;
+      companyCodeInput = '';
       account = current;
       entries = result[0]['items'] as List;
       next = result[0]['next'] as String?;
@@ -322,20 +453,54 @@ class _HomeState extends State<Home> {
         uploadProcessing = DocumentProcessing.manual;
         externalProcessingConsent = false;
       }
-      if (result.length > 5) {
-        archivedEntries = result[5]['items'] as List;
-        archivedNext = result[5]['next'] as String?;
+      final qa = result[5];
+      if (qa is Map) {
+        aiQuestions = (qa['items'] as List?) ?? [];
+        aiQuota = qa['quota'] as Map<String, dynamic>?;
+        availableAiModels = (qa['availableModels'] as List?) ?? [];
+        final cfg = qa['savedConfig'] as Map<String, dynamic>?;
+        aiSavedConfig = cfg;
+        usePersonalAi = cfg?['usePersonalKey'] == true &&
+            cfg?['hasPersonalKey'] == true;
+        final savedId = cfg?['selectedModelId'] as String?;
+        if (savedId != null && availableAiModels.any((m) => m['id'] == savedId)) {
+          aiModelId = savedId;
+        } else if (availableAiModels.isNotEmpty &&
+            !availableAiModels.any((m) => m['id'] == aiModelId)) {
+          aiModelId = availableAiModels.first['id'] as String?;
+        }
+      }
+      final sh = result[6];
+      if (sh is Map) {
+        sharedReceived = (sh['received'] as List?) ?? [];
+        sharedSent = (sh['sent'] as List?) ?? [];
+      }
+      final notif = result[7];
+      if (notif is Map) {
+        unreadNotifications =
+            ((notif['unreadCount'] as int?) ?? 0) +
+            (((notif['upcomingTasks'] as List?)?.length) ?? 0);
+      }
+      final mobModels = result[8];
+      if (mobModels is List) {
+        serverMobileModels = mobModels;
+      }
+      if (result.length > 9) {
+        archivedEntries = result[9]['items'] as List;
+        archivedNext = result[9]['next'] as String?;
       }
     });
   }
 
   Future<Set<DocumentProcessing>> loadDocumentProcessingOptions() async {
     try {
-      return documentProcessingOptions(
-        await api
-            .json('/me/documents/processing-options')
-            .timeout(const Duration(seconds: 5)),
-      );
+      final data = await api
+          .json('/me/documents/processing-options')
+          .timeout(const Duration(seconds: 5));
+      if (data is Map && data['quota'] is Map) {
+        documentQuota = Map<String, dynamic>.from(data['quota'] as Map);
+      }
+      return documentProcessingOptions(data);
     } catch (_) {
       return const {};
     }
@@ -362,12 +527,29 @@ class _HomeState extends State<Home> {
     searchKind = 'all';
     archivedNext = null;
     documents = [];
+    sharedReceived = [];
+    sharedSent = [];
+    aiQuestions = [];
+    availableAiModels = [];
+    aiQuota = null;
+    aiSavedConfig = null;
+    usePersonalAi = false;
+    needsCompanyCode = false;
+    companyCodeInput = '';
+    notice = null;
+    documentQuota = null;
+    aiDocumentId = null;
+    aiModelId = null;
+    aiQuestionInput.clear();
     openTasks = [];
     completedTasks = [];
     showCompleted = false;
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     pendingImage = null;
+    pendingMimeType = 'image/jpeg';
+    unreadNotifications = 0;
+    serverMobileModels = [];
     uploadKind = 'PRESCRIPTION';
     availableProcessing = const {};
     uploadProcessing = DocumentProcessing.manual;
@@ -381,6 +563,7 @@ class _HomeState extends State<Home> {
     setState(() {
       busy = true;
       error = null;
+      notice = null;
     });
     try {
       await task();
@@ -420,6 +603,22 @@ class _HomeState extends State<Home> {
     if (mounted) {
       setState(() {
         pendingImage = bytes;
+        pendingMimeType = 'image/jpeg';
+        externalProcessingConsent = false;
+      });
+    }
+  }
+
+  Future<void> pickPdf() async {
+    final bytes = await pickLocalPdf();
+    if (bytes == null) return;
+    if (bytes.length > 10 * 1024 * 1024) {
+      throw const RequestError(400, 'حجم ملف PDF أكبر من 10 ميجابايت.');
+    }
+    if (mounted) {
+      setState(() {
+        pendingImage = bytes;
+        pendingMimeType = 'application/pdf';
         externalProcessingConsent = false;
       });
     }
@@ -432,13 +631,25 @@ class _HomeState extends State<Home> {
     final isPng =
         bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71;
     final isJpeg = bytes[0] == 255 && bytes[1] == 216;
-    if (!isPng && !isJpeg) {
-      throw const RequestError(400, 'اختَر صورة JPG أو PNG.');
+    final isPdf =
+        bytes[0] == 0x25 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x44 &&
+        bytes[3] == 0x46 &&
+        bytes[4] == 0x2D;
+    if (!isPng && !isJpeg && !isPdf) {
+      throw const RequestError(400, 'اختَر صورة JPG أو PNG أو ملف PDF.');
     }
-    await api.send(path, body: bytes, type: isPng ? 'image/png' : 'image/jpeg');
+    final contentType = isPdf
+        ? 'application/pdf'
+        : isPng
+        ? 'image/png'
+        : 'image/jpeg';
+    await api.send(path, body: bytes, type: contentType);
     if (mounted) {
       setState(() {
         pendingImage = null;
+        pendingMimeType = 'image/jpeg';
         uploadProcessing = DocumentProcessing.manual;
         externalProcessingConsent = false;
       });
@@ -552,10 +763,164 @@ class _HomeState extends State<Home> {
     });
   }
 
+  Future<void> viewDocImage(String path) =>
+      viewBinaryDocument(context, (p) => api.send(p), path);
+
+  Future<void> deleteDoc(Map<String, dynamic> doc) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف المستند'),
+        content: const Text('هل تريد حذف هذا التقرير/الروشتة نهائيًا؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await run(() async {
+      await api.json('/me/documents/${doc['id']}/delete', body: {});
+      await refresh();
+      if (mounted) setState(() => notice = 'تم حذف المستند.');
+    });
+  }
+
+  Future<void> openShareDialog(Map<String, dynamic> doc) async {
+    String queryText = '';
+    String noteText = '';
+    List<dynamic> results = [];
+    Map<String, dynamic>? chosen;
+    bool searching = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: const Text('إرسال المستند لمستخدم'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: queryText,
+                        onChanged: (v) => queryText = v,
+                        decoration: const InputDecoration(
+                          labelText: 'ابحث باسم المستخدم',
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.search),
+                      onPressed: searching
+                          ? null
+                          : () async {
+                              final q = queryText.trim();
+                              if (q.length < 2) return;
+                              setDialog(() => searching = true);
+                              try {
+                                final qs = Uri(queryParameters: {'q': q}).query;
+                                final rows =
+                                    await api.json('/me/users/search?$qs')
+                                        as List<dynamic>;
+                                setDialog(() {
+                                  results = rows;
+                                  chosen = null;
+                                });
+                              } catch (_) {
+                              } finally {
+                                setDialog(() => searching = false);
+                              }
+                            },
+                    ),
+                  ],
+                ),
+                if (searching) const LinearProgressIndicator(),
+                if (chosen != null)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('المستلم: ${chosen!['displayName']}'),
+                    subtitle: Text((chosen!['emailHint'] ?? '') as String),
+                    trailing: TextButton(
+                      onPressed: () => setDialog(() => chosen = null),
+                      child: const Text('تغيير'),
+                    ),
+                  )
+                else
+                  for (final u in results)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        '${u['displayName']}${u['isDoctor'] == true ? ' · طبيب' : ''}',
+                      ),
+                      subtitle: Text((u['emailHint'] ?? '') as String),
+                      onTap: () => setDialog(
+                        () => chosen = Map<String, dynamic>.from(u as Map),
+                      ),
+                    ),
+                TextFormField(
+                  initialValue: noteText,
+                  onChanged: (v) => noteText = v,
+                  decoration: const InputDecoration(
+                    labelText: 'ملاحظة (اختياري)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: chosen == null ? null : () => Navigator.pop(ctx, true),
+              child: const Text('إرسال'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || chosen == null) return;
+    await run(() async {
+      await api.json(
+        '/me/documents/${doc['id']}/share',
+        body: {
+          'recipientUserId': chosen!['id'],
+          if (noteText.trim().isNotEmpty) 'note': noteText.trim(),
+        },
+      );
+      await refresh();
+      if (mounted) setState(() => notice = 'تم إرسال المستند بنجاح.');
+    });
+  }
+
   Future<void> review(Map<String, dynamic> doc) async {
     final response = await api.send('/me/documents/${doc['id']}/image');
     if (!mounted) return;
-    if (doc['status'] != 'REVIEW') {
+    final isPdf =
+        doc['mimeType'] == 'application/pdf' ||
+        (response.headers['content-type'] ?? '').toLowerCase().contains('pdf');
+    if (doc['status'] != 'REVIEW' && doc['status'] != 'FAILED') {
+      if (isPdf) {
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [
+              XFile.fromData(response.bodyBytes, mimeType: 'application/pdf'),
+            ],
+            fileNameOverrides: ['document.pdf'],
+          ),
+        );
+        return;
+      }
       await showDialog<void>(
         context: context,
         builder: (_) => Dialog(
@@ -569,6 +934,7 @@ class _HomeState extends State<Home> {
       builder: (_) => EditEntries(
         kind: doc['kind'] == 'PRESCRIPTION' ? 'MEDICATION' : 'LAB_RESULT',
         image: response.bodyBytes,
+        isPdf: isPdf,
         extracted: (doc['draft']?['rows'] as List?) ?? [],
       ),
     );
@@ -672,27 +1038,86 @@ class _HomeState extends State<Home> {
     );
   }
 
-  Future<void> signIn(SignInMethod method) => run(() async {
-    if (method == SignInMethod.google || method == SignInMethod.registration) {
-      final options = await api
-          .json('/auth/options')
-          .timeout(const Duration(seconds: 8));
-      if (method == SignInMethod.google &&
-          (options is! Map || options['google'] != true)) {
-        throw const RequestError(
-          503,
-          'الدخول بحساب Google لسه محتاج تفعيل على البوابة. ملف الجهاز متاح.',
-        );
+  Future<String?> askCompanyCodeDialog() async {
+    String code = '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إنشاء حساب بكود الشركة'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'لإنشاء حساب جديد، أدخل كود الشركة أو كود الدعوة الخاص بك أولًا.',
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                initialValue: code,
+                onChanged: (v) => code = v,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(
+                  labelText: 'كود الشركة',
+                  hintText: 'MT-XXXX-XXXX',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('التحقق والمتابعة'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return null;
+    return code.trim();
+  }
+
+  Future<void> signIn(SignInMethod method) async {
+    String? verifiedCode;
+    if (method == SignInMethod.registration) {
+      final entered = await askCompanyCodeDialog();
+      if (entered == null) return;
+      if (entered.length < 4) {
+        if (mounted) setState(() => error = 'أدخل كود شركة صحيحًا.');
+        return;
       }
-      if (method == SignInMethod.registration &&
-          options is Map &&
-          options['selfService'] == false) {
-        throw const RequestError(503, 'تواصل مع الإدارة لإنشاء حساب.');
-      }
+      verifiedCode = entered;
     }
-    await api.login(method: method);
-    await refresh();
-  });
+    await run(() async {
+      if (method == SignInMethod.google ||
+          method == SignInMethod.registration) {
+        final options = await api
+            .json('/auth/options')
+            .timeout(const Duration(seconds: 8));
+        if (method == SignInMethod.google &&
+            (options is! Map || options['google'] != true)) {
+          throw const RequestError(
+            503,
+            'الدخول بحساب Google لسه محتاج تفعيل على البوابة. ملف الجهاز متاح.',
+          );
+        }
+        if (method == SignInMethod.registration &&
+            options is Map &&
+            options['selfService'] == false) {
+          throw const RequestError(503, 'تواصل مع الإدارة لإنشاء حساب.');
+        }
+      }
+      if (verifiedCode != null) {
+        await api.json('/auth/verify-company-code', body: {'code': verifiedCode});
+      }
+      await api.login(method: method);
+      await refresh(companyCode: verifiedCode);
+    });
+  }
 
   Future<void> openPortal(String path) => run(() async {
     final url = api.uri('/health').resolve(path);
@@ -702,6 +1127,61 @@ class _HomeState extends State<Home> {
   });
 
   List<Widget> body() {
+    if (account == null && needsCompanyCode) {
+      return [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'تفعيل الحساب بكود الشركة',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'لا يمكن إنشاء أو تفعيل حساب جديد بدون كود صالح من شركتك.',
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  initialValue: companyCodeInput,
+                  onChanged: (v) => companyCodeInput = v,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'كود الشركة أو كود الدعوة',
+                    hintText: 'MT-XXXX-XXXX',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: busy
+                      ? null
+                      : () {
+                          final trimmed = companyCodeInput.trim();
+                          if (trimmed.length < 4) {
+                            setState(() => error = 'أدخل كود شركة صحيحًا.');
+                            return;
+                          }
+                          run(() => refresh(companyCode: trimmed));
+                        },
+                  child: const Text('تفعيل الحساب'),
+                ),
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => run(() async {
+                          await api.logout();
+                          if (mounted) setState(clear);
+                        }),
+                  child: const Text('تسجيل الخروج'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ];
+    }
     if (account == null) {
       return [
         SignInView(
@@ -804,33 +1284,277 @@ class _HomeState extends State<Home> {
                     : () => run(() => pick(ImageSource.gallery)),
                 child: const Text('المعرض'),
               ),
+              if (defaultTargetPlatform == TargetPlatform.android)
+                OutlinedButton(
+                  onPressed: busy ? null : () => run(pickPdf),
+                  child: const Text('ملف PDF'),
+                ),
               FilledButton(
                 onPressed:
-                    busy || pendingImage == null || currentUploadPath == null
+                    busy ||
+                        pendingImage == null ||
+                        currentUploadPath == null ||
+                        ((documentQuota?['remainingToday'] as int?) ?? 1) <= 0
                     ? null
                     : () => run(upload),
-                child: const Text('رفع الصورة'),
+                child: const Text('رفع المستند'),
               ),
             ],
           ),
+          if (documentQuota != null)
+            Text(
+              'المتبقي اليوم للرفع: ${documentQuota!['remainingToday']} من ${documentQuota!['dailyLimit']} ملفات',
+            ),
           if (pendingImage != null)
-            Image.memory(pendingImage!, height: 120, fit: BoxFit.contain),
+            pendingMimeType == 'application/pdf'
+                ? const Card(
+                    child: ListTile(
+                      leading: Icon(Icons.picture_as_pdf),
+                      title: Text('تم اختيار ملف PDF جاهز للرفع'),
+                    ),
+                  )
+                : Image.memory(pendingImage!, height: 120, fit: BoxFit.contain),
           for (final item in documents)
             Card(
               child: ListTile(
                 title: Text(item['kind'] == 'PRESCRIPTION' ? 'روشتة' : 'تحليل'),
-                subtitle: Text(statuses[item['status']] ?? '—'),
+                subtitle: Text(
+                  '${statuses[item['status']] ?? '—'}${item['provider'] != null && !(item['provider'] as String).contains(':') && item['provider'] != 'manual' ? ' · ${item['provider']}' : ''}',
+                ),
                 onTap: busy
                     ? null
                     : () => run(
                         () => review(Map<String, dynamic>.from(item as Map)),
                       ),
+                trailing: PopupMenuButton<String>(
+                  enabled: !busy,
+                  onSelected: (action) {
+                    final docMap = Map<String, dynamic>.from(item as Map);
+                    if (action == 'review') {
+                      run(() => review(docMap));
+                    } else if (action == 'image') {
+                      run(() => viewDocImage('/me/documents/${docMap['id']}/image'));
+                    } else if (action == 'call_center') {
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => ReviewsCenterPage(
+                            request: api.json,
+                            documents: documents,
+                            initialDocumentId: docMap['id'] as String?,
+                          ),
+                        ),
+                      );
+                    } else if (action == 'share') {
+                      openShareDialog(docMap);
+                    } else if (action == 'delete') {
+                      deleteDoc(docMap);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (item['status'] == 'REVIEW' || item['status'] == 'FAILED')
+                      PopupMenuItem(
+                        value: 'review',
+                        child: Text(
+                          item['status'] == 'FAILED' ? 'إدخال يدوي' : 'مراجعة واعتماد',
+                        ),
+                      ),
+                    const PopupMenuItem(
+                      value: 'call_center',
+                      child: Text('إرسال لمراجعة الكول سنتر / الطبيب'),
+                    ),
+                    PopupMenuItem(
+                      value: 'image',
+                      child: Text(
+                        item['mimeType'] == 'application/pdf'
+                            ? 'فتح ملف PDF'
+                            : 'عرض الصورة',
+                      ),
+                    ),
+                    const PopupMenuItem(value: 'share', child: Text('إرسال لمستخدم بالاسم')),
+                    const PopupMenuItem(value: 'delete', child: Text('حذف المستند')),
+                  ],
+                ),
               ),
             ),
           OutlinedButton(
             onPressed: busy ? null : () => run(refresh),
             child: const Text('تحديث حالة المستندات'),
           ),
+          if (sharedReceived.isNotEmpty || sharedSent.isNotEmpty) ...[
+            const Divider(height: 24),
+            Text('المستندات المشتركة', style: Theme.of(context).textTheme.titleMedium),
+            for (final sh in sharedReceived)
+              Card(
+                child: ListTile(
+                  title: Text(
+                    '${sh['kind'] == 'PRESCRIPTION' ? 'روشتة' : 'تحليل'} · من ${sh['senderName']}',
+                  ),
+                  subtitle: Text(
+                    '${sh['note'] ?? 'مستند وارد'}${sh['acceptedAt'] != null ? ' · تمت الإضافة لتقاريرك' : ''}',
+                  ),
+                  trailing: PopupMenuButton<String>(
+                    enabled: !busy,
+                    onSelected: (action) {
+                      if (action == 'image') {
+                        run(() => viewDocImage('/me/shared-documents/${sh['id']}/image'));
+                      } else if (action == 'accept') {
+                        run(() async {
+                          await api.json('/me/shared-documents/${sh['id']}/accept', body: {});
+                          await refresh();
+                          if (mounted) setState(() => notice = 'تمت إضافة المستند إلى تقاريرك.');
+                        });
+                      } else if (action == 'delete') {
+                        run(() async {
+                          await api.json('/me/shared-documents/${sh['id']}/delete', body: {});
+                          await refresh();
+                        });
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'image', child: Text('عرض الصورة')),
+                      if (sh['acceptedAt'] == null)
+                        const PopupMenuItem(value: 'accept', child: Text('إضافة لتقاريري')),
+                      const PopupMenuItem(value: 'delete', child: Text('حذف')),
+                    ],
+                  ),
+                ),
+              ),
+            for (final sh in sharedSent)
+              Card(
+                child: ListTile(
+                  title: Text(
+                    'مرسَل إلى ${sh['recipientName']} (${sh['kind'] == 'PRESCRIPTION' ? 'روشتة' : 'تحليل'})',
+                  ),
+                  subtitle: Text(sh['acceptedAt'] != null ? 'تم الاستلام' : 'بانتظار الاستلام'),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: busy
+                        ? null
+                        : () => run(() async {
+                            await api.json('/me/shared-documents/${sh['id']}/delete', body: {});
+                            await refresh();
+                          }),
+                  ),
+                ),
+              ),
+          ],
+          const Divider(height: 24),
+          Text('اسأل الذكاء الاصطناعي عن تقاريرك', style: Theme.of(context).textTheme.titleMedium),
+          if (aiQuota != null)
+            Text(
+              'المتبقي اليوم مجانًا (الموديل الرئيسي للإدارة): ${aiQuota!['remainingToday']} من ${aiQuota!['dailyLimit']} أسئلة',
+            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: busy ? null : openRequestQuotaDialog,
+                icon: const Icon(Icons.add_circle_outline),
+                label: const Text('طلب زيادة الأسئلة من الأدمن'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy ? null : openPersonalAiDialog,
+                icon: const Icon(Icons.vpn_key_outlined),
+                label: Text(
+                  aiSavedConfig?['hasPersonalKey'] == true
+                      ? 'موديلي الشخصي المحفوظ ✓'
+                      : 'حفظ موديل و API Key خاص بي',
+                ),
+              ),
+            ],
+          ),
+          if (aiSavedConfig?['hasPersonalKey'] == true)
+            DropdownButtonFormField<bool>(
+              initialValue: usePersonalAi,
+              decoration: const InputDecoration(labelText: 'وضع التشغيل'),
+              items: [
+                DropdownMenuItem<bool>(
+                  value: false,
+                  child: Text(
+                    'الموديل الرئيسي للإدارة (مجاني · متبقي ${(aiQuota?['remainingToday'] as int?) ?? 5})',
+                  ),
+                ),
+                DropdownMenuItem<bool>(
+                  value: true,
+                  child: Text(
+                    'موديلي الشخصي المحفوظ (${aiSavedConfig?['personalProvider']} · ${aiSavedConfig?['personalModelId'] ?? ''})',
+                  ),
+                ),
+              ],
+              onChanged: busy
+                  ? null
+                  : (v) {
+                      final nextVal = v ?? false;
+                      setState(() => usePersonalAi = nextVal);
+                      api.json('/me/ai-config', body: {'usePersonalKey': nextVal}).then((cfg) {
+                        if (mounted && cfg is Map) {
+                          setState(() => aiSavedConfig = Map<String, dynamic>.from(cfg));
+                        }
+                      }).catchError((_) {});
+                    },
+            ),
+          if (!usePersonalAi && availableAiModels.isNotEmpty)
+            DropdownButtonFormField<String>(
+              initialValue: aiModelId,
+              decoration: const InputDecoration(labelText: 'اختر الموديل الرئيسي'),
+              items: [
+                for (final m in availableAiModels)
+                  DropdownMenuItem<String>(
+                    value: m['id'] as String,
+                    child: Text('${m['name']} (${m['provider']})'),
+                  ),
+              ],
+              onChanged: busy
+                  ? null
+                  : (v) {
+                      setState(() => aiModelId = v);
+                      if (v != null) {
+                        api.json('/me/ai-config', body: {'selectedModelId': v}).catchError((_) {});
+                      }
+                    },
+            ),
+          if (documents.isNotEmpty)
+            DropdownButtonFormField<String?>(
+              initialValue: documents.any((d) => d['id'] == aiDocumentId) ? aiDocumentId : null,
+              decoration: const InputDecoration(labelText: 'اختر التقرير (اختياري)'),
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('كل تقاريري المرفوعة')),
+                for (final d in documents)
+                  DropdownMenuItem<String?>(
+                    value: d['id'] as String,
+                    child: Text('${d['kind'] == 'PRESCRIPTION' ? 'روشتة' : 'تحليل'} · ${statuses[d['status']] ?? ''}'),
+                  ),
+              ],
+              onChanged: busy ? null : (v) => setState(() => aiDocumentId = v),
+            ),
+          TextField(
+            controller: aiQuestionInput,
+            minLines: 2,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              labelText: 'سؤالك عن التقرير',
+              hintText: 'مثال: اشرح لي نتائج التحليل ده بشكل مبسط',
+            ),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: busy ||
+                    documents.isEmpty ||
+                    (!usePersonalAi && ((aiQuota?['remainingToday'] as int?) ?? 5) <= 0)
+                ? null
+                : () => run(askGemini),
+            icon: const Icon(Icons.auto_awesome_outlined),
+            label: Text(
+              usePersonalAi ? 'اسأل موديلي المحفوظ' : 'اسأل الذكاء الاصطناعي',
+            ),
+          ),
+          for (final qa in aiQuestions)
+            Card(
+              child: ListTile(
+                title: Text((qa['question'] ?? '') as String),
+                subtitle: Text('${qa['answer'] ?? ''}\n(${qa['model'] ?? 'gemini'})'),
+              ),
+            ),
         ];
       case 2:
         final url = card?['url'] as String?;
@@ -850,7 +1574,7 @@ class _HomeState extends State<Home> {
                       const Padding(
                         padding: EdgeInsets.all(8),
                         child: Text(
-                          'ملفي · بطاقة طوارئ',
+                          'mediTrust · بطاقة طوارئ',
                           style: TextStyle(color: Colors.black),
                         ),
                       ),
@@ -910,6 +1634,8 @@ class _HomeState extends State<Home> {
               url == null ? 'اختيار ملخص الطوارئ' : 'تعديل أو استبدال البطاقة',
             ),
           ),
+          const Divider(height: 24),
+          ClinicQrSection(request: api.json),
         ];
       case 3:
         return [
@@ -953,6 +1679,7 @@ class _HomeState extends State<Home> {
           Text('ملفك الطبي', style: Theme.of(context).textTheme.headlineMedium),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               ActionChip(
                 label: Text('المستندات · ${documents.length}'),
@@ -962,6 +1689,85 @@ class _HomeState extends State<Home> {
                 label: Text('المتابعات · ${openTasks.length}'),
                 onPressed: () => setState(() => tab = 4),
               ),
+              ActionChip(
+                avatar: const Icon(Icons.headset_mic_outlined, size: 18),
+                label: const Text('مراجعة الكول سنتر والطبيب'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => ReviewsCenterPage(
+                      request: api.json,
+                      documents: documents,
+                    ),
+                  ),
+                ),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.show_chart, size: 18),
+                label: const Text('تحليل النتائج والتعارضات'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        LabTrendsAndInteractionsPage(request: api.json),
+                  ),
+                ),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.family_restroom_outlined, size: 18),
+                label: const Text('ملفات العائلة'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => DependentsPage(request: api.json),
+                  ),
+                ),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.summarize_outlined, size: 18),
+                label: const Text('مشاركة التقرير الطبي'),
+                onPressed: busy
+                    ? null
+                    : () => run(() => shareMedicalSummaryReport(api.json)),
+              ),
+              if (defaultTargetPlatform == TargetPlatform.android &&
+                  serverMobileModels.isNotEmpty)
+                ActionChip(
+                  avatar: const Icon(Icons.memory, size: 18),
+                  label: Text('موديلات الجهاز (${serverMobileModels.length})'),
+                  onPressed: () async {
+                    final inspected = await inspectInstalledMobileModels(
+                      serverMobileModels,
+                    );
+                    if (!mounted) return;
+                    await showDialog<void>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('موديلات الجهاز المحلية (GGUF)'),
+                        content: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final m in inspected)
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text(
+                                    '${m['name']}${m['isDefault'] == true ? ' · افتراضي' : ''}',
+                                  ),
+                                  subtitle: Text(
+                                    '${m['modelId']}\n${m['installed'] == true ? (m['sizeMatches'] == true ? 'مثبّت ومطابق ✓' : 'مثبّت (حجم مختلف)') : 'غير محمّل على الجهاز'}',
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('إغلاق'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
             ],
           ),
           SegmentedButton<bool>(
@@ -1134,13 +1940,246 @@ class _HomeState extends State<Home> {
     }
   }
 
+  Future<void> openPersonalAiDialog() async {
+    const defaults = {
+      'gemini': 'gemini-3.5-flash',
+      'openai': 'gpt-4o-mini',
+      'claude': 'claude-sonnet-4-5',
+    };
+    String provider =
+        (aiSavedConfig?['personalProvider'] as String?) ?? 'gemini';
+    String modelId =
+        (aiSavedConfig?['personalModelId'] as String?) ??
+        defaults[provider] ??
+        'gemini-3.5-flash';
+    String keyText = '';
+    final hasSaved = aiSavedConfig?['hasPersonalKey'] == true;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: const Text('موديلي الشخصي (محفوظ ومشفّر)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: provider,
+                  decoration: const InputDecoration(labelText: 'المزوّد'),
+                  items: const [
+                    DropdownMenuItem(value: 'gemini', child: Text('Google Gemini')),
+                    DropdownMenuItem(value: 'openai', child: Text('ChatGPT (OpenAI)')),
+                    DropdownMenuItem(value: 'claude', child: Text('Claude (Anthropic)')),
+                  ],
+                  onChanged: (v) => setDialog(() {
+                    provider = v ?? 'gemini';
+                    modelId = defaults[provider] ?? '';
+                  }),
+                ),
+                TextFormField(
+                  key: ValueKey('pm-$provider'),
+                  initialValue: modelId,
+                  onChanged: (v) => modelId = v,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'Model ID'),
+                ),
+                TextFormField(
+                  initialValue: keyText,
+                  onChanged: (v) => keyText = v,
+                  obscureText: true,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: hasSaved
+                        ? 'API Key جديد (فارغ للإبقاء على المحفوظ)'
+                        : 'API Key (يُحفظ مشفّرًا لحسابك)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (hasSaved)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'clear'),
+                child: const Text('حذف المفتاح'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'cancel'),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'save'),
+              child: const Text('حفظ وتشفير'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == 'clear') {
+      await run(() async {
+        final cfg = await api.json(
+          '/me/ai-config',
+          body: {'clearApiKey': true, 'usePersonalKey': false},
+        ) as Map<String, dynamic>;
+        if (mounted) {
+          setState(() {
+            aiSavedConfig = cfg;
+            usePersonalAi = false;
+            notice = 'تم حذف المفتاح الشخصي والعودة لموديل الإدارة الرئيسي.';
+          });
+        }
+      });
+      return;
+    }
+    if (action != 'save') return;
+    if (!hasSaved && keyText.trim().length < 8) {
+      if (mounted) setState(() => error = 'أدخل API Key صالحًا.');
+      return;
+    }
+    await run(() async {
+      final cfg = await api.json(
+        '/me/ai-config',
+        body: {
+          'personalProvider': provider,
+          'personalModelId': modelId.trim().isNotEmpty
+              ? modelId.trim()
+              : (defaults[provider] ?? 'gemini-3.5-flash'),
+          if (keyText.trim().isNotEmpty) 'apiKey': keyText.trim(),
+          'usePersonalKey': true,
+        },
+      ) as Map<String, dynamic>;
+      if (mounted) {
+        setState(() {
+          aiSavedConfig = cfg;
+          usePersonalAi = cfg['usePersonalKey'] == true;
+          notice = 'تم حفظ الموديل وتشفير الـ API Key في قاعدة البيانات لحسابك.';
+        });
+      }
+    });
+  }
+
+  Future<void> openRequestQuotaDialog() async {
+    String requested = '20';
+    String noteText = '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: const Text('طلب زيادة الأسئلة من الأدمن'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: requested,
+                  decoration: const InputDecoration(labelText: 'العدد اليومي المطلوب'),
+                  items: const [
+                    DropdownMenuItem(value: '10', child: Text('10 أسئلة / يوم')),
+                    DropdownMenuItem(value: '20', child: Text('20 سؤال / يوم')),
+                    DropdownMenuItem(value: '50', child: Text('50 سؤال / يوم')),
+                    DropdownMenuItem(value: '100', child: Text('100 سؤال / يوم')),
+                  ],
+                  onChanged: (v) => setDialog(() => requested = v ?? '20'),
+                ),
+                TextFormField(
+                  initialValue: noteText,
+                  onChanged: (v) => noteText = v,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'ملاحظة للإدارة (اختياري)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('إرسال الطلب'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    await run(() async {
+      final msg =
+          'أطلب زيادة الحد اليومي لأسئلة الذكاء الاصطناعي إلى $requested سؤال/يوم.${noteText.trim().isNotEmpty ? ' ملاحظة: ${noteText.trim()}' : ''}';
+      await api.json(
+        '/me/support',
+        body: {'kind': 'QUOTA_INCREASE', 'message': msg},
+      );
+      if (mounted) {
+        setState(() => notice = 'تم إرسال طلب زيادة الأسئلة للأدمن بنجاح.');
+      }
+    });
+  }
+
+  Future<void> askGemini() async {
+    final text = aiQuestionInput.text.trim();
+    if (text.length < 2) return;
+    final usingPersonal = usePersonalAi && aiSavedConfig?['hasPersonalKey'] == true;
+    final res = await api.json('/me/ai-questions', body: {
+      'question': text,
+      'documentId': ?aiDocumentId,
+      if (!usingPersonal) 'aiModelId': ?aiModelId,
+      'usePersonalKey': usingPersonal,
+    }) as Map<String, dynamic>;
+    if (!mounted) return;
+    setState(() {
+      aiQuestionInput.clear();
+      aiQuestions = [res['item'], ...aiQuestions];
+      aiQuota = res['quota'] as Map<String, dynamic>?;
+    });
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: account == null
         ? null
         : AppBar(
-            title: Text(account?['name'] as String? ?? 'ملفي'),
+            title: Text(account?['name'] as String? ?? 'mediTrust'),
             actions: [
+              IconButton(
+                tooltip: 'الإشعارات',
+                onPressed: busy
+                    ? null
+                    : () async {
+                        await Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                NotificationsPage(request: api.json),
+                          ),
+                        );
+                        if (mounted) run(refresh);
+                      },
+                icon: Badge(
+                  isLabelVisible: unreadNotifications > 0,
+                  label: Text('$unreadNotifications'),
+                  child: const Icon(Icons.notifications_outlined),
+                ),
+              ),
+              if (account?['platformRole'] == 'OPERATOR')
+                IconButton(
+                  tooltip: 'لوحة الأدمن',
+                  onPressed: busy
+                      ? null
+                      : () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => AdminPanel(
+                              request: api.json,
+                              currentUserId: account?['id'] as String? ?? '',
+                              onReauthMfa: () => api.login(fresh: true),
+                              fetchRaw: (p) => api.send(p),
+                            ),
+                          ),
+                        ),
+                  icon: const Icon(Icons.admin_panel_settings_outlined),
+                ),
               PopupMenuButton<String>(
                 tooltip: 'الحساب والدعم',
                 enabled: !busy,
@@ -1208,6 +2247,66 @@ class _HomeState extends State<Home> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (account?['platformRole'] == 'OPERATOR')
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: FilledButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => AdminPanel(
+                            request: api.json,
+                            currentUserId: account?['id'] as String? ?? '',
+                            onReauthMfa: () => api.login(fresh: true),
+                            fetchRaw: (p) => api.send(p),
+                          ),
+                        ),
+                      ),
+                icon: const Icon(Icons.admin_panel_settings_outlined),
+                label: const Text('لوحة الأدمن (الشركات والكول سنتر والموديلز)'),
+              ),
+            ),
+          if (account?['platformRole'] == 'OPERATOR' ||
+              (account?['callCenterMemberships'] as List?)?.isNotEmpty == true)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: FilledButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => CallCenterPanel(
+                            request: api.json,
+                            fetchRaw: (p) => api.send(p),
+                          ),
+                        ),
+                      ),
+                icon: const Icon(Icons.headset_mic_outlined),
+                label: const Text('بوابة الكول سنتر (مراجعة الروشتات والتقارير)'),
+              ),
+            ),
+          if ((account?['doctorMemberships'] as List?)?.isNotEmpty == true)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: FilledButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => DoctorPanel(
+                            request: api.json,
+                            uploadBinary: (path, bytes, type) async {
+                              await api.send(path, body: bytes, type: type);
+                            },
+                            fetchRaw: (p) => api.send(p),
+                          ),
+                        ),
+                      ),
+                icon: const Icon(Icons.local_hospital_outlined),
+                label: const Text('بوابة الطبيب / المستشفى (خيار المراجعة الإضافي)'),
+              ),
+            ),
           if (defaultTargetPlatform == TargetPlatform.android)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -1220,6 +2319,17 @@ class _HomeState extends State<Home> {
               ),
             ),
           if (busy) const LinearProgressIndicator(),
+          if (notice != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                notice!,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
           if (error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -1293,7 +2403,7 @@ class SignInView extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'ملفي',
+                    'mediTrust',
                     style: theme.textTheme.labelLarge?.copyWith(
                       color: brandBlueTint,
                     ),
@@ -1467,11 +2577,13 @@ class EditEntries extends StatefulWidget {
     super.key,
     this.kind,
     this.image,
+    this.isPdf = false,
     this.extracted = const [],
     this.editing = false,
   });
   final String? kind;
   final Uint8List? image;
+  final bool isPdf;
   final List<dynamic> extracted;
   final bool editing;
   @override
@@ -1519,15 +2631,36 @@ class _EditEntriesState extends State<EditEntries> {
                 'تعديل بند منشور في بطاقة الطوارئ بيوقف الرابط الحالي لحد ما تنشر الملخص من جديد.',
               ),
             if (widget.image != null) ...[
-              InteractiveViewer(
-                child: Image.memory(
-                  widget.image!,
-                  height: 180,
-                  fit: BoxFit.contain,
+              if (widget.isPdf)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.picture_as_pdf),
+                  title: const Text('ملف PDF مرفق'),
+                  trailing: TextButton(
+                    onPressed: () => SharePlus.instance.share(
+                      ShareParams(
+                        files: [
+                          XFile.fromData(
+                            widget.image!,
+                            mimeType: 'application/pdf',
+                          ),
+                        ],
+                        fileNameOverrides: ['document.pdf'],
+                      ),
+                    ),
+                    child: const Text('فتح PDF'),
+                  ),
+                )
+              else
+                InteractiveViewer(
+                  child: Image.memory(
+                    widget.image!,
+                    height: 180,
+                    fit: BoxFit.contain,
+                  ),
                 ),
-              ),
               const Text(
-                'راجع القراءة والوحدات على الصورة. الحقول غير المقروءة ممكن تسيبها فاضية.',
+                'راجع القراءة والوحدات على المستند. الحقول غير المقروءة ممكن تسيبها فاضية.',
               ),
             ],
             if (widget.kind == null)

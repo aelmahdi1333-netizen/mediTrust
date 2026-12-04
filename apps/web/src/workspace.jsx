@@ -19,6 +19,16 @@ const actionNames = {
   "medical.document.created": "رفع مستند جديد",
   "medical.document.approved": "اعتماد نتيجة المراجعة",
   "medical.document.rejected": "رفض مسودة المستند",
+  "medical.document.deleted": "حذف مستند",
+  "medical.document.shared": "إرسال مستند لمستخدم",
+  "medical.document.shared_accepted": "قبول مستند مشترك",
+  "doctor.document.added": "إضافة تقرير من طبيب المستشفى",
+  "doctor.entry.added": "إضافة بند طبي من طبيب المستشفى",
+  "doctor.clinic_qr.opened": "فتح ملخص مريض عبر QR العيادة",
+  "medical.clinic_qr.created": "توليد كود QR مؤقت للعيادة",
+  "review.submitted": "إرسال روشتة للمراجعة (الكول سنتر / الطبيب)",
+  "review.call_center.updated": "تحديث مراجعة الكول سنتر",
+  "review.doctor.responded": "رد الطبيب على مراجعة اختيارية",
   "medical.emergency.published": "نشر ملخص الطوارئ",
   "medical.emergency.rotated": "استبدال رابط الطوارئ",
   "medical.emergency.revoked": "إيقاف مشاركة الطوارئ",
@@ -26,15 +36,26 @@ const actionNames = {
   "medical.task.created": "إضافة متابعة جديدة",
   "medical.task.completed": "إكمال متابعة",
   "medical.task.reopened": "إعادة فتح متابعة",
+  "medical.ai.question": "سؤال للذكاء الاصطناعي",
   "company.activated": "تفعيل الشركة",
+  "company.created": "إنشاء شركة من الإدارة",
   "company.settings.updated": "تحديث إعدادات بوابة الشركة",
+  "company.join_code.rotated": "تجديد كود تسجيل الشركة",
   "invitation.created": "إنشاء دعوة",
   "invitation.revoked": "إلغاء دعوة",
   "invitation.accepted": "قبول دعوة",
+  "membership.created": "إضافة عضو للشركة",
   "membership.ended": "إنهاء عضوية",
   "company.requested": "طلب تسجيل شركة",
+  "platform.account.created": "إنشاء حساب فرد",
   "platform.account.disabled": "إيقاف حساب",
   "platform.account.enabled": "إعادة تفعيل حساب",
+  "platform.account.role_changed": "تغيير صلاحية حساب",
+  "platform.account.limit_changed": "تعديل الحد اليومي للحساب",
+  "platform.policy.updated": "تحديث الحد اليومي الافتراضي للمستندات",
+  "platform.model.created": "إضافة موديل ذكاء اصطناعي",
+  "platform.model.updated": "تحديث حالة موديل",
+  "platform.model.deleted": "حذف موديل",
   "support.status.changed": "تحديث حالة طلب دعم",
 };
 
@@ -51,25 +72,40 @@ const navigation = {
     ["overview", "◈", "نظرة عامة"],
     ["timeline", "▤", "السجل الطبي"],
     ["documents", "▧", "مركز المستندات"],
+    ["reviews", "🎧", "مراجعة الكول سنتر والطبيب"],
+    ["trends", "📈", "تحليل النتائج والتعارضات"],
+    ["dependents", "◎", "ملفات العائلة"],
     ["tasks", "◷", "المواعيد والمتابعات"],
-    ["emergency", "✚", "بطاقة الطوارئ"],
+    ["emergency", "✚", "بطاقة الطوارئ والعيادة"],
     ["membership", "◇", "عضوية الشركة"],
     ["activity", "≋", "سجل النشاط"],
     ...accountNavigation,
   ],
   company: [
     ["overview", "◈", "نظرة عامة"],
+    ["call-center", "🎧", "بوابة الكول سنتر"],
     ["members", "◇", "دليل الأعضاء"],
     ["invitations", "✉", "الدعوات"],
     ["settings", "⚙", "إعدادات الشركة"],
     ["membership", "▣", "طلبات التسجيل"],
     ...accountNavigation,
   ],
+  callcenter: [
+    ["overview", "🎧", "مراجعات الكول سنتر"],
+    ...accountNavigation,
+  ],
   operations: [
-    ["overview", "◈", "طلبات الشركات"],
+    ["overview", "◈", "إدارة الشركات"],
+    ["platform-analytics", "▦", "إحصائيات المنصة"],
+    ["platform-call-center", "🎧", "مراجعات الكول سنتر"],
     ["platform-accounts", "◇", "إدارة الحسابات"],
+    ["platform-models", "⚙", "إدارة الموديلز"],
     ["platform-support", "✉", "طلبات الدعم"],
     ["platform-activity", "≋", "سجل المنصة"],
+    ...accountNavigation,
+  ],
+  doctor: [
+    ["overview", "✚", "بوابة الطبيب والمستشفى"],
     ...accountNavigation,
   ],
 };
@@ -83,6 +119,7 @@ export function WorkspaceShell({
   onUpload,
   onSearch,
   alerts,
+  topRight,
   children,
 }) {
   const company = mode === "individual" ? user.membership?.company : undefined;
@@ -91,7 +128,9 @@ export function WorkspaceShell({
   const space = {
     individual: "مساحة الفرد",
     company: "مساحة الشركة",
+    callcenter: "بوابة الكول سنتر",
     operations: "إدارة المنصة",
+    doctor: "بوابة الطبيب والمستشفى",
   }[mode];
   return (
     <div className="portal-frame">
@@ -100,13 +139,13 @@ export function WorkspaceShell({
           type="button"
           className="portal-brand"
           onClick={() => navigate("overview")}
-          aria-label="ملفي، نظرة عامة"
+          aria-label="mediTrust، نظرة عامة"
         >
           <span className="portal-mark" aria-hidden="true">
             ✚
           </span>
           <span>
-            <strong>ملفي</strong>
+            <strong>mediTrust</strong>
             <small>البوابة الطبية</small>
           </span>
         </button>
@@ -122,6 +161,18 @@ export function WorkspaceShell({
           <div>
             <strong>{company?.portalLabel || company?.name || space}</strong>
             <small>{company ? space : "حسابك في البوابة"}</small>
+            {user.platformRole === "OPERATOR" && mode !== "operations" && (
+              <a className="quiet" href="/?workspace=operations" style={{ display: "block" }}>فتح لوحة الأدمن</a>
+            )}
+            {(user.callCenterMemberships?.length > 0 || user.platformRole === "OPERATOR") && mode !== "callcenter" && (
+              <a className="quiet" href="/?workspace=callcenter" style={{ display: "block" }}>فتح بوابة الكول سنتر</a>
+            )}
+            {user.doctorMemberships?.length > 0 && mode !== "doctor" && (
+              <a className="quiet" href="/?workspace=doctor" style={{ display: "block" }}>فتح بوابة الطبيب</a>
+            )}
+            {(mode === "operations" || mode === "doctor" || mode === "callcenter") && (
+              <a className="quiet" href="/?workspace=individual" style={{ display: "block" }}>العودة لمساحة الفرد</a>
+            )}
           </div>
         </div>
         <nav className="portal-nav" aria-label={space}>
@@ -176,6 +227,7 @@ export function WorkspaceShell({
           </p>
           <div className="actions">
             <time>{fullDate.format(new Date())}</time>
+            {topRight}
             {mode === "individual" && (
               <>
                 <button

@@ -2,7 +2,7 @@ const uuid = { type: 'string', format: 'uuid' };
 const date = { type: 'string', format: 'date-time' };
 const nullableDate = { ...date, nullable: true };
 const email = { type: 'string', format: 'email' };
-const membershipRole = { type: 'string', enum: ['ADMIN', 'MEMBER'] };
+const membershipRole = { type: 'string', enum: ['ADMIN', 'MEMBER', 'DOCTOR', 'CALL_CENTER'] };
 const string = { type: 'string' };
 const object = (properties: Record<string, unknown>) => ({ type: 'object', required: Object.keys(properties), properties });
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
@@ -61,7 +61,7 @@ const brandedCompany = object({ id: uuid, name: string, ...branding });
 const summary = object({ name: { ...string, nullable: true }, entries: rows(object({ kind: string, title: string,
   dose: { ...string, nullable: true }, reviewedAt: date, source: string })) });
 const card = { type: 'object', required: ['active'], properties: { active: { type: 'boolean' }, url: { ...string, format: 'uri' }, summary, publishedAt: date } };
-const processingProvider = { ...string, enum: ['manual', 'local', 'openai', 'claude'] };
+const processingProvider = { ...string, enum: ['manual', 'local', 'openai', 'claude', 'gemini'] };
 const document = object({ id: uuid, kind: { ...string, enum: ['PRESCRIPTION', 'LAB_REPORT'] }, status: string, version, createdAt: date,
   draft: { type: 'object', nullable: true }, provider: { ...string, nullable: true },
   requestedProvider: { ...string, enum: [...processingProvider.enum, 'mock', null], nullable: true } });
@@ -71,7 +71,7 @@ emergencySelection.required = ['ids', 'consent'];
 
 export const openApi = {
   openapi: '3.0.3',
-  info: { title: 'Medical Insurance Portal API', version: '0.1.0' },
+  info: { title: 'Medical Insurance Portal API', version: '2.0.0' },
   servers: [{ url: '/v1' }],
   security: [{ oidcBearer: [] }],
   components: {
@@ -94,6 +94,7 @@ export const openApi = {
     '/auth/google': { get: { summary: 'Begin individual sign-in using Google through Keycloak', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors } } },
     '/auth/callback': { get: { summary: 'Complete browser OIDC and set the session cookie', security: [], responses: { 302: { description: 'Redirect to the portal' }, ...errors } } },
     '/auth/logout': { post: operation('Clear the browser session', object({ signedOut: { type: 'boolean' } }), { created: true }) },
+    '/auth/refresh': { post: operation('Refresh expired browser access token using HttpOnly refresh cookie', object({ refreshed: { type: 'boolean' } }), { public: true, created: true }) },
     '/auth/password': { get: { summary: 'Re-authenticate and change the password in Keycloak', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors } } },
     '/auth/sessions': { get: { summary: 'Open the identity provider session console', security: [], responses: { 302: { description: 'Redirect to account security' }, ...errors } } },
     '/individuals/register': { post: operation('Register a verified individual', ref('Account'), { created: true }) },
@@ -114,6 +115,38 @@ export const openApi = {
       parameters: [{ name: 'q', in: 'query', schema: { ...string, maxLength: 120 } }] } },
     '/operations/accounts/{id}/state': { post: operation('Suspend or reactivate a user account with recent operator MFA', platformAccount,
       { params: ['id'], body: object({ disabled: { type: 'boolean' } }), created: true }) },
+    '/operations/accounts/{id}/role': { post: operation('Change platform role for another account with recent operator MFA', platformAccount,
+      { params: ['id'], body: object({ platformRole: { ...string, enum: ['USER', 'OPERATOR'] } }), created: true }) },
+    '/operations/accounts/{id}/limit': { post: operation('Set or clear per-user daily document and AI question limits', platformAccount,
+      { params: ['id'], body: object({
+        dailyDocumentLimit: { type: 'integer', minimum: 0, maximum: 1000, nullable: true },
+        dailyQuestionLimit: { type: 'integer', minimum: 0, maximum: 1000, nullable: true },
+      }), created: true }) },
+    '/operations/policy': {
+      get: operation('Read platform-wide defaults such as daily document and AI question limits',
+        object({ defaultDailyDocumentLimit: count, defaultDailyQuestionLimit: count })),
+      post: operation('Update platform-wide daily document and AI question limits',
+        object({ defaultDailyDocumentLimit: count, defaultDailyQuestionLimit: count }), {
+          created: true, body: object({
+            defaultDailyDocumentLimit: { type: 'integer', minimum: 0, maximum: 1000 },
+            defaultDailyQuestionLimit: { type: 'integer', minimum: 0, maximum: 1000 },
+          }),
+        }),
+    },
+    '/operations/companies': {
+      get: operation('List all companies with member counts', rows(ref('Company'))),
+      post: operation('Create and activate a company with its administrator', object({ company: ref('Company') }), { created: true }),
+    },
+    '/operations/companies/{companyId}': { get: operation('Inspect a company, its memberships, and pending invitations', object({ company: ref('Company') }), { params: ['companyId'] }) },
+    '/operations/companies/{companyId}/members': { post: operation('Add or invite a member or administrator to a company', object({}), { params: ['companyId'], created: true }) },
+    '/operations/companies/{companyId}/memberships/{membershipId}/end': { post: operation('End any membership in a company', ref('Membership'), { params: ['companyId', 'membershipId'], created: true }) },
+    '/operations/models': {
+      get: operation('List configured server OCR and mobile GGUF models', rows(object({ id: uuid, name: string, modelId: string }))),
+      post: operation('Add a server OCR or mobile GGUF model', object({ id: uuid, name: string, modelId: string }), { created: true }),
+    },
+    '/operations/models/{id}/state': { post: operation('Enable, disable, or set default for a model', object({ id: uuid }), { params: ['id'], created: true }) },
+    '/operations/models/{id}/key': { post: operation('Set or clear an encrypted API key for a server model', object({ id: uuid, hasApiKey: { type: 'boolean' } }), { params: ['id'], created: true }) },
+    '/operations/models/{id}/delete': { post: operation('Delete a configured model', object({ deleted: { type: 'boolean' } }), { params: ['id'], created: true }) },
     '/operations/support': { get: operation('List requests for operators', rows(object({ ...supportRequest, user: object({ email }) }))) },
     '/operations/support/{id}/state': { post: operation('Change request status with recent operator MFA', object(supportRequest),
       { params: ['id'], body: object({ status: supportStatus }), created: true }) },
@@ -136,6 +169,9 @@ export const openApi = {
     '/invitations/accept': { post: operation('Accept your verified email invitation', ref('Membership'), {
       created: true, body: object({ token: { ...string, pattern: '^[A-Za-z0-9_-]{43}$' } }),
     }) },
+    '/companies/{companyId}/join-code/rotate': { post: operation('Rotate the company registration join code', object({ id: uuid, joinCode: string }), { params: ['companyId'], created: true }) },
+    '/operations/companies/{companyId}/join-code/rotate': { post: operation('Rotate a company registration join code as operator', object({ id: uuid, joinCode: string }), { params: ['companyId'], created: true }) },
+    '/auth/verify-company-code': { post: operation('Verify a company registration code or invitation before creating an account', object({ valid: { type: 'boolean' }, companyName: string }), { public: true, created: true, body: object({ code: string }) }) },
     '/companies/{companyId}/memberships/{membershipId}/end': { post: operation('End a membership in your company', ref('Membership'), { params: ['companyId', 'membershipId'], created: true }) },
     '/me/medical-entries': {
       get: { ...operation('Read private timeline or archive', object({ items: rows(savedEntry), next: { ...uuid, nullable: true } })),
@@ -158,6 +194,20 @@ export const openApi = {
     }) },
     '/me/documents/processing-options': { get: operation('List the processing options enabled for private uploads',
       object({ providers: rows(processingProvider) })) },
+    '/me/mobile-models': { get: operation('List enabled on-device GGUF models for mobile', rows(object({ id: uuid, name: string, modelId: string }))) },
+    '/me/ai-config': {
+      get: operation('Read the user saved encrypted AI model configuration', object({ selectedModelId: { ...uuid, nullable: true }, hasPersonalKey: { type: 'boolean' }, usePersonalKey: { type: 'boolean' } })),
+      post: operation('Save user preferred model or encrypted personal API key', object({ selectedModelId: { ...uuid, nullable: true }, hasPersonalKey: { type: 'boolean' }, usePersonalKey: { type: 'boolean' } }), {
+        created: true,
+        body: object({ selectedModelId: uuid, personalProvider: string, personalModelId: string, apiKey: string, clearApiKey: { type: 'boolean' }, usePersonalKey: { type: 'boolean' } }),
+      }),
+    },
+    '/me/ai-questions': {
+      get: operation('List patient Q&A history, saved AI config, and daily question quota', object({ items: rows(object({ id: uuid, question: string, answer: string })), quota: object({}) })),
+      post: operation('Ask AI a question about submitted medical reports (5 free daily questions on platform model, or personal encrypted key)', object({ item: object({ id: uuid, answer: string }), quota: object({}) }), {
+        created: true, body: object({ question: string, documentId: uuid, aiModelId: uuid, usePersonalKey: { type: 'boolean' } }),
+      }),
+    },
     '/me/documents': {
       get: operation('List private documents and extraction drafts', rows(document)),
       post: { ...operation('Upload a prescription or lab image', document, { created: true }),
@@ -165,10 +215,10 @@ export const openApi = {
           { name: 'provider', in: 'query', schema: processingProvider },
           { name: 'consent', in: 'query', description: 'Required when provider is OpenAI or Claude. Authorizes external processing of this image.',
             schema: { ...string, enum: ['1'] } }],
-        requestBody: { required: true, content: { 'image/jpeg': { schema: { ...string, format: 'binary' } }, 'image/png': { schema: { ...string, format: 'binary' } } } } },
+        requestBody: { required: true, content: { 'image/jpeg': { schema: { ...string, format: 'binary' } }, 'image/png': { schema: { ...string, format: 'binary' } }, 'application/pdf': { schema: { ...string, format: 'binary' } } } } },
     },
-    '/me/documents/{id}/image': { get: { ...operation('Read a verified private source image', string, { params: ['id'] }), responses: {
-      200: { description: 'Verified JPEG image', content: { 'image/jpeg': { schema: { ...string, format: 'binary' } } } }, ...errors,
+    '/me/documents/{id}/image': { get: { ...operation('Read a verified private source image or PDF', string, { params: ['id'] }), responses: {
+      200: { description: 'Verified image or PDF', content: { 'image/jpeg': { schema: { ...string, format: 'binary' } }, 'application/pdf': { schema: { ...string, format: 'binary' } } } }, ...errors,
     } } },
     '/me/extractions/{id}/approve': { post: operation('Approve corrected extracted entries', document, {
       params: ['id'], created: true, body: object({ version, rows: { ...rows(entry), minItems: 1, maxItems: 16 } }),
@@ -185,5 +235,35 @@ export const openApi = {
     '/emergency/lookup': { post: operation('Open just the consented emergency summary', object({ summary, publishedAt: date }), {
       public: true, created: true, body: object({ token: tokenPattern }),
     }) },
+    '/me/lab-trends': { get: operation('Grouped numeric lab trends across approved lab results', object({ series: rows(object({ testName: string })) })) },
+    '/me/drug-interactions': { post: operation('Check drug and allergy interactions using deterministic rules and Gemini AI', object({ warnings: rows(object({})), summary: string }), { created: true }) },
+    '/me/clinic-qr': {
+      get: operation('Inspect active 15-minute temporary clinic access pass', object({ active: { type: 'boolean' } })),
+      post: operation('Generate a temporary 15-minute clinic QR code for a doctor visit', object({ active: { type: 'boolean' }, token: string, expiresAt: date }), { created: true }),
+    },
+    '/me/clinic-qr/revoke': { post: operation('Revoke active clinic access pass', object({ active: { type: 'boolean' } }), { created: true }) },
+    '/doctor/clinic-qr/open': { post: operation('Open a patient summary using a temporary 15-minute clinic QR token', object({ patient: object({}), summary: object({}) }), { created: true }) },
+    '/doctor/patients/{id}/drug-interactions': { post: operation('Check drug and allergy interactions for a patient before prescribing', object({ warnings: rows(object({})), summary: string }), { params: ['id'], created: true }) },
+    '/me/notifications': { get: operation('List in-app notifications, unread count, and upcoming 48h reminders', object({ items: rows(object({})), unreadCount: count, upcomingTasks: rows(task) })) },
+    '/me/notifications/{id}/read': { post: operation('Mark a notification as read', object({ ok: { type: 'boolean' } }), { params: ['id'], created: true }) },
+    '/me/notifications/read-all': { post: operation('Mark all notifications as read', object({ ok: { type: 'boolean' } }), { created: true }) },
+    '/me/doctors-directory': { get: operation('List active hospitals and optional doctors available for patient review requests', object({ hospitals: rows(object({})), doctors: rows(object({})) })) },
+    '/me/review-requests': {
+      get: operation('List patient prescription review requests sent to company Call Center or optional Doctor', rows(object({ id: uuid, title: string, target: string, status: string }))),
+      post: operation('Submit a prescription or lab report for Company Call Center review or optional Doctor review', object({ id: uuid, status: string }), { created: true }),
+    },
+    '/call-center/workspace': { get: operation('Call Center agent review queue with AI initial drafts and company memberships', object({ memberships: rows(object({})), items: rows(object({})) })) },
+    '/call-center/reviews/{id}/document': { get: operation('Stream the prescription image or PDF for a Call Center review request', string, { params: ['id'] }) },
+    '/call-center/reviews/{id}/decide': { post: operation('Update review status, add Call Center verification notes, or refer to an optional Doctor', object({ id: uuid, status: string }), { params: ['id'], created: true }) },
+    '/doctor/review-requests': { get: operation('List optional patient review requests and Call Center referrals for a Doctor', rows(object({ id: uuid }))) },
+    '/doctor/review-requests/{id}/document': { get: operation('Stream the prescription image or PDF for an optional Doctor review request', string, { params: ['id'] }) },
+    '/doctor/review-requests/{id}/respond': { post: operation('Submit a Doctor medical response on an optional review request', object({ id: uuid, status: string }), { params: ['id'], created: true }) },
+    '/me/dependents': {
+      get: operation('List family dependents and their emergency card status', rows(object({ id: uuid, fullName: string }))),
+      post: operation('Add a family dependent profile', object({ id: uuid, fullName: string }), { created: true }),
+    },
+    '/me/dependents/{id}/emergency': { post: operation('Publish or rotate an independent emergency QR card for a family dependent', object({ id: uuid, url: string }), { params: ['id'], created: true }) },
+    '/me/medical-summary-report': { get: operation('Structured bilingual printable medical summary report', object({ generatedAt: date, patient: object({}), sections: object({}) })) },
+    '/operations/analytics': { get: operation('Platform KPIs, 7-day activity trends, and AI model usage breakdown', object({ totals: object({}), last7Days: rows(object({})) })) },
   },
 };

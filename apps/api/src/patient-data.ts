@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, ConflictException, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
+import {
+  BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, PayloadTooLargeException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Db } from './db.js';
-import { Prisma, type DocumentKind, type EntryKind, type TaskKind } from './generated/prisma/client.js';
+import { Prisma, type DocumentKind, type EntryKind, type OcrProvider, type TaskKind } from './generated/prisma/client.js';
+import { claudeReportQa, geminiReportQa, openAiReportQa } from './ocr-adapters.js';
+import { decryptModelApiKey, encryptModelApiKey } from './model-secrets.js';
 import type { OcrSelection } from './ocr-policy.js';
-import { PrivateImages, safeImage, sha256 } from './storage.js';
+import { PrivateImages, safeDocument, sha256 } from './storage.js';
+import { createUserNotification } from './v2-helpers.js';
 
 export const detailKeys = ['strength', 'dose', 'frequency', 'duration', 'value', 'unit', 'range', 'note'] as const;
 type DetailKey = typeof detailKeys[number];
@@ -13,13 +19,22 @@ export type EntryInput = { kind: EntryKind; title: string; details?: unknown; oc
 
 const entrySelect = { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true,
   documentId: true, editedAt: true, archivedAt: true, version: true } as const;
-const docSelect = { id: true, kind: true, status: true, createdAt: true, version: true, draft: true, provider: true,
+const docSelect = { id: true, kind: true, status: true, mimeType: true, createdAt: true, version: true, draft: true, provider: true,
   requestedProvider: true } as const;
 const taskSelect = { id: true, kind: true, title: true, dueAt: true, completedAt: true } as const;
 const activityActions = ['medical.entry.created', 'medical.entry.edited', 'medical.entry.archived', 'medical.entry.restored',
   'medical.timeline.exported', 'medical.document.created', 'medical.document.approved',
-  'medical.document.rejected', 'medical.emergency.published', 'medical.emergency.rotated', 'medical.emergency.revoked',
-  'medical.task.created', 'medical.task.completed', 'medical.task.reopened'];
+  'medical.document.rejected', 'medical.document.deleted', 'medical.document.shared',
+  'medical.document.shared_accepted', 'medical.emergency.published', 'medical.emergency.rotated', 'medical.emergency.revoked',
+  'medical.emergency.scanned', 'medical.task.created', 'medical.task.completed', 'medical.task.reopened',
+  'medical.ai.question', 'doctor.document.added', 'doctor.entry.added'];
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return '***';
+  const visible = local.length <= 2 ? local[0] : local.slice(0, 2);
+  return `${visible}***@${domain}`;
+}
 
 export function validatedDetails(value: unknown): Details {
   if (value === undefined || value === null) return {};
@@ -181,20 +196,85 @@ export class PatientData {
     });
   }
 
+  private async quotaFor(tx: Prisma.TransactionClient, userId: string, patientId: string) {
+    const startOfDay = new Date();
+    startOfDay.setUTCHours(0, 0, 0, 0);
+    const [user, policy, usedToday] = await Promise.all([
+      tx.user.findUnique({ where: { id: userId }, select: { dailyDocumentLimit: true } }),
+      tx.platformPolicy?.findUnique?.({ where: { id: 1 }, select: { defaultDailyDocumentLimit: true } }),
+      tx.document.count({ where: { patientId, createdAt: { gte: startOfDay } } }),
+    ]);
+    const dailyLimit = user?.dailyDocumentLimit ?? policy?.defaultDailyDocumentLimit ?? 5;
+    return { dailyLimit, usedToday, remainingToday: Math.max(0, dailyLimit - usedToday) };
+  }
+
+  documentQuota(userId: string) {
+    return this.scoped(userId, (tx, patientId) => this.quotaFor(tx, userId, patientId));
+  }
+
   listDocuments(userId: string) {
     return this.scoped(userId, (tx, patientId) => tx.document.findMany({ where: { patientId }, select: docSelect,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50 }));
   }
 
   async upload(userId: string, kind: DocumentKind, bytes: unknown, contentType: string, selection: OcrSelection) {
-    const normalized = await safeImage(bytes, contentType);
+    const { bytes: normalized, mimeType, ext } = await safeDocument(bytes, contentType);
     const digest = sha256(normalized);
-    const objectKey = await this.scoped(userId, async (_tx, patientId) => `${patientId}/${kind}/${digest}.jpg`);
-    await this.storage.save(objectKey, normalized);
+    const precheck = await this.scoped(userId, async (tx, patientId) => {
+      const existing = await tx.document.findUnique({
+        where: { patientId_kind_sha256: { patientId, kind, sha256: digest } },
+        select: docSelect,
+      });
+      if (!existing) {
+        const quota = await this.quotaFor(tx, userId, patientId);
+        if (quota.usedToday >= quota.dailyLimit) {
+          throw new HttpException('Daily document upload limit reached', HttpStatus.TOO_MANY_REQUESTS);
+        }
+      }
+      return { objectKey: `${patientId}/${kind}/${digest}.${ext}`, existing };
+    });
+    if (precheck.existing) {
+      if (precheck.existing.status === 'FAILED' || precheck.existing.status === 'REJECTED') {
+        await this.storage.save(precheck.objectKey, normalized);
+        return this.scoped(userId, async (tx) => {
+          const reset = await tx.document.update({
+            where: { id: precheck.existing!.id },
+            data: {
+              status: 'QUEUED',
+              mimeType,
+              attempts: 0,
+              availableAt: new Date(),
+              requestedProvider: selection.provider,
+              externalConsentAt: selection.externalConsentAt,
+              version: { increment: 1 },
+            },
+            select: docSelect,
+          });
+          await patientAudit(tx, userId, reset.id, 'medical.document.created');
+          return reset;
+        });
+      }
+      if (selection.explicit && (precheck.existing.requestedProvider ?? 'manual') !== selection.provider) {
+        throw new ConflictException('This image is already registered with a different processing provider');
+      }
+      return precheck.existing;
+    }
+    await this.storage.save(precheck.objectKey, normalized);
     return this.scoped(userId, async (tx, patientId) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${patientId}))`;
+      const existing = await tx.document.findUnique({
+        where: { patientId_kind_sha256: { patientId, kind, sha256: digest } },
+        select: docSelect,
+      });
+      if (!existing) {
+        const quota = await this.quotaFor(tx, userId, patientId);
+        if (quota.usedToday >= quota.dailyLimit) {
+          throw new HttpException('Daily document upload limit reached', HttpStatus.TOO_MANY_REQUESTS);
+        }
+      }
       const inserted = await tx.$executeRaw`INSERT INTO "Document"
-        (id, "patientId", kind, "objectKey", sha256, "requestedProvider", "externalConsentAt")
-        VALUES (${randomUUID()}::uuid, ${patientId}::uuid, ${kind}::"DocumentKind", ${objectKey}, ${digest},
+        (id, "patientId", kind, "mimeType", "objectKey", sha256, "requestedProvider", "externalConsentAt")
+        VALUES (${randomUUID()}::uuid, ${patientId}::uuid, ${kind}::"DocumentKind", ${mimeType}, ${precheck.objectKey}, ${digest},
           ${selection.provider}::"OcrProvider", ${selection.externalConsentAt}) ON CONFLICT DO NOTHING`;
       const doc = await tx.document.findUniqueOrThrow({ where: { patientId_kind_sha256: { patientId, kind, sha256: digest } }, select: docSelect });
       if (!inserted && selection.explicit && (doc.requestedProvider ?? 'manual') !== selection.provider) {
@@ -207,12 +287,13 @@ export class PatientData {
 
   async image(userId: string, id: string) {
     const file = await this.scoped(userId, async (tx, patientId) => {
-      const document = await tx.document.findFirst({ where: { id, patientId }, select: { objectKey: true, sha256: true } });
+      const document = await tx.document.findFirst({ where: { id, patientId }, select: { objectKey: true, sha256: true, mimeType: true } });
       if (!document) throw new NotFoundException();
       await patientAudit(tx, userId, id, 'medical.document.read');
       return document;
     });
-    return this.storage.read(file.objectKey, file.sha256);
+    const bytes = await this.storage.read(file.objectKey, file.sha256);
+    return { bytes, mimeType: file.mimeType || (file.objectKey.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg') };
   }
 
   review(userId: string, id: string, version: number, rows: EntryInput[] | null) {
@@ -222,7 +303,7 @@ export class PatientData {
       const kind = doc.kind === 'PRESCRIPTION' ? 'MEDICATION' : 'LAB_RESULT';
       if (rows?.some((row) => row.kind !== kind)) throw new BadRequestException('Entry kind must match the document');
       const target = rows ? 'APPROVED' : 'REJECTED';
-      const updated = await tx.document.updateMany({ where: { id, patientId, status: 'REVIEW', version }, data: {
+      const updated = await tx.document.updateMany({ where: { id, patientId, status: { in: ['REVIEW', 'FAILED'] }, version }, data: {
         status: target, version: { increment: 1 },
       } });
       if (!updated.count) {
@@ -235,6 +316,493 @@ export class PatientData {
       })) });
       await patientAudit(tx, userId, id, rows ? 'medical.document.approved' : 'medical.document.rejected');
       return tx.document.findUniqueOrThrow({ where: { id }, select: docSelect });
+    });
+  }
+
+  async deleteDocument(userId: string, id: string) {
+    const removed = await this.scoped(userId, async (tx, patientId) => {
+      const doc = await tx.document.findFirst({ where: { id, patientId }, select: { id: true, objectKey: true } });
+      if (!doc) throw new NotFoundException();
+      await tx.medicalEntry.updateMany({ where: { patientId, documentId: id }, data: { documentId: null } });
+      await tx.aiQuestion.updateMany({ where: { patientId, documentId: id }, data: { documentId: null } });
+      await tx.document.delete({ where: { id } });
+      await patientAudit(tx, userId, id, 'medical.document.deleted');
+      return doc;
+    });
+    await this.storage.remove(removed.objectKey);
+    return { deleted: true, id: removed.id };
+  }
+
+  async searchUsersByName(currentUserId: string, query: string) {
+    const literal = query.trim().replace(/[\\%_]/g, '\\$&');
+    if (literal.length < 2) return [];
+    const search = { contains: literal, mode: 'insensitive' as const };
+    const rows = await this.db.user.findMany({
+      where: {
+        id: { not: currentUserId },
+        disabledAt: null,
+        OR: [{ displayName: search }, { email: search }],
+      },
+      select: {
+        id: true,
+        displayName: true,
+        email: true,
+        memberships: {
+          where: { role: 'DOCTOR', endedAt: null, company: { status: 'ACTIVE' } },
+          select: { company: { select: { name: true } } },
+          take: 1,
+        },
+      },
+      orderBy: [{ displayName: 'asc' }, { email: 'asc' }],
+      take: 10,
+    });
+    return rows.map((u) => ({
+      id: u.id,
+      displayName: u.displayName || maskEmail(u.email),
+      emailHint: maskEmail(u.email),
+      isDoctor: u.memberships.length > 0,
+      hospitalName: u.memberships[0]?.company.name ?? null,
+    }));
+  }
+
+  async shareDocument(userId: string, documentId: string, recipientUserId: string, note?: string) {
+    if (recipientUserId === userId) throw new BadRequestException('Cannot send a document to yourself');
+    const source = await this.scoped(userId, async (tx, patientId) => {
+      const doc = await tx.document.findFirst({
+        where: { id: documentId, patientId },
+        select: { id: true, kind: true, mimeType: true, objectKey: true, sha256: true, draft: true },
+      });
+      if (!doc) throw new NotFoundException('Document not found');
+      return doc;
+    });
+    const [sender, recipient] = await Promise.all([
+      this.db.user.findUnique({ where: { id: userId }, select: { displayName: true, email: true } }),
+      this.db.user.findUnique({
+        where: { id: recipientUserId },
+        select: { id: true, disabledAt: true, displayName: true, email: true },
+      }),
+    ]);
+    if (!recipient || recipient.disabledAt) throw new NotFoundException('Recipient user not found');
+
+    const bytes = await this.storage.read(source.objectKey, source.sha256);
+    const shareId = randomUUID();
+    const ext = source.mimeType === 'application/pdf' || source.objectKey.endsWith('.pdf') ? 'pdf' : 'jpg';
+    const copyKey = `${shareId}/${source.kind}/${source.sha256}.${ext}`;
+    await this.storage.save(copyKey, bytes);
+
+    const title = source.kind === 'PRESCRIPTION' ? 'روشتة مشارَكة' : 'تقرير تحليل مشارَك';
+    return this.db.$transaction(async (tx) => {
+      const share = await tx.documentShare.create({
+        data: {
+          id: shareId,
+          senderUserId: userId,
+          recipientUserId: recipient.id,
+          kind: source.kind,
+          mimeType: source.mimeType || (ext === 'pdf' ? 'application/pdf' : 'image/jpeg'),
+          title,
+          objectKey: copyKey,
+          sha256: source.sha256,
+          draft: source.draft ?? undefined,
+          note: note?.trim() || null,
+        },
+        select: {
+          id: true, kind: true, mimeType: true, title: true, note: true, createdAt: true, acceptedAt: true,
+          recipient: { select: { id: true, displayName: true, email: true } },
+        },
+      });
+      await patientAudit(tx, userId, share.id, 'medical.document.shared');
+      await createUserNotification(
+        tx,
+        recipient.id,
+        'SHARED_DOCUMENT',
+        `مستند مشترك جديد (${title})`,
+        `أرسل لك ${sender?.displayName || maskEmail(sender?.email ?? '')} مستندًا${note?.trim() ? `: ${note.trim()}` : '.'}`,
+      );
+      return {
+        id: share.id,
+        kind: share.kind,
+        mimeType: share.mimeType,
+        title: share.title,
+        note: share.note,
+        createdAt: share.createdAt,
+        acceptedAt: share.acceptedAt,
+        recipientName: share.recipient.displayName || maskEmail(share.recipient.email),
+        recipientHint: maskEmail(share.recipient.email),
+      };
+    });
+  }
+
+  async listSharedDocuments(userId: string) {
+    const [received, sent] = await Promise.all([
+      this.db.documentShare.findMany({
+        where: { recipientUserId: userId },
+        select: {
+          id: true, kind: true, mimeType: true, title: true, note: true, createdAt: true, acceptedAt: true,
+          sender: { select: { id: true, displayName: true, email: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 30,
+      }),
+      this.db.documentShare.findMany({
+        where: { senderUserId: userId },
+        select: {
+          id: true, kind: true, mimeType: true, title: true, note: true, createdAt: true, acceptedAt: true,
+          recipient: { select: { id: true, displayName: true, email: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 30,
+      }),
+    ]);
+    return {
+      received: received.map((r) => ({
+        id: r.id, kind: r.kind, mimeType: r.mimeType, title: r.title, note: r.note, createdAt: r.createdAt, acceptedAt: r.acceptedAt,
+        senderName: r.sender.displayName || maskEmail(r.sender.email),
+        senderHint: maskEmail(r.sender.email),
+      })),
+      sent: sent.map((s) => ({
+        id: s.id, kind: s.kind, mimeType: s.mimeType, title: s.title, note: s.note, createdAt: s.createdAt, acceptedAt: s.acceptedAt,
+        recipientName: s.recipient.displayName || maskEmail(s.recipient.email),
+        recipientHint: maskEmail(s.recipient.email),
+      })),
+    };
+  }
+
+  async sharedDocumentImage(userId: string, shareId: string) {
+    const share = await this.db.documentShare.findUnique({
+      where: { id: shareId },
+      select: { senderUserId: true, recipientUserId: true, objectKey: true, sha256: true, mimeType: true },
+    });
+    if (!share || (share.senderUserId !== userId && share.recipientUserId !== userId)) {
+      throw new NotFoundException();
+    }
+    const bytes = await this.storage.read(share.objectKey, share.sha256);
+    return { bytes, mimeType: share.mimeType || (share.objectKey.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg') };
+  }
+
+  async acceptSharedDocument(userId: string, shareId: string) {
+    const share = await this.db.documentShare.findUnique({
+      where: { id: shareId },
+      select: {
+        id: true, recipientUserId: true, kind: true, mimeType: true, objectKey: true, sha256: true, draft: true, note: true,
+        sender: { select: { displayName: true, email: true } },
+      },
+    });
+    if (!share || share.recipientUserId !== userId) throw new NotFoundException();
+    const bytes = await this.storage.read(share.objectKey, share.sha256);
+    const senderLabel = `مشارَك من ${share.sender.displayName || maskEmail(share.sender.email)}`;
+
+    const profile = await this.db.patientProfile.findUnique({ where: { userId }, select: { id: true } });
+    if (!profile) throw new NotFoundException();
+    const ext = share.mimeType === 'application/pdf' || share.objectKey.endsWith('.pdf') ? 'pdf' : 'jpg';
+    const destKey = `${profile.id}/${share.kind}/${share.sha256}.${ext}`;
+    await this.storage.save(destKey, bytes);
+
+    return this.scoped(userId, async (tx, patientId) => {
+      const existing = await tx.document.findUnique({
+        where: { patientId_kind_sha256: { patientId, kind: share.kind, sha256: share.sha256 } },
+        select: docSelect,
+      });
+      const doc = existing ?? await tx.document.create({
+        data: {
+          patientId,
+          kind: share.kind,
+          mimeType: share.mimeType || (ext === 'pdf' ? 'application/pdf' : 'image/jpeg'),
+          status: 'REVIEW',
+          objectKey: destKey,
+          sha256: share.sha256,
+          requestedProvider: 'manual',
+          provider: senderLabel,
+          draft: share.draft ?? { rows: [], notes: ['SHARED_DOCUMENT', ...(share.note ? [share.note] : [])] },
+        },
+        select: docSelect,
+      });
+      await tx.documentShare.update({ where: { id: share.id }, data: { acceptedAt: new Date() } });
+      await patientAudit(tx, userId, doc.id, 'medical.document.shared_accepted');
+      return doc;
+    });
+  }
+
+  async deleteSharedDocument(userId: string, shareId: string) {
+    const share = await this.db.documentShare.findUnique({
+      where: { id: shareId },
+      select: { id: true, senderUserId: true, recipientUserId: true, objectKey: true },
+    });
+    if (!share || (share.senderUserId !== userId && share.recipientUserId !== userId)) {
+      throw new NotFoundException();
+    }
+    await this.db.documentShare.delete({ where: { id: share.id } });
+    await this.storage.remove(share.objectKey);
+    return { deleted: true, id: share.id };
+  }
+
+  private static readonly PERSONAL_DAILY_CAP = 100;
+
+  private static defaultModelIdFor(provider: 'gemini' | 'openai' | 'claude') {
+    if (provider === 'openai') return 'gpt-4o-mini';
+    if (provider === 'claude') return 'claude-sonnet-4-5';
+    return 'gemini-3.5-flash';
+  }
+
+  private serializeUserAiConfig(row: {
+    selectedModelId: string | null;
+    personalProvider: OcrProvider | null;
+    personalModelId: string | null;
+    apiKeyEncrypted: string | null;
+    usePersonalKey: boolean;
+    updatedAt: Date;
+  } | null) {
+    return {
+      selectedModelId: row?.selectedModelId ?? null,
+      personalProvider: row?.personalProvider ?? null,
+      personalModelId: row?.personalModelId ?? null,
+      hasPersonalKey: Boolean(row?.apiKeyEncrypted),
+      usePersonalKey: Boolean(row?.usePersonalKey && row?.apiKeyEncrypted && row?.personalProvider),
+      updatedAt: row?.updatedAt ?? null,
+    };
+  }
+
+  private async questionQuotaFor(tx: Prisma.TransactionClient, userId: string, patientId: string) {
+    const startOfDay = new Date();
+    startOfDay.setUTCHours(0, 0, 0, 0);
+    const [user, policy, usedToday, personalUsedToday] = await Promise.all([
+      tx.user.findUnique({ where: { id: userId }, select: { dailyQuestionLimit: true } }),
+      tx.platformPolicy?.findUnique?.({ where: { id: 1 }, select: { defaultDailyQuestionLimit: true } }),
+      tx.aiQuestion.count({ where: { patientId, usedPersonalKey: false, createdAt: { gte: startOfDay } } }),
+      tx.aiQuestion.count({ where: { patientId, usedPersonalKey: true, createdAt: { gte: startOfDay } } }),
+    ]);
+    const dailyLimit = user?.dailyQuestionLimit ?? policy?.defaultDailyQuestionLimit ?? 5;
+    return {
+      dailyLimit,
+      usedToday,
+      remainingToday: Math.max(0, dailyLimit - usedToday),
+      personalUsedToday,
+      personalDailyCap: PatientData.PERSONAL_DAILY_CAP,
+    };
+  }
+
+  getAiConfig(userId: string) {
+    return this.scoped(userId, async (tx, patientId) => {
+      const row = await tx.userAiConfig.findUnique({ where: { patientId } });
+      return this.serializeUserAiConfig(row);
+    });
+  }
+
+  saveAiConfig(
+    userId: string,
+    input: {
+      selectedModelId?: string | null;
+      personalProvider?: 'gemini' | 'openai' | 'claude' | null;
+      personalModelId?: string | null;
+      apiKey?: string | null;
+      clearApiKey?: boolean;
+      usePersonalKey?: boolean;
+    },
+  ) {
+    return this.scoped(userId, async (tx, patientId) => {
+      const existing = await tx.userAiConfig.findUnique({ where: { patientId } });
+      if (input.selectedModelId) {
+        const found = await tx.aiModel.findFirst({
+          where: { id: input.selectedModelId, target: 'SERVER_OCR', enabled: true },
+          select: { id: true },
+        });
+        if (!found) throw new BadRequestException('Selected platform model is unavailable');
+      }
+
+      const nextProvider = input.personalProvider !== undefined ? input.personalProvider : (existing?.personalProvider ?? null);
+      const nextModelId = input.personalModelId !== undefined
+        ? (input.personalModelId || (nextProvider && (nextProvider === 'gemini' || nextProvider === 'openai' || nextProvider === 'claude')
+          ? PatientData.defaultModelIdFor(nextProvider) : null))
+        : (existing?.personalModelId ?? (nextProvider && (nextProvider === 'gemini' || nextProvider === 'openai' || nextProvider === 'claude')
+          ? PatientData.defaultModelIdFor(nextProvider) : null));
+      const nextKeyEncrypted = input.clearApiKey
+        ? null
+        : input.apiKey
+          ? encryptModelApiKey(input.apiKey)
+          : (existing?.apiKeyEncrypted ?? null);
+      const nextSelectedModelId = input.selectedModelId !== undefined ? input.selectedModelId : (existing?.selectedModelId ?? null);
+      const requestedUsePersonal = input.clearApiKey
+        ? false
+        : input.usePersonalKey !== undefined
+          ? input.usePersonalKey
+          : (existing?.usePersonalKey ?? false);
+      if (requestedUsePersonal && (!nextProvider || !nextKeyEncrypted)) {
+        throw new BadRequestException('Choose a provider and save your API key before enabling personal model mode');
+      }
+
+      const saved = await tx.userAiConfig.upsert({
+        where: { patientId },
+        create: {
+          patientId,
+          selectedModelId: nextSelectedModelId,
+          personalProvider: nextProvider,
+          personalModelId: nextModelId,
+          apiKeyEncrypted: nextKeyEncrypted,
+          usePersonalKey: requestedUsePersonal,
+        },
+        update: {
+          selectedModelId: nextSelectedModelId,
+          personalProvider: nextProvider,
+          personalModelId: nextModelId,
+          apiKeyEncrypted: nextKeyEncrypted,
+          usePersonalKey: requestedUsePersonal,
+        },
+      });
+      return this.serializeUserAiConfig(saved);
+    });
+  }
+
+  private envKeyFor(provider: string | null) {
+    if (provider === 'openai') return process.env.OPENAI_API_KEY?.trim() || null;
+    if (provider === 'claude') return process.env.ANTHROPIC_API_KEY?.trim() || null;
+    if (provider === 'gemini') return process.env.GEMINI_API_KEY?.trim() || null;
+    return null;
+  }
+
+  private async usableQaModels(tx: Prisma.TransactionClient) {
+    const rows = await tx.aiModel?.findMany?.({
+      where: { target: 'SERVER_OCR', enabled: true, provider: { in: ['openai', 'claude', 'gemini'] } },
+      select: { id: true, name: true, provider: true, modelId: true, apiKeyEncrypted: true, isDefault: true },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      take: 30,
+    }) ?? [];
+    return rows.filter((r) => Boolean(r.apiKeyEncrypted || this.envKeyFor(r.provider)));
+  }
+
+  listAiQuestions(userId: string) {
+    return this.scoped(userId, async (tx, patientId) => {
+      const [items, quota, models, configRow] = await Promise.all([
+        tx.aiQuestion.findMany({
+          where: { patientId },
+          select: { id: true, documentId: true, question: true, answer: true, model: true, usedPersonalKey: true, createdAt: true },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 25,
+        }),
+        this.questionQuotaFor(tx, userId, patientId),
+        this.usableQaModels(tx),
+        tx.userAiConfig.findUnique({ where: { patientId } }),
+      ]);
+      const availableModels = models.map((m) => ({
+        id: m.id, name: m.name, provider: m.provider, modelId: m.modelId, isDefault: m.isDefault,
+      }));
+      return { items, quota, availableModels, savedConfig: this.serializeUserAiConfig(configRow) };
+    });
+  }
+
+  async askAiAboutReports(userId: string, question: string, documentId?: string, aiModelId?: string, usePersonalKey?: boolean) {
+    const prepared = await this.scoped(userId, async (tx, patientId) => {
+      const [quota, configRow] = await Promise.all([
+        this.questionQuotaFor(tx, userId, patientId),
+        tx.userAiConfig.findUnique({ where: { patientId } }),
+      ]);
+      const usingPersonal = usePersonalKey === true ||
+        (usePersonalKey === undefined && Boolean(configRow?.usePersonalKey && configRow?.apiKeyEncrypted && configRow?.personalProvider));
+
+      if (usingPersonal) {
+        if (!configRow?.apiKeyEncrypted || !configRow?.personalProvider ||
+            !['gemini', 'openai', 'claude'].includes(configRow.personalProvider)) {
+          throw new BadRequestException('Save your personal model and API key first');
+        }
+        if (quota.personalUsedToday >= quota.personalDailyCap) {
+          throw new HttpException('Daily personal AI question limit reached', HttpStatus.TOO_MANY_REQUESTS);
+        }
+      } else if (quota.usedToday >= quota.dailyLimit) {
+        throw new HttpException('Daily AI question limit reached', HttpStatus.TOO_MANY_REQUESTS);
+      }
+
+      const docs = await tx.document.findMany({
+        where: { patientId, ...(documentId ? { id: documentId } : {}) },
+        select: { id: true, kind: true, status: true, draft: true, createdAt: true },
+        orderBy: [{ createdAt: 'desc' }],
+        take: 15,
+      });
+      if (documentId && !docs.length) throw new NotFoundException('Document not found');
+      if (!docs.length) throw new BadRequestException('Upload at least one report before asking questions');
+
+      const entries = await tx.medicalEntry.findMany({
+        where: { patientId, archivedAt: null, ...(documentId ? { documentId } : {}) },
+        select: { kind: true, title: true, details: true, occurredOn: true },
+        orderBy: [{ createdAt: 'desc' }],
+        take: 40,
+      });
+      const hasContent = docs.some((d) => d.draft !== null) || entries.length > 0;
+      if (!hasContent) {
+        throw new BadRequestException('Wait until your report finishes processing or add medical entries before asking AI');
+      }
+
+      if (usingPersonal && configRow?.apiKeyEncrypted && configRow?.personalProvider) {
+        const provider = configRow.personalProvider as 'gemini' | 'openai' | 'claude';
+        const modelId = configRow.personalModelId || PatientData.defaultModelIdFor(provider);
+        const apiKey = decryptModelApiKey(configRow.apiKeyEncrypted);
+        return { docs, entries, provider, modelId, apiKey, usedPersonalKey: true };
+      }
+
+      const models = await this.usableQaModels(tx);
+      const preferredId = aiModelId || configRow?.selectedModelId || undefined;
+      const selected = (preferredId ? models.find((m) => m.id === preferredId) : undefined) ?? models[0];
+      if (aiModelId && selected && configRow?.selectedModelId !== selected.id) {
+        await tx.userAiConfig.upsert({
+          where: { patientId },
+          create: { patientId, selectedModelId: selected.id },
+          update: { selectedModelId: selected.id },
+        });
+      }
+      const provider = selected?.provider ?? (process.env.GEMINI_API_KEY?.trim() ? 'gemini' : null);
+      const modelId = selected?.modelId || process.env.GEMINI_OCR_MODEL?.trim() || 'gemini-3.5-flash';
+      const apiKey = selected?.apiKeyEncrypted ? decryptModelApiKey(selected.apiKeyEncrypted) : this.envKeyFor(provider);
+      if (!provider || !apiKey) {
+        throw new ServiceUnavailableException('No AI model with an API key is configured on the server');
+      }
+      return { docs, entries, provider, modelId, apiKey, usedPersonalKey: false };
+    });
+
+    const contextLines: string[] = [
+      'Uploaded Documents:',
+      ...prepared.docs.map((d) =>
+        `- [${d.kind}] (${d.status}, ${d.createdAt.toISOString().slice(0, 10)}): ${d.draft ? JSON.stringify(d.draft) : 'No extracted text yet'}`,
+      ),
+    ];
+    if (prepared.entries.length) {
+      contextLines.push('', 'Saved Medical Entries:');
+      for (const e of prepared.entries) {
+        contextLines.push(`- [${e.kind}] ${e.title}: ${JSON.stringify(e.details)}`);
+      }
+    }
+
+    const contextText = contextLines.join('\n').slice(0, 14000);
+    let answer: string;
+    try {
+      if (prepared.provider === 'openai') answer = await openAiReportQa(prepared.modelId, prepared.apiKey, question, contextText);
+      else if (prepared.provider === 'claude') answer = await claudeReportQa(prepared.modelId, prepared.apiKey, question, contextText);
+      else answer = await geminiReportQa(prepared.modelId, prepared.apiKey, question, contextText);
+    } catch {
+      throw new ServiceUnavailableException('AI model could not answer right now. Please try again.');
+    }
+
+    return this.scoped(userId, async (tx, patientId) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${patientId}))`;
+      const quota = await this.questionQuotaFor(tx, userId, patientId);
+      if (prepared.usedPersonalKey) {
+        if (quota.personalUsedToday >= quota.personalDailyCap) {
+          throw new HttpException('Daily personal AI question limit reached', HttpStatus.TOO_MANY_REQUESTS);
+        }
+      } else if (quota.usedToday >= quota.dailyLimit) {
+        throw new HttpException('Daily AI question limit reached', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      const modelLabel = `${prepared.usedPersonalKey ? 'personal:' : ''}${prepared.provider}:${prepared.modelId}`;
+      const item = await tx.aiQuestion.create({
+        data: {
+          patientId,
+          documentId: documentId ?? null,
+          question,
+          answer,
+          model: modelLabel,
+          usedPersonalKey: prepared.usedPersonalKey,
+        },
+        select: { id: true, documentId: true, question: true, answer: true, model: true, usedPersonalKey: true, createdAt: true },
+      });
+      await patientAudit(tx, userId, item.id, 'medical.ai.question');
+      const nextQuota = await this.questionQuotaFor(tx, userId, patientId);
+      return { item, quota: nextQuota };
     });
   }
 }

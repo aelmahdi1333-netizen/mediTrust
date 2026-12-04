@@ -1,15 +1,98 @@
-import { Body, Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
+import {
+  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get,
+  NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards,
+} from '@nestjs/common';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import {
+  IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength,
+} from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
+import { generateJoinCode, InvitationsMail } from './companies.js';
 import { Db } from './db.js';
-import type { Prisma, SupportKind, SupportStatus } from './generated/prisma/client.js';
+import { encryptModelApiKey } from './model-secrets.js';
+import { createUserNotification } from './v2-helpers.js';
+import { Prisma, type CompanyType, type MembershipRole, type ModelTarget, type OcrProvider, type PlatformRole, type SupportKind, type SupportStatus } from './generated/prisma/client.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
-const accountFields = { id: true, email: true, displayName: true, platformRole: true, disabledAt: true, createdAt: true } as const;
+const lowerEmail = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value;
+const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
+
+const accountSelect = {
+  id: true, subject: true, email: true, displayName: true, platformRole: true, dailyDocumentLimit: true, dailyQuestionLimit: true, disabledAt: true, createdAt: true,
+  memberships: {
+    where: { endedAt: null },
+    select: { id: true, role: true, companyId: true, company: { select: { name: true } } },
+  },
+} as const;
 const requestFields = { id: true, kind: true, message: true, status: true, createdAt: true } as const;
-const platformActions = ['company.requested', 'company.activated', 'company.settings.updated', 'invitation.created',
-  'invitation.revoked', 'invitation.accepted', 'membership.ended', 'platform.account.disabled', 'platform.account.enabled', 'support.status.changed'];
+const modelSelect = {
+  id: true, name: true, target: true, provider: true, modelId: true, endpointUrl: true,
+  apiKeyEncrypted: true, fileSizeBytes: true, sha256: true, enabled: true, isDefault: true, createdAt: true, updatedAt: true,
+} as const;
+const platformActions = [
+  'company.requested', 'company.created', 'company.activated', 'company.settings.updated', 'company.join_code.rotated',
+  'invitation.created', 'invitation.revoked', 'invitation.accepted', 'membership.created', 'membership.ended',
+  'platform.account.created', 'platform.account.disabled', 'platform.account.enabled', 'platform.account.role_changed',
+  'platform.account.limit_changed', 'platform.policy.updated',
+  'platform.model.created', 'platform.model.updated', 'platform.model.deleted', 'support.status.changed',
+  'doctor.document.added', 'doctor.entry.added', 'doctor.clinic_qr.opened',
+  'review.submitted', 'review.call_center.updated', 'review.doctor.responded',
+];
+
+function serializeAccount(row: Prisma.UserGetPayload<{ select: typeof accountSelect }>) {
+  return {
+    id: row.id,
+    email: row.email,
+    displayName: row.displayName,
+    platformRole: row.platformRole,
+    dailyDocumentLimit: row.dailyDocumentLimit,
+    dailyQuestionLimit: row.dailyQuestionLimit,
+    disabledAt: row.disabledAt,
+    createdAt: row.createdAt,
+    pending: row.subject.startsWith('pending:'),
+    memberships: row.memberships.map((m) => ({
+      id: m.id, role: m.role, companyId: m.companyId, companyName: m.company.name,
+    })),
+  };
+}
+
+function serializeModel(row: Prisma.AiModelGetPayload<{ select: typeof modelSelect }>) {
+  const { apiKeyEncrypted, ...rest } = row;
+  return {
+    ...rest,
+    hasApiKey: Boolean(apiKeyEncrypted),
+    fileSizeBytes: row.fileSizeBytes?.toString() ?? null,
+  };
+}
+
+function validateModelEndpoint(target: ModelTarget, provider: OcrProvider | undefined, rawUrl: string | undefined) {
+  if (!rawUrl) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new BadRequestException('Invalid endpoint URL');
+  }
+  if (parsed.username || parsed.password) throw new BadRequestException('Endpoint URL must not contain credentials');
+  if (target === 'SERVER_OCR') {
+    if (provider !== 'local') throw new BadRequestException('Custom endpoint URL is only supported for local Ollama models');
+    const host = parsed.hostname;
+    const ip = isIP(host.replace(/^\[|\]$/g, ''));
+    const privateHost = ['localhost', 'ollama', 'host.docker.internal'].includes(host) ||
+      (ip === 4 && /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host)) ||
+      (ip === 6 && (host === '[::1]' || /^\[f[cd][0-9a-f]{2}:/i.test(host)));
+    if (!privateHost || !['http:', 'https:'].includes(parsed.protocol) || parsed.pathname !== '/api/chat' || parsed.search || parsed.hash) {
+      throw new BadRequestException('Local Ollama URL must be a private host ending in /api/chat');
+    }
+    return parsed.toString();
+  }
+  if (parsed.protocol !== 'https:' && !(process.env.NODE_ENV !== 'production' && parsed.protocol === 'http:' && parsed.hostname === '127.0.0.1')) {
+    throw new BadRequestException('Mobile model URL must use HTTPS');
+  }
+  return parsed.toString();
+}
 
 class ProfileDto {
   @Transform(trim) @IsString() @MinLength(1) @MaxLength(80) @Matches(/^[^\p{C}]+$/u) displayName!: string;
@@ -23,8 +106,70 @@ class AccountStateDto {
   @IsBoolean() disabled!: boolean;
 }
 
+class AccountRoleDto {
+  @IsIn(['USER', 'OPERATOR']) platformRole!: PlatformRole;
+}
+
+class AccountLimitDto {
+  @IsOptional() @IsInt() @Min(0) @Max(1000) dailyDocumentLimit?: number | null;
+  @IsOptional() @IsInt() @Min(0) @Max(1000) dailyQuestionLimit?: number | null;
+}
+
+class PlatformPolicyDto {
+  @IsOptional() @IsInt() @Min(0) @Max(1000) defaultDailyDocumentLimit?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(1000) defaultDailyQuestionLimit?: number;
+}
+
+class CreateAccountDto {
+  @Transform(lowerEmail) @IsEmail() @MaxLength(254) email!: string;
+  @IsOptional() @Transform(trim) @IsString() @MinLength(1) @MaxLength(80) @Matches(/^[^\p{C}]+$/u) displayName?: string;
+  @IsOptional() @IsIn(['USER', 'OPERATOR']) platformRole?: PlatformRole;
+  @IsOptional() @IsInt() @Min(0) @Max(1000) dailyDocumentLimit?: number | null;
+  @IsOptional() @IsInt() @Min(0) @Max(1000) dailyQuestionLimit?: number | null;
+  @IsOptional() @IsUUID('4') companyId?: string;
+  @IsOptional() @IsIn(['MEMBER', 'ADMIN', 'DOCTOR', 'CALL_CENTER']) companyRole?: MembershipRole;
+}
+
+class CreateCompanyDto {
+  @Transform(trim) @IsString() @Length(2, 120) @Matches(/^[^\p{C}]+$/u) name!: string;
+  @IsOptional() @IsIn(['COMPANY', 'HOSPITAL']) type?: CompanyType;
+  @Transform(lowerEmail) @IsEmail() @MaxLength(254) adminEmail!: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(100) @Matches(/^[^\p{C}]*$/u) portalLabel?: string;
+  @IsOptional() @Transform(lowerEmail) @IsEmail() @MaxLength(254) supportEmail?: string;
+  @IsOptional() @IsString() @Matches(/^#[0-9a-f]{6}$/i) accentColor?: string;
+  @IsOptional() @IsIn(['direct', 'manual', 'email']) delivery?: 'direct' | 'manual' | 'email';
+}
+
+class CompanyMemberDto {
+  @Transform(lowerEmail) @IsEmail() @MaxLength(254) email!: string;
+  @IsIn(['MEMBER', 'ADMIN', 'DOCTOR', 'CALL_CENTER']) role!: MembershipRole;
+  @IsOptional() @IsIn(['direct', 'manual', 'email']) delivery?: 'direct' | 'manual' | 'email';
+}
+
+class CreateModelDto {
+  @Transform(trim) @IsString() @Length(1, 120) @Matches(/^[^\p{C}]+$/u) name!: string;
+  @IsIn(['SERVER_OCR', 'MOBILE_GGUF']) target!: ModelTarget;
+  @IsOptional() @IsIn(['local', 'openai', 'claude', 'gemini']) provider?: 'local' | 'openai' | 'claude' | 'gemini';
+  @Transform(trim) @IsString() @Length(1, 200) @Matches(/^[^\p{C}\s]+$/u) modelId!: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(500) endpointUrl?: string;
+  @IsOptional() @Transform(trim) @IsString() @MinLength(8) @MaxLength(500) apiKey?: string;
+  @IsOptional() @Transform(trim) @IsString() @Matches(/^[1-9][0-9]{0,14}$/) fileSizeBytes?: string;
+  @IsOptional() @Transform(trim) @IsString() @Matches(/^[0-9a-f]{64}$/i) sha256?: string;
+  @IsOptional() @IsBoolean() enabled?: boolean;
+  @IsOptional() @IsBoolean() isDefault?: boolean;
+}
+
+class ModelStateDto {
+  @IsOptional() @IsBoolean() enabled?: boolean;
+  @IsOptional() @IsBoolean() isDefault?: boolean;
+}
+
+class ModelKeyDto {
+  @IsOptional() @Transform(trim) @IsString() @MinLength(8) @MaxLength(500) apiKey?: string | null;
+}
+
 class SupportDto {
-  @IsIn(['HELP', 'CORRECTION', 'DELETION']) kind!: SupportKind;
+  @IsIn(['HELP', 'CORRECTION', 'DELETION', 'QUOTA_INCREASE']) kind!: SupportKind;
   @Transform(trim) @IsString() @MinLength(1) @MaxLength(1000) message!: string;
 }
 
@@ -35,7 +180,7 @@ class SupportStateDto {
 @Controller()
 @UseGuards(OidcGuard)
 export class AccountController {
-  constructor(private readonly db: Db, private readonly accounts: Accounts) {}
+  constructor(private readonly db: Db, private readonly accounts: Accounts, private readonly mail: InvitationsMail) {}
 
   private async operator(identity: Identity, recent = false) {
     const actor = await this.accounts.current(identity);
@@ -49,6 +194,19 @@ export class AccountController {
       await tx.$queryRaw`SELECT set_config(${key}, ${value}, true)`;
       return run(tx);
     });
+  }
+
+  private async ensureUserByEmail(tx: Prisma.TransactionClient, email: string, displayName?: string) {
+    const existing = await tx.user.findUnique({ where: { email } });
+    if (existing) {
+      await tx.patientProfile.createMany({ data: [{ userId: existing.id }], skipDuplicates: true });
+      return existing;
+    }
+    const created = await tx.user.create({
+      data: { subject: `pending:${randomUUID()}`, email, displayName: displayName ?? null },
+    });
+    await tx.patientProfile.create({ data: { userId: created.id } });
+    return created;
   }
 
   @Post('me/account')
@@ -78,22 +236,461 @@ export class AccountController {
     await this.operator(identity);
     const literal = query.q?.replace(/[\\%_]/g, '\\$&');
     const search = literal ? { contains: literal, mode: 'insensitive' as const } : undefined;
-    return this.db.user.findMany({ where: search ? { OR: [{ email: search }, { displayName: search }] } : {},
-      select: accountFields, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100 });
+    const rows = await this.db.user.findMany({
+      where: search ? { OR: [{ email: search }, { displayName: search }] } : {},
+      select: accountSelect, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100,
+    });
+    return rows.map(serializeAccount);
+  }
+
+  @Post('operations/accounts')
+  async createAccount(@CurrentIdentity() identity: Identity, @Body() input: CreateAccountDto) {
+    const actor = await this.operator(identity, true);
+    return this.db.$transaction(async (tx) => {
+      if (await tx.user.findUnique({ where: { email: input.email }, select: { id: true } })) {
+        throw new ConflictException('An account with this email already exists');
+      }
+      const user = await tx.user.create({
+        data: {
+          subject: `pending:${randomUUID()}`,
+          email: input.email,
+          displayName: input.displayName ?? null,
+          platformRole: input.platformRole ?? 'USER',
+          dailyDocumentLimit: input.dailyDocumentLimit ?? null,
+          dailyQuestionLimit: input.dailyQuestionLimit ?? null,
+        },
+      });
+      await tx.patientProfile.create({ data: { userId: user.id } });
+      await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: user.id, action: 'platform.account.created' } });
+      if (input.companyId) {
+        const company = await tx.company.findUnique({ where: { id: input.companyId }, select: { id: true, status: true } });
+        if (!company || company.status !== 'ACTIVE') throw new NotFoundException('Active company not found');
+        const membership = await tx.membership.create({
+          data: { companyId: company.id, userId: user.id, role: input.companyRole ?? 'MEMBER' },
+        });
+        await tx.auditEvent.create({
+          data: { actorId: actor.id, companyId: company.id, resourceId: membership.id, action: 'membership.created' },
+        });
+      }
+      return serializeAccount(await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: accountSelect }));
+    });
   }
 
   @Post('operations/accounts/:id/state')
   async state(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() input: AccountStateDto) {
     const actor = await this.operator(identity, true);
+    if (id === actor.id && input.disabled) throw new ConflictException('Cannot suspend your own account');
     return this.db.$transaction(async (tx) => {
       const now = new Date();
-      const changed = await tx.user.updateMany({ where: { id, platformRole: 'USER', disabledAt: input.disabled ? null : { not: null } },
-        data: { disabledAt: input.disabled ? now : null, ...(input.disabled ? { sessionsValidAfter: now } : {}) } });
-      const account = await tx.user.findFirst({ where: { id, platformRole: 'USER' }, select: accountFields });
+      const changed = await tx.user.updateMany({
+        where: { id, disabledAt: input.disabled ? null : { not: null } },
+        data: { disabledAt: input.disabled ? now : null, ...(input.disabled ? { sessionsValidAfter: now } : {}) },
+      });
+      const account = await tx.user.findUnique({ where: { id }, select: accountSelect });
       if (!account) throw new NotFoundException();
-      if (changed.count) await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id,
-        action: input.disabled ? 'platform.account.disabled' : 'platform.account.enabled' } });
-      return account;
+      if (changed.count) {
+        await tx.auditEvent.create({
+          data: { actorId: actor.id, resourceId: id, action: input.disabled ? 'platform.account.disabled' : 'platform.account.enabled' },
+        });
+      }
+      return serializeAccount(account);
+    });
+  }
+
+  @Post('operations/accounts/:id/role')
+  async role(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() input: AccountRoleDto) {
+    const actor = await this.operator(identity, true);
+    if (id === actor.id) throw new ConflictException('Cannot change your own platform role');
+    return this.db.$transaction(async (tx) => {
+      const changed = await tx.user.updateMany({
+        where: { id, platformRole: { not: input.platformRole } },
+        data: { platformRole: input.platformRole },
+      });
+      const account = await tx.user.findUnique({ where: { id }, select: accountSelect });
+      if (!account) throw new NotFoundException();
+      if (changed.count) {
+        await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'platform.account.role_changed' } });
+      }
+      return serializeAccount(account);
+    });
+  }
+
+  @Post('operations/accounts/:id/limit')
+  async limit(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() input: AccountLimitDto) {
+    const actor = await this.operator(identity, true);
+    const data: { dailyDocumentLimit?: number | null; dailyQuestionLimit?: number | null } = {};
+    if (input.dailyDocumentLimit !== undefined) data.dailyDocumentLimit = input.dailyDocumentLimit ?? null;
+    if (input.dailyQuestionLimit !== undefined) data.dailyQuestionLimit = input.dailyQuestionLimit ?? null;
+    return this.db.$transaction(async (tx) => {
+      const existing = await tx.user.findUnique({ where: { id }, select: { id: true } });
+      if (!existing) throw new NotFoundException();
+      const account = Object.keys(data).length
+        ? await tx.user.update({ where: { id }, data, select: accountSelect })
+        : await tx.user.findUniqueOrThrow({ where: { id }, select: accountSelect });
+      if (Object.keys(data).length) {
+        await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'platform.account.limit_changed' } });
+        const parts: string[] = [];
+        if (input.dailyDocumentLimit !== undefined) parts.push(`الحد اليومي للمستندات: ${input.dailyDocumentLimit ?? 'الافتراضي'}`);
+        if (input.dailyQuestionLimit !== undefined) parts.push(`الحد اليومي لأسئلة الذكاء الاصطناعي: ${input.dailyQuestionLimit ?? 'الافتراضي'}`);
+        await createUserNotification(
+          tx,
+          id,
+          'QUOTA_UPDATE',
+          'تم تحديث حصتك اليومية',
+          parts.join(' · ') || 'تم تحديث حدود الاستخدام لحسابك من قِبل الإدارة.',
+        );
+      }
+      return serializeAccount(account);
+    });
+  }
+
+  @Get('operations/policy')
+  async getPolicy(@CurrentIdentity() identity: Identity) {
+    await this.operator(identity);
+    const policy = await this.db.platformPolicy.findUnique({ where: { id: 1 }, select: { defaultDailyDocumentLimit: true, defaultDailyQuestionLimit: true } });
+    return {
+      defaultDailyDocumentLimit: policy?.defaultDailyDocumentLimit ?? 5,
+      defaultDailyQuestionLimit: policy?.defaultDailyQuestionLimit ?? 5,
+    };
+  }
+
+  @Post('operations/policy')
+  async updatePolicy(@CurrentIdentity() identity: Identity, @Body() input: PlatformPolicyDto) {
+    const actor = await this.operator(identity, true);
+    return this.db.$transaction(async (tx) => {
+      const updated = await tx.platformPolicy.upsert({
+        where: { id: 1 },
+        create: {
+          id: 1,
+          defaultDailyDocumentLimit: input.defaultDailyDocumentLimit ?? 5,
+          defaultDailyQuestionLimit: input.defaultDailyQuestionLimit ?? 5,
+        },
+        update: {
+          ...(input.defaultDailyDocumentLimit !== undefined ? { defaultDailyDocumentLimit: input.defaultDailyDocumentLimit } : {}),
+          ...(input.defaultDailyQuestionLimit !== undefined ? { defaultDailyQuestionLimit: input.defaultDailyQuestionLimit } : {}),
+        },
+        select: { defaultDailyDocumentLimit: true, defaultDailyQuestionLimit: true },
+      });
+      await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: actor.id, action: 'platform.policy.updated' } });
+      return updated;
+    });
+  }
+
+  @Get('operations/companies')
+  async companies(@CurrentIdentity() identity: Identity) {
+    await this.operator(identity);
+    const rows = await this.db.company.findMany({
+      select: {
+        id: true, name: true, type: true, status: true, joinCode: true, portalLabel: true, supportEmail: true, accentColor: true,
+        createdAt: true, activatedAt: true,
+        requester: { select: { email: true } },
+        memberships: { where: { endedAt: null }, select: { role: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }],
+      take: 100,
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      type: row.type,
+      status: row.status,
+      joinCode: row.joinCode,
+      portalLabel: row.portalLabel,
+      supportEmail: row.supportEmail,
+      accentColor: row.accentColor,
+      createdAt: row.createdAt,
+      activatedAt: row.activatedAt,
+      requesterEmail: row.requester.email,
+      adminCount: row.memberships.filter((m) => m.role === 'ADMIN').length,
+      doctorCount: row.memberships.filter((m) => m.role === 'DOCTOR').length,
+      callCenterCount: row.memberships.filter((m) => m.role === 'CALL_CENTER').length,
+      memberCount: row.memberships.filter((m) => m.role === 'MEMBER').length,
+    }));
+  }
+
+  @Post('operations/companies')
+  async createCompany(@CurrentIdentity() identity: Identity, @Body() input: CreateCompanyDto) {
+    const actor = await this.operator(identity, true);
+    const delivery = input.delivery ?? 'direct';
+    if (delivery === 'email') this.mail.configuration();
+    const result = await this.db.$transaction(async (tx) => {
+      const now = new Date();
+      const company = await tx.company.create({
+        data: {
+          name: input.name,
+          type: input.type ?? 'COMPANY',
+          status: 'ACTIVE',
+          activatedAt: now,
+          joinCode: generateJoinCode(),
+          requesterId: actor.id,
+          portalLabel: input.portalLabel || null,
+          supportEmail: input.supportEmail || null,
+          accentColor: input.accentColor || null,
+        },
+        select: { id: true, name: true, type: true, status: true, joinCode: true, createdAt: true, activatedAt: true, portalLabel: true, supportEmail: true, accentColor: true },
+      });
+      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: company.id, action: 'company.created' } });
+      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: company.id, action: 'company.activated' } });
+
+      if (delivery === 'direct') {
+        const adminUser = await this.ensureUserByEmail(tx, input.adminEmail);
+        const membership = await tx.membership.create({
+          data: { companyId: company.id, userId: adminUser.id, role: 'ADMIN' },
+          select: { id: true, role: true },
+        });
+        await tx.auditEvent.create({
+          data: { actorId: actor.id, companyId: company.id, resourceId: membership.id, action: 'membership.created' },
+        });
+        return { company, invitation: null as null | { id: string; email: string; token: string; role: MembershipRole; expiresAt: Date } };
+      }
+
+      const token = randomBytes(32).toString('base64url');
+      const invitation = await tx.invitation.create({
+        data: { companyId: company.id, email: input.adminEmail, role: 'ADMIN', tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 86_400_000) },
+        select: { id: true, email: true, role: true, expiresAt: true },
+      });
+      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: invitation.id, action: 'invitation.created' } });
+      return { company, invitation: { ...invitation, token } };
+    });
+
+    if (delivery === 'email' && result.invitation) {
+      await this.mail.send(result.invitation.email, result.invitation.token);
+      return { company: result.company, invitation: { id: result.invitation.id, email: result.invitation.email, role: result.invitation.role, expiresAt: result.invitation.expiresAt } };
+    }
+    return result;
+  }
+
+  @Get('operations/companies/:companyId')
+  async companyDetails(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string) {
+    await this.operator(identity);
+    const company = await this.db.company.findUnique({
+      where: { id: companyId },
+      select: { id: true, name: true, type: true, status: true, joinCode: true, portalLabel: true, supportEmail: true, accentColor: true, createdAt: true, activatedAt: true },
+    });
+    if (!company) throw new NotFoundException();
+    const memberships = await this.db.membership.findMany({
+      where: { companyId },
+      select: { id: true, role: true, joinedAt: true, endedAt: true, user: { select: { id: true, email: true, displayName: true, disabledAt: true } } },
+      orderBy: [{ endedAt: 'asc' }, { joinedAt: 'desc' }],
+      take: 200,
+    });
+    const invitations = await this.db.invitation.findMany({
+      where: { companyId, consumedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true, email: true, role: true, expiresAt: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return { company, memberships, invitations };
+  }
+
+  @Post('operations/companies/:companyId/members')
+  async addCompanyMember(
+    @CurrentIdentity() identity: Identity,
+    @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Body() input: CompanyMemberDto,
+  ) {
+    const actor = await this.operator(identity, true);
+    const delivery = input.delivery ?? 'direct';
+    if (delivery === 'email') this.mail.configuration();
+
+    const result = await this.db.$transaction(async (tx) => {
+      const company = await tx.company.findUnique({ where: { id: companyId }, select: { id: true, status: true } });
+      if (!company || company.status !== 'ACTIVE') throw new NotFoundException('Active company not found');
+
+      if (delivery === 'direct') {
+        const user = await this.ensureUserByEmail(tx, input.email);
+        const duplicateSameRole = await tx.membership.findFirst({
+          where: input.role === 'MEMBER'
+            ? { userId: user.id, role: 'MEMBER', endedAt: null }
+            : { companyId, userId: user.id, role: input.role, endedAt: null },
+          select: { id: true, companyId: true },
+        });
+        if (duplicateSameRole) {
+          throw new ConflictException(
+            input.role === 'MEMBER' && duplicateSameRole.companyId !== companyId
+              ? 'User already has an active member membership in another company'
+              : 'User already has an active membership with this role',
+          );
+        }
+        try {
+          const membership = await tx.membership.create({
+            data: { companyId, userId: user.id, role: input.role },
+            select: { id: true, role: true, joinedAt: true, endedAt: true, user: { select: { id: true, email: true, displayName: true } } },
+          });
+          await tx.auditEvent.create({ data: { actorId: actor.id, companyId, resourceId: membership.id, action: 'membership.created' } });
+          return { membership, invitation: null as null | { id: string; email: string; token: string; role: MembershipRole; expiresAt: Date } };
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+            throw new ConflictException('An active membership already exists');
+          }
+          throw error;
+        }
+      }
+
+      const token = randomBytes(32).toString('base64url');
+      await tx.invitation.updateMany({
+        where: { companyId, email: input.email, role: input.role, consumedAt: null, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      const invitation = await tx.invitation.create({
+        data: { companyId, email: input.email, role: input.role, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 86_400_000) },
+        select: { id: true, email: true, role: true, expiresAt: true },
+      });
+      await tx.auditEvent.create({ data: { actorId: actor.id, companyId, resourceId: invitation.id, action: 'invitation.created' } });
+      return { membership: null, invitation: { ...invitation, token } };
+    });
+
+    if (delivery === 'email' && result.invitation) {
+      await this.mail.send(result.invitation.email, result.invitation.token);
+      return { membership: null, invitation: { id: result.invitation.id, email: result.invitation.email, role: result.invitation.role, expiresAt: result.invitation.expiresAt } };
+    }
+    return result;
+  }
+
+  @Post('operations/companies/:companyId/memberships/:membershipId/end')
+  async endCompanyMember(
+    @CurrentIdentity() identity: Identity,
+    @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Param('membershipId', ParseUUIDPipe) membershipId: string,
+  ) {
+    const actor = await this.operator(identity, true);
+    return this.db.$transaction(async (tx) => {
+      const current = await tx.membership.findFirst({ where: { id: membershipId, companyId } });
+      if (!current) throw new NotFoundException();
+      if (current.endedAt) return current;
+      const ended = await tx.membership.update({ where: { id: membershipId }, data: { endedAt: new Date() } });
+      await tx.auditEvent.create({ data: { actorId: actor.id, companyId, resourceId: membershipId, action: 'membership.ended' } });
+      return ended;
+    });
+  }
+
+  @Post('operations/companies/:companyId/join-code/rotate')
+  async rotateCompanyJoinCode(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string) {
+    const actor = await this.operator(identity, true);
+    return this.db.$transaction(async (tx) => {
+      const existing = await tx.company.findUnique({ where: { id: companyId }, select: { id: true } });
+      if (!existing) throw new NotFoundException();
+      const updated = await tx.company.update({
+        where: { id: companyId },
+        data: { joinCode: generateJoinCode() },
+        select: { id: true, joinCode: true },
+      });
+      await tx.auditEvent.create({ data: { actorId: actor.id, companyId, resourceId: companyId, action: 'company.join_code.rotated' } });
+      return updated;
+    });
+  }
+
+  @Get('operations/models')
+  async listModels(@CurrentIdentity() identity: Identity) {
+    await this.operator(identity);
+    const rows = await this.db.aiModel.findMany({
+      select: modelSelect,
+      orderBy: [{ target: 'asc' }, { isDefault: 'desc' }, { createdAt: 'desc' }],
+      take: 100,
+    });
+    return rows.map(serializeModel);
+  }
+
+  @Post('operations/models')
+  async createModel(@CurrentIdentity() identity: Identity, @Body() input: CreateModelDto) {
+    const actor = await this.operator(identity, true);
+    if (input.target === 'SERVER_OCR' && !input.provider) {
+      throw new BadRequestException('Provider is required for server OCR models');
+    }
+    if (input.target === 'MOBILE_GGUF' && input.provider) {
+      throw new BadRequestException('Provider must be omitted for mobile GGUF models');
+    }
+    if (input.target === 'MOBILE_GGUF' && !/^[A-Za-z0-9._-]+\.gguf$/i.test(input.modelId)) {
+      throw new BadRequestException('Mobile GGUF modelId must be a valid .gguf filename');
+    }
+    const endpointUrl = validateModelEndpoint(input.target, input.provider, input.endpointUrl);
+    const isDefault = input.isDefault ?? false;
+
+    return this.db.$transaction(async (tx) => {
+      if (isDefault) {
+        await tx.aiModel.updateMany({
+          where: { target: input.target, provider: input.target === 'SERVER_OCR' ? input.provider : null, isDefault: true },
+          data: { isDefault: false },
+        });
+      }
+      const created = await tx.aiModel.create({
+        data: {
+          name: input.name,
+          target: input.target,
+          provider: input.target === 'SERVER_OCR' ? input.provider : null,
+          modelId: input.modelId,
+          endpointUrl,
+          apiKeyEncrypted: input.apiKey ? encryptModelApiKey(input.apiKey) : null,
+          fileSizeBytes: input.fileSizeBytes ? BigInt(input.fileSizeBytes) : null,
+          sha256: input.sha256?.toLowerCase() ?? null,
+          enabled: input.enabled ?? true,
+          isDefault,
+        },
+        select: modelSelect,
+      });
+      await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: created.id, action: 'platform.model.created' } });
+      return serializeModel(created);
+    });
+  }
+
+  @Post('operations/models/:id/state')
+  async updateModelState(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: ModelStateDto,
+  ) {
+    const actor = await this.operator(identity, true);
+    return this.db.$transaction(async (tx) => {
+      const existing = await tx.aiModel.findUnique({ where: { id }, select: modelSelect });
+      if (!existing) throw new NotFoundException();
+      if (input.isDefault === true) {
+        await tx.aiModel.updateMany({
+          where: { target: existing.target, provider: existing.provider, isDefault: true, id: { not: id } },
+          data: { isDefault: false },
+        });
+      }
+      const updated = await tx.aiModel.update({
+        where: { id },
+        data: {
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+          ...(input.isDefault !== undefined ? { isDefault: input.isDefault } : {}),
+        },
+        select: modelSelect,
+      });
+      await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'platform.model.updated' } });
+      return serializeModel(updated);
+    });
+  }
+
+  @Post('operations/models/:id/key')
+  async updateModelKey(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: ModelKeyDto,
+  ) {
+    const actor = await this.operator(identity, true);
+    return this.db.$transaction(async (tx) => {
+      const existing = await tx.aiModel.findUnique({ where: { id }, select: { id: true, target: true } });
+      if (!existing) throw new NotFoundException();
+      if (existing.target !== 'SERVER_OCR') throw new BadRequestException('API keys apply to server models only');
+      const updated = await tx.aiModel.update({
+        where: { id },
+        data: { apiKeyEncrypted: input.apiKey ? encryptModelApiKey(input.apiKey) : null },
+        select: modelSelect,
+      });
+      await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'platform.model.updated' } });
+      return serializeModel(updated);
+    });
+  }
+
+  @Post('operations/models/:id/delete')
+  async deleteModel(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
+    const actor = await this.operator(identity, true);
+    return this.db.$transaction(async (tx) => {
+      const deleted = await tx.aiModel.deleteMany({ where: { id } });
+      if (!deleted.count) throw new NotFoundException();
+      await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'platform.model.deleted' } });
+      return { deleted: true };
     });
   }
 
@@ -101,7 +698,10 @@ export class AccountController {
   async queue(@CurrentIdentity() identity: Identity) {
     await this.operator(identity);
     return this.supportScope('medical.support_operator', 'yes', (tx) => tx.supportRequest.findMany({
-      select: { ...requestFields, user: { select: { email: true } } },
+      select: {
+        ...requestFields,
+        user: { select: { id: true, email: true, displayName: true, dailyQuestionLimit: true, dailyDocumentLimit: true } },
+      },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }], take: 100,
     }));
   }

@@ -295,25 +295,25 @@ button.portal-stat:hover {
   width: 38px;
   height: 38px;
   border-radius: 11px;
-  color: #12584a;
-  background: #def4e9;
+  color: #163569;
+  background: #e2ecfb;
 }
 .stat-icon {
   grid-row: 1 / 3;
   font-size: 1.1rem;
 }
 .stat-icon.blue {
-  color: #254c79;
-  background: #e3edf9;
+  color: #1e427d;
+  background: #dce9fc;
 }
 .stat-icon.amber,
 .row-symbol.amber {
-  color: #704a15;
-  background: #faecd4;
+  color: #163569;
+  background: #d8e6fb;
 }
 .stat-icon.rose {
-  color: #853e53;
-  background: #fae6ed;
+  color: #102a55;
+  background: #d2e2f9;
 }
 .stat-label {
   font-size: 0.9rem;
@@ -370,9 +370,9 @@ button.portal-stat:hover {
 }
 .segmented button:hover,
 .segmented button.is-active {
-  color: #105844;
-  border-color: #a7d5c6;
-  background: #def3ea;
+  color: #163569;
+  border-color: #9ebce9;
+  background: #e2ecfb;
 }
 .filter-form {
   display: grid;
@@ -382,8 +382,8 @@ button.portal-stat:hover {
   margin-bottom: 0.6rem;
 }
 .portal-workspace .badge-warn {
-  color: #704a15;
-  background: #faecd4;
+  color: #163569;
+  background: #dce8fb;
 }
 .activity-list {
   display: grid;
@@ -423,7 +423,7 @@ button.portal-stat:hover {
 
 .portal-landing {
   min-height: 100vh;
-  color: #201e1c;
+  color: #102632;
   background: #fff;
 }
 .landing-header,
@@ -447,11 +447,11 @@ button.portal-stat:hover {
 }
 .landing-header nav a,
 .landing-footer > a:last-child {
-  color: #514b46;
+  color: #364d66;
 }
 .portal-landing .brand-mark {
-  color: #a33c16;
-  background: #f9eae2;
+  color: #163569;
+  background: #e2ecfb;
 }
 .landing-intro {
   display: grid;
@@ -465,7 +465,7 @@ button.portal-stat:hover {
   letter-spacing: -0.04em;
 }
 .landing-intro p {
-  color: #514b46;
+  color: #415972;
   font-size: clamp(1.04rem, 2vw, 1.24rem);
   margin: 1rem 0 1.4rem;
   max-width: 34rem;
@@ -477,24 +477,24 @@ button.portal-stat:hover {
 }
 .portal-landing a.landing-primary {
   color: #fff;
-  background: #aa411a;
+  background: #163569;
 }
 .portal-landing a.landing-primary:hover {
-  background: #8b3010;
+  background: #102a55;
 }
 .portal-landing a.landing-login {
   padding: 0.55rem 0.9rem;
-  color: #26221f;
-  background: #f1efed;
+  color: #163569;
+  background: #e8f0fc;
 }
 .portal-landing a.landing-login:hover {
-  background: #e7e2dd;
+  background: #d7e5fa;
 }
 .landing-index {
   padding: 1.15rem;
-  border: 1px solid #e6e0d9;
+  border: 1px solid #d6e1ee;
   border-radius: 22px;
-  background: #faf8f6;
+  background: #f4f7fc;
 }
 .landing-index-heading {
   display: flex;
@@ -504,43 +504,43 @@ button.portal-stat:hover {
   font-weight: 750;
 }
 .landing-index-heading span {
-  color: #ab4118;
+  color: #163569;
 }
 .landing-index a {
   display: flex;
   align-items: center;
   gap: 0.65rem;
   padding: 0.7rem 0.35rem;
-  border-top: 1px solid #e9e3de;
+  border-top: 1px solid #dce6f2;
 }
 .landing-index a:hover {
-  color: #963513;
+  color: #163569;
 }
 .landing-index small {
   display: block;
-  color: #625a52;
+  color: #4c6278;
 }
 .landing-icon {
   display: grid;
   place-items: center;
   width: 34px;
   height: 34px;
-  border: 1px solid #ebe3dc;
+  border: 1px solid #d6e1ee;
   border-radius: 9px;
-  color: #8f381c;
+  color: #163569;
   background: #fff;
 }
 .landing-detail {
   display: grid;
   gap: 1.5rem;
   padding: 2.25rem 0;
-  border-top: 1px solid #e6e0d9;
+  border-top: 1px solid #dce6f2;
 }
 .landing-detail h2 {
   font-size: clamp(1.6rem, 3vw, 2.1rem);
 }
 .landing-detail p {
-  color: #514b46;
+  color: #415972;
   margin-top: 0.35rem;
 }
 .landing-feature-grid {
@@ -550,7 +550,7 @@ button.portal-stat:hover {
 }
 .landing-feature-grid article {
   padding: 1rem;
-  border: 1px solid #e6e0d9;
+  border: 1px solid #d6e1ee;
   border-radius: 12px;
 }
 .landing-company {
@@ -558,102 +558,102 @@ button.portal-stat:hover {
   align-items: center;
 }
 .landing-footer {
-  border-top: 1px solid #e6e0d9;
+  border-top: 1px solid #dce6f2;
 }
 
 .portal-frame {
-  --dash-base: #f7f6f4;
-  --dash-ink: #23211e;
-  --dash-muted: #625a52;
-  --dash-border: #e7e1dc;
+  --dash-base: #f4f7fc;
+  --dash-ink: #102632;
+  --dash-muted: #4c6278;
+  --dash-border: #d6e1ee;
 }
 .portal-sidebar {
-  color: #292420;
+  color: #102632;
   border-inline-end: 1px solid var(--dash-border);
   background: #fff;
 }
 .portal-sidebar-foot,
 .portal-space {
-  border-color: #e7e1dc;
+  border-color: #d6e1ee;
 }
 .portal-brand small,
 .portal-space small,
 .portal-sidebar-foot small {
-  color: #625a52;
+  color: #4c6278;
 }
 .portal-mark,
 .portal-avatar {
-  color: #963513;
-  background: #f9eae2;
+  color: #163569;
+  background: #e2ecfb;
 }
 .portal-space {
-  background: #faf8f6;
+  background: #f4f7fc;
 }
 .portal-space-dot {
-  background: #ac4119;
-  box-shadow: 0 0 0 3px #faeee8;
+  background: #163569;
+  box-shadow: 0 0 0 3px #dce8fb;
 }
 .portal-sidebar-foot button,
 .portal-nav button {
-  color: #514b46;
+  color: #364d66;
 }
 .portal-nav button:hover {
-  background: #f5f1ee;
+  background: #edf3fb;
 }
 .portal-nav button[aria-current="page"] {
-  color: #8c3010;
-  background: #f9eae2;
+  color: #163569;
+  background: #e2ecfb;
 }
 .portal-nav-count {
-  color: #8c3010;
-  background: #f6ddd1;
+  color: #163569;
+  background: #d2e2f9;
 }
 .portal-hero {
-  color: #24211e;
-  border: 1px solid #e8dfd7;
-  background: #fffaf5;
+  color: #102632;
+  border: 1px solid #d6e1ee;
+  background: #f4f8ff;
 }
 .hero-kicker {
-  color: #a6431b;
+  color: #163569;
 }
 .portal-hero p {
-  color: #514b46;
+  color: #415972;
 }
 .portal-hero button,
 .portal-topbar button:not(.search-shortcut) {
   border-radius: 999px;
   color: #fff;
-  background: #aa411a;
+  background: #163569;
 }
 .portal-hero button:hover,
 .portal-topbar button:not(.search-shortcut):hover {
-  background: #8b3010;
+  background: #102a55;
 }
 .portal-hero .hero-secondary {
-  color: #463b34;
-  border-color: #e7d8cb;
+  color: #163569;
+  border-color: #c5d7f0;
   background: #fff;
 }
 .portal-hero .hero-secondary:hover {
-  background: #f5eee8;
+  background: #edf3fb;
 }
 .hero-decoration {
-  color: #aa411a;
-  border-color: #e9c7b4;
-  background: #fbe7dc;
+  color: #163569;
+  border-color: #bfd4f4;
+  background: #e2ecfb;
   box-shadow:
-    0 0 0 25px #f5d9cb60,
-    0 0 0 52px #f7e4d955;
+    0 0 0 25px #cfe0fa60,
+    0 0 0 52px #e2ecfb55;
 }
 .portal-topbar .search-shortcut {
-  color: #514b46;
-  border-color: #e7e1dc;
+  color: #364d66;
+  border-color: #d6e1ee;
   border-radius: 999px;
-  background: #f8f6f3;
+  background: #f4f7fc;
   font-weight: 500;
 }
 .search-shortcut kbd {
-  color: #756a60;
+  color: #4c6278;
   font-size: 0.82rem;
 }
 

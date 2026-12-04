@@ -3,20 +3,22 @@ import { createReadStream } from 'node:fs';
 import { link, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { addAbortSignal, Readable } from 'node:stream';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { BadRequestException } from '@nestjs/common';
 import sharp from 'sharp';
 import { readBoundedBytes } from './bounded-body.js';
 import { required } from './db.js';
 
 export const maxImageBytes = 6 * 1024 * 1024;
+export const maxDocumentBytes = 10 * 1024 * 1024;
 const maxInputPixels = 12_000_000;
 const maxStoredImageBytes = 12 * 1024 * 1024;
 const imageSignatures = {
   jpeg: Buffer.from([0xff, 0xd8, 0xff]),
   png: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
 };
-const keyPattern = /^[a-f0-9-]{36}\/(?:PRESCRIPTION|LAB_REPORT)\/[a-f0-9]{64}\.jpg$/;
+const pdfSignature = Buffer.from('%PDF-');
+const keyPattern = /^[a-f0-9-]{36}\/(?:PRESCRIPTION|LAB_REPORT)\/[a-f0-9]{64}\.(?:jpg|pdf)$/;
 
 export function sha256(input: string | Buffer): string {
   return createHash('sha256').update(input).digest('hex');
@@ -46,6 +48,24 @@ export async function safeImage(bytes: unknown, contentType: unknown) {
   }
 }
 
+export async function safeDocument(bytes: unknown, contentType: unknown): Promise<{
+  bytes: Buffer;
+  mimeType: 'image/jpeg' | 'application/pdf';
+  ext: 'jpg' | 'pdf';
+}> {
+  if (typeof contentType === 'string' && contentType.split(';', 1)[0].trim().toLowerCase() === 'application/pdf') {
+    if (!Buffer.isBuffer(bytes) || bytes.byteLength < 8 || bytes.byteLength > maxDocumentBytes) {
+      throw new BadRequestException('Select a PDF file up to 10 MB');
+    }
+    if (!bytes.subarray(0, pdfSignature.length).equals(pdfSignature)) {
+      throw new BadRequestException('PDF file could not be verified');
+    }
+    return { bytes, mimeType: 'application/pdf', ext: 'pdf' };
+  }
+  const normalized = await safeImage(bytes, contentType);
+  return { bytes: normalized, mimeType: 'image/jpeg', ext: 'jpg' };
+}
+
 export class PrivateImages {
   private readonly bucket = process.env.PRIVATE_S3_BUCKET;
   private readonly client = this.bucket ? new S3Client({ region: required('AWS_REGION') }) : undefined;
@@ -60,7 +80,7 @@ export class PrivateImages {
     if (this.client) {
       try {
         await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: bytes,
-          ContentType: 'image/jpeg', IfNoneMatch: '*', ServerSideEncryption: 'aws:kms', SSEKMSKeyId: required('PRIVATE_S3_KMS_KEY') }),
+          ContentType: key.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg', IfNoneMatch: '*', ServerSideEncryption: 'aws:kms', SSEKMSKeyId: required('PRIVATE_S3_KMS_KEY') }),
         { abortSignal: AbortSignal.timeout(30_000) });
       } catch (error) {
         if (!(error && typeof error === 'object' && 'name' in error && error.name === 'PreconditionFailed')) throw error;
@@ -95,5 +115,17 @@ export class PrivateImages {
     const data = await readBoundedBytes(byteStream, maxStoredImageBytes, 'Stored image exceeds size limit');
     if (sha256(data) !== digest) throw new Error('Image integrity check failed');
     return data;
+  }
+
+  async remove(key: string) {
+    if (!keyPattern.test(key)) return;
+    if (this.client) {
+      await this.client.send(
+        new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+        { abortSignal: AbortSignal.timeout(15_000) },
+      ).catch(() => undefined);
+      return;
+    }
+    await unlink(resolve(this.root, key)).catch(() => undefined);
   }
 }
