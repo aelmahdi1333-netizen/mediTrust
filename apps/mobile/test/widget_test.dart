@@ -297,7 +297,41 @@ void main() {
     expect(find.text('طلب زيادة أسئلة الذكاء الاصطناعي · مفتوح'), findsOneWidget);
   });
 
-  testWidgets('admin panel surfaces 403 MFA RequestError cleanly', (tester) async {
+  testWidgets('admin panel surfaces 403 MFA RequestError cleanly and retries after reauth', (tester) async {
+    var authed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: AdminPanel(
+            currentUserId: 'op-1',
+            onReauthMfa: () async {
+              authed = true;
+            },
+            request: (path, {body}) async {
+              if (!authed) throw const RequestError(403, 'MFA required');
+              if (path == '/operations/policy') {
+                return {'defaultDailyDocumentLimit': 5, 'defaultDailyQuestionLimit': 5};
+              }
+              return [];
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('يتطلب تنفيذ هذه العملية إعادة التحقق بخطوتين (MFA).'), findsOneWidget);
+    expect(find.text('تأكيد جلسة الأدمن (MFA) وإكمال العملية'), findsOneWidget);
+    await tester.tap(find.text('تأكيد جلسة الأدمن (MFA) وإكمال العملية'));
+    await tester.pumpAndSettle();
+    expect(find.text('يتطلب تنفيذ هذه العملية إعادة التحقق بخطوتين (MFA).'), findsNothing);
+  });
+
+  testWidgets('admin panel adds a new server AI model cleanly with default modelId', (tester) async {
+    final models = <Map<String, dynamic>>[
+      {'id': 'm1', 'name': 'Gemini Flash', 'target': 'SERVER_OCR', 'provider': 'gemini', 'modelId': 'gemini-3.5-flash', 'enabled': true, 'isDefault': true, 'hasApiKey': true},
+    ];
+    Map<String, dynamic>? postedBody;
     await tester.pumpWidget(
       MaterialApp(
         home: Directionality(
@@ -306,14 +340,44 @@ void main() {
             currentUserId: 'op-1',
             onReauthMfa: () async {},
             request: (path, {body}) async {
-              throw const RequestError(403, 'MFA required');
+              if (path == '/operations/models' && body != null) {
+                postedBody = Map<String, dynamic>.from(body as Map);
+                models.insert(0, {
+                  'id': 'm2',
+                  'name': postedBody!['name'],
+                  'target': postedBody!['target'],
+                  'provider': postedBody!['provider'],
+                  'modelId': postedBody!['modelId'],
+                  'enabled': true,
+                  'isDefault': postedBody!['isDefault'] == true,
+                  'hasApiKey': postedBody!.containsKey('apiKey'),
+                });
+                return models.first;
+              }
+              if (path == '/operations/models') return List<dynamic>.from(models);
+              if (path == '/operations/policy') {
+                return {'defaultDailyDocumentLimit': 5, 'defaultDailyQuestionLimit': 5};
+              }
+              return [];
             },
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('يتطلب تنفيذ هذه العملية إعادة التحقق بخطوتين (MFA).'), findsOneWidget);
+    await tester.tap(find.text('الموديلز'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('إضافة موديل'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'Gemini Pro');
+    await tester.enterText(find.byType(TextField).at(2), 'AIzaTestKey123456');
+    await tester.tap(find.text('إضافة'));
+    await tester.pumpAndSettle();
+    expect(postedBody?['name'], 'Gemini Pro');
+    expect(postedBody?['modelId'], 'gemini-3.5-flash');
+    expect(postedBody?['apiKey'], 'AIzaTestKey123456');
+    expect(postedBody?.containsKey('endpointUrl'), isFalse);
+    expect(find.text('Gemini Pro'), findsOneWidget);
   });
 
   testWidgets('doctor panel searches patients and submits manual entry', (tester) async {

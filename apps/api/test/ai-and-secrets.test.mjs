@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { isGoogleEmail } from '../../../dist/app.js';
+import { AccountController } from '../../../dist/account.controller.js';
 import { generateJoinCode, validateCompanyCode } from '../../../dist/companies.js';
 import { encryptModelApiKey, decryptModelApiKey } from '../../../dist/model-secrets.js';
 import { claudeExtraction, claudeReportQa, geminiExtraction, geminiReportQa, openAiReportQa } from '../../../dist/ocr-adapters.js';
@@ -199,4 +200,77 @@ test('isGoogleEmail enforces Google/Gmail domains for self-registered users', ()
   assert.equal(isGoogleEmail('User.Name@GOOGLEMAIL.COM '), true);
   assert.equal(isGoogleEmail('person@yahoo.com'), false);
   assert.equal(isGoogleEmail('fake@notgmail.com'), false);
+});
+
+test('AccountController.createModel normalizes fields, encrypts API keys, and resets cross-provider default', async (context) => {
+  const prev = process.env.AI_MODEL_KEY;
+  process.env.AI_MODEL_KEY = 'unit-test-secret-key-32-bytes-long!!';
+  context.after(() => {
+    if (prev === undefined) delete process.env.AI_MODEL_KEY;
+    else process.env.AI_MODEL_KEY = prev;
+  });
+
+  let clearedDefaultWhere = null;
+  let lastCreatedData = null;
+  const tx = {
+    aiModel: {
+      updateMany: async ({ where }) => {
+        clearedDefaultWhere = where;
+        return { count: 1 };
+      },
+      create: async ({ data }) => {
+        lastCreatedData = data;
+        return {
+          id: '41414141-4141-4141-8141-414141414141',
+          ...data,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+      },
+    },
+    auditEvent: {
+      create: async () => ({ id: 'audit-1' }),
+    },
+  };
+  const fakeDb = { $transaction: async (fn) => fn(tx) };
+  const fakeAccounts = {
+    current: async () => ({ id: 'op-1', platformRole: 'OPERATOR', email: 'admin@email.com' }),
+  };
+  const controller = new AccountController(fakeDb, fakeAccounts, {});
+  const identity = {
+    subject: 'op-sub',
+    email: 'admin@email.com',
+    name: 'Admin',
+    mfa: true,
+    authTime: Math.floor(Date.now() / 1000) - 30,
+    issuedAt: Math.floor(Date.now() / 1000) - 30,
+  };
+
+  // Cloud SERVER_OCR with isDefault=true must clear default across ALL SERVER_OCR models (not just same provider)
+  // and ignore stray endpointUrl cleanly.
+  const createdCloud = await controller.createModel(identity, {
+    name: 'ChatGPT 4.1 Mini',
+    target: 'SERVER_OCR',
+    provider: 'openai',
+    modelId: 'gpt-4.1-mini',
+    apiKey: 'sk-test-1234567890',
+    endpointUrl: 'https://ignored.example.com',
+    isDefault: true,
+  });
+  assert.deepEqual(clearedDefaultWhere, { target: 'SERVER_OCR', isDefault: true });
+  assert.equal(createdCloud.hasApiKey, true);
+  assert.equal(createdCloud.endpointUrl, null);
+  assert.equal(decryptModelApiKey(lastCreatedData.apiKeyEncrypted), 'sk-test-1234567890');
+
+  // MOBILE_GGUF auto-appends .gguf and ignores stray apiKey/provider
+  const createdMobile = await controller.createModel(identity, {
+    name: 'Qwen 1.7B',
+    target: 'MOBILE_GGUF',
+    provider: 'gemini',
+    modelId: 'qwen3-1.7b-q4',
+    apiKey: 'sk-should-be-ignored',
+  });
+  assert.equal(createdMobile.modelId, 'qwen3-1.7b-q4.gguf');
+  assert.equal(createdMobile.provider, null);
+  assert.equal(createdMobile.hasApiKey, false);
 });

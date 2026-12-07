@@ -16,6 +16,11 @@ import { createUserNotification } from './v2-helpers.js';
 import { Prisma, type CompanyType, type MembershipRole, type ModelTarget, type OcrProvider, type PlatformRole, type SupportKind, type SupportStatus } from './generated/prisma/client.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
+const emptyToUndefined = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed.length ? trimmed : undefined;
+};
 const lowerEmail = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value;
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -155,12 +160,12 @@ class CompanyMemberDto {
 class CreateModelDto {
   @Transform(trim) @IsString() @Length(1, 120) @Matches(/^[^\p{C}]+$/u) name!: string;
   @IsIn(['SERVER_OCR', 'MOBILE_GGUF']) target!: ModelTarget;
-  @IsOptional() @IsIn(['local', 'openai', 'claude', 'gemini']) provider?: 'local' | 'openai' | 'claude' | 'gemini';
-  @Transform(trim) @IsString() @Length(1, 200) @Matches(/^[^\p{C}\s]+$/u) modelId!: string;
-  @IsOptional() @Transform(trim) @IsString() @MaxLength(500) endpointUrl?: string;
-  @IsOptional() @Transform(trim) @IsString() @MinLength(8) @MaxLength(500) apiKey?: string;
-  @IsOptional() @Transform(trim) @IsString() @Matches(/^[1-9][0-9]{0,14}$/) fileSizeBytes?: string;
-  @IsOptional() @Transform(trim) @IsString() @Matches(/^[0-9a-f]{64}$/i) sha256?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsIn(['local', 'openai', 'claude', 'gemini']) provider?: 'local' | 'openai' | 'claude' | 'gemini';
+  @Transform(trim) @IsString() @Length(1, 200) @Matches(/^[^\p{C}\s]+$/u, { message: 'Model ID must not contain spaces' }) modelId!: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(500) endpointUrl?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MinLength(8, { message: 'API key must be at least 8 characters' }) @MaxLength(500) apiKey?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @Matches(/^[1-9][0-9]{0,14}$/) fileSizeBytes?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @Matches(/^[0-9a-f]{64}$/i) sha256?: string;
   @IsOptional() @IsBoolean() enabled?: boolean;
   @IsOptional() @IsBoolean() isDefault?: boolean;
 }
@@ -171,7 +176,12 @@ class ModelStateDto {
 }
 
 class ModelKeyDto {
-  @IsOptional() @Transform(trim) @IsString() @MinLength(8) @MaxLength(500) apiKey?: string | null;
+  @IsOptional() @Transform(({ value }) => {
+    if (value === null || value === undefined) return null;
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed.length ? trimmed : null;
+  }) @IsString() @MinLength(8, { message: 'API key must be at least 8 characters' }) @MaxLength(500) apiKey?: string | null;
 }
 
 class SupportDto {
@@ -664,19 +674,27 @@ export class AccountController {
     if (input.target === 'SERVER_OCR' && !input.provider) {
       throw new BadRequestException('Provider is required for server OCR models');
     }
-    if (input.target === 'MOBILE_GGUF' && input.provider) {
-      throw new BadRequestException('Provider must be omitted for mobile GGUF models');
+    const provider = input.target === 'SERVER_OCR' ? input.provider! : null;
+    let normalizedModelId = input.modelId.trim();
+    if (input.target === 'MOBILE_GGUF') {
+      if (!normalizedModelId.toLowerCase().endsWith('.gguf')) {
+        normalizedModelId = `${normalizedModelId}.gguf`;
+      }
+      if (!/^[A-Za-z0-9._-]+\.gguf$/i.test(normalizedModelId)) {
+        throw new BadRequestException('Mobile GGUF modelId must be a valid .gguf filename');
+      }
     }
-    if (input.target === 'MOBILE_GGUF' && !/^[A-Za-z0-9._-]+\.gguf$/i.test(input.modelId)) {
-      throw new BadRequestException('Mobile GGUF modelId must be a valid .gguf filename');
-    }
-    const endpointUrl = validateModelEndpoint(input.target, input.provider, input.endpointUrl);
+    const rawEndpoint =
+      input.target === 'MOBILE_GGUF' || provider === 'local' ? input.endpointUrl : undefined;
+    const endpointUrl = validateModelEndpoint(input.target, provider ?? undefined, rawEndpoint);
+    const rawApiKey =
+      input.target === 'SERVER_OCR' && provider !== 'local' ? input.apiKey : undefined;
     const isDefault = input.isDefault ?? false;
 
     return this.db.$transaction(async (tx) => {
       if (isDefault) {
         await tx.aiModel.updateMany({
-          where: { target: input.target, provider: input.target === 'SERVER_OCR' ? input.provider : null, isDefault: true },
+          where: { target: input.target, isDefault: true },
           data: { isDefault: false },
         });
       }
@@ -684,12 +702,12 @@ export class AccountController {
         data: {
           name: input.name,
           target: input.target,
-          provider: input.target === 'SERVER_OCR' ? input.provider : null,
-          modelId: input.modelId,
+          provider,
+          modelId: normalizedModelId,
           endpointUrl,
-          apiKeyEncrypted: input.apiKey ? encryptModelApiKey(input.apiKey) : null,
-          fileSizeBytes: input.fileSizeBytes ? BigInt(input.fileSizeBytes) : null,
-          sha256: input.sha256?.toLowerCase() ?? null,
+          apiKeyEncrypted: rawApiKey ? encryptModelApiKey(rawApiKey) : null,
+          fileSizeBytes: input.target === 'MOBILE_GGUF' && input.fileSizeBytes ? BigInt(input.fileSizeBytes) : null,
+          sha256: input.target === 'MOBILE_GGUF' ? (input.sha256?.toLowerCase() ?? null) : null,
           enabled: input.enabled ?? true,
           isDefault,
         },
@@ -712,7 +730,7 @@ export class AccountController {
       if (!existing) throw new NotFoundException();
       if (input.isDefault === true) {
         await tx.aiModel.updateMany({
-          where: { target: existing.target, provider: existing.provider, isDefault: true, id: { not: id } },
+          where: { target: existing.target, isDefault: true, id: { not: id } },
           data: { isDefault: false },
         });
       }

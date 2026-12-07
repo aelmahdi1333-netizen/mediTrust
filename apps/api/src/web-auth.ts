@@ -214,9 +214,17 @@ export class BrowserAuth {
       url.searchParams.set('acr_values', required('OIDC_MFA_ACR'));
       url.searchParams.set('max_age', '0');
     }
-    const timeline = workspace === 'individual' && stepUp && request.query.page === 'timeline';
-    const page = intent === 'password' ? 'account' : request.query.page === 'support' ? 'support'
-      : request.query.page === 'account' ? 'account' : timeline ? 'timeline' : undefined;
+    const allowedReturnPages = [
+      'account', 'support', 'timeline', 'emergency',
+      'platform-models', 'platform-accounts', 'platform-companies', 'platform-support', 'platform-analytics',
+    ];
+    const requestedPage = typeof request.query.page === 'string' ? request.query.page : '';
+    const timeline = workspace === 'individual' && stepUp && requestedPage === 'timeline';
+    const page = intent === 'password'
+      ? 'account'
+      : allowedReturnPages.includes(requestedPage)
+        ? requestedPage
+        : undefined;
     const lifetime = intent === 'register' || intent === 'recover' ? registrationLifetime : loginLifetime;
     const expiresAt = Date.now() + lifetime * 1000;
     response.setHeader('Set-Cookie', cookieHeader(transaction, seal(JSON.stringify({ state, verifier, workspace, page, timeline, expiresAt }), transaction), lifetime));
@@ -247,7 +255,11 @@ export class BrowserAuth {
         setCookies.push(cookieHeader(refreshCookie, seal(result.refresh_token, refreshCookie), refreshLifetime));
       }
       response.setHeader('Set-Cookie', setCookies);
-      const next = ['account', 'support', 'timeline'].includes(page) ? page : timeline === true ? 'timeline' : '';
+      const allowedReturnPages = [
+        'account', 'support', 'timeline', 'emergency',
+        'platform-models', 'platform-accounts', 'platform-companies', 'platform-support', 'platform-analytics',
+      ];
+      const next = allowedReturnPages.includes(page) ? page : timeline === true ? 'timeline' : '';
       response.redirect(`/?workspace=${workspace}${next ? `&page=${next}` : ''}`);
     } catch {
       if (acceptsSignInPage(request)) return response.redirect('/login?error=callback');

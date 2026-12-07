@@ -78,6 +78,36 @@ async function tryRefreshSession() {
   return refreshInFlight;
 }
 
+function translateApiMessage(raw, status) {
+  const joined = Array.isArray(raw) ? raw.join(" · ") : String(raw || "");
+  if (!joined) return "تعذّر إتمام الطلب";
+  if (/recent mfa required|mfa required/i.test(joined) || (status === 403 && /^forbidden$/i.test(joined))) {
+    return "تحتاج هذه العملية إعادة التحقق من جلسة الأدمن (MFA). اضغط زر إعادة التحقق بالأسفل.";
+  }
+  if (/api key must be at least 8|apiKey must be longer/i.test(joined)) {
+    return "مفتاح الـ API قصير جدًا (يجب أن يكون 8 أحرف على الأقل).";
+  }
+  if (/model id must not contain spaces|modelId must match/i.test(joined)) {
+    return "معرّف الموديل (Model ID) لا يجب أن يحتوي على مسافات (مثال: gemini-3.5-flash أو gpt-4.1-mini).";
+  }
+  if (/valid \.gguf filename/i.test(joined)) {
+    return "اسم ملف الموبايل يجب أن يكون اسم ملف صالح ينتهي بـ .gguf (حروف إنجليزية وأرقام فقط).";
+  }
+  if (/private host ending in \/api\/chat/i.test(joined)) {
+    return "رابط Ollama المحلي يجب أن يكون عنوانًا داخليًا ينتهي بـ /api/chat (مثل http://ollama:11434/api/chat).";
+  }
+  if (/mobile model url must use https/i.test(joined)) {
+    return "رابط تنزيل موديل الموبايل يجب أن يبدأ بـ https://.";
+  }
+  if (/custom endpoint url is only supported/i.test(joined)) {
+    return "الرابط المخصص متاح فقط لموديلات Ollama المحلية أو ملفات الموبايل GGUF.";
+  }
+  if (/invalid endpoint url/i.test(joined)) {
+    return "صيغة الرابط غير صالحة. تأكد أنه يبدأ بـ https:// أو http://.";
+  }
+  return joined;
+}
+
 async function api(
   path,
   {
@@ -103,12 +133,20 @@ async function api(
       return api(path, { body, type, method, _retried: true });
     }
   }
-  const result = await response.json();
+  let result = {};
+  try {
+    result = await response.json();
+  } catch {
+    result = {};
+  }
   if (!response.ok)
-    throw Object.assign(new Error(result.message || "تعذّر إتمام الطلب"), {
-      status: response.status,
-      code: result.error,
-    });
+    throw Object.assign(
+      new Error(translateApiMessage(result.message, response.status)),
+      {
+        status: response.status,
+        code: result.error,
+      },
+    );
   return result;
 }
 
@@ -125,14 +163,21 @@ function Brand() {
 function Empty({ children }) {
   return <p className="empty">{children}</p>;
 }
-function ErrorText({ error }) {
+function ErrorText({ error, mfaUrl }) {
   return (
     error && (
-      <p className="error" role="alert">
-        {error.status === 401
-          ? "انتهت الجلسة. سجّل دخولك مرة أخرى."
-          : error.message}
-      </p>
+      <div className="error" role="alert" style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
+        <span>
+          {error.status === 401
+            ? "انتهت الجلسة. سجّل دخولك مرة أخرى."
+            : error.message}
+        </span>
+        {error.status === 403 && mfaUrl && (
+          <a className="button secondary" href={mfaUrl}>
+            إعادة التحقق (MFA) الآن
+          </a>
+        )}
+      </div>
     )
   );
 }
@@ -1394,7 +1439,10 @@ function Company({
           </select>
         </label>
       </div>
-      <ErrorText error={error} />
+      <ErrorText
+        error={error}
+        mfaUrl={error?.status === 403 ? "/v1/auth/login?mode=company&stepup=1" : null}
+      />
       {!scoped ? (
         !error && (
           <section className="panel">
@@ -2683,7 +2731,14 @@ function Portal() {
           .catch(setError)
       }
     >
-      <ErrorText error={error} />
+      <ErrorText
+        error={error}
+        mfaUrl={
+          error?.status === 403
+            ? `/v1/auth/login?mode=${mode}&stepup=1&page=${page}`
+            : null
+        }
+      />
       <p className="notice" role="status">
         {saving ? "جاري الحفظ…" : note}
       </p>

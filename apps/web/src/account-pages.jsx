@@ -335,75 +335,172 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
 
 const modelTargets = { SERVER_OCR: 'موديل قراءة مستندات (خادم)', MOBILE_GGUF: 'موديل محلي للموبايل (GGUF)' };
 const ocrProviders = { local: 'Ollama محلي', openai: 'ChatGPT (OpenAI)', claude: 'Claude (Anthropic)', gemini: 'Google Gemini' };
+const defaultModelIdByChoice = {
+  gemini: 'gemini-3.5-flash',
+  openai: 'gpt-4.1-mini',
+  claude: 'claude-sonnet-4-5',
+  local: 'qwen2.5vl:7b',
+  MOBILE_GGUF: 'qwen3-1.7b-q4.gguf',
+};
 
 export function PlatformModels({ api, run, saving }) {
   const [rows, setRows, error] = useRows(api, '/operations/models');
+  const [name, setName] = useState('');
   const [target, setTarget] = useState('SERVER_OCR');
   const [provider, setProvider] = useState('gemini');
+  const [modelId, setModelId] = useState(defaultModelIdByChoice.gemini);
+  const [apiKey, setApiKey] = useState('');
+  const [endpointUrl, setEndpointUrl] = useState('');
+  const [fileSizeBytes, setFileSizeBytes] = useState('');
+  const [sha256, setSha256] = useState('');
+  const [isDefault, setIsDefault] = useState(false);
+  const [formError, setFormError] = useState(null);
+  const [formNeedsMfa, setFormNeedsMfa] = useState(false);
+  const [formNotice, setFormNotice] = useState('');
+
+  const handleTargetChange = (nextTarget) => {
+    setTarget(nextTarget);
+    setFormError(null);
+    setFormNeedsMfa(false);
+    if (nextTarget === 'MOBILE_GGUF') {
+      setModelId(defaultModelIdByChoice.MOBILE_GGUF);
+      setApiKey('');
+    } else {
+      setModelId(defaultModelIdByChoice[provider] || defaultModelIdByChoice.gemini);
+      if (provider !== 'local') setEndpointUrl('');
+      setFileSizeBytes('');
+      setSha256('');
+    }
+  };
+
+  const handleProviderChange = (nextProvider) => {
+    setProvider(nextProvider);
+    setFormError(null);
+    setFormNeedsMfa(false);
+    setModelId(defaultModelIdByChoice[nextProvider] || '');
+    if (nextProvider !== 'local') setEndpointUrl('');
+    else setApiKey('');
+  };
+
   return <>
-    <SectionTitle title="إدارة الموديلز" detail="اختر المزوّد (Claude أو ChatGPT أو Gemini أو محلي) وأضف الـ API Key الخاص به." />
+    <SectionTitle title="إدارة الموديلز" detail="اختر المزوّد (Google Gemini أو ChatGPT أو Claude أو Ollama محلي أو ملف GGUF للموبايل) وأضف الـ API Key الخاص به." />
     <section className="panel">
       <h2>إضافة موديل جديد</h2>
+      {formError && (
+        <div className="error" role="alert" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', marginBottom: '0.75rem' }}>
+          <span>{formError}</span>
+          {formNeedsMfa && (
+            <a className="button secondary" href="/v1/auth/login?mode=operations&stepup=1&page=platform-models">
+              إعادة التحقق (MFA) الآن
+            </a>
+          )}
+        </div>
+      )}
+      {formNotice && <p className="notice" role="status">{formNotice}</p>}
       <form className="form" onSubmit={(event) => {
         event.preventDefault();
-        const form = event.currentTarget;
-        const data = Object.fromEntries(new FormData(form));
+        setFormError(null);
+        setFormNeedsMfa(false);
+        setFormNotice('');
+
+        const cleanName = name.trim();
+        let cleanModelId = modelId.trim();
+        const cleanApiKey = apiKey.trim();
+        const cleanEndpoint = endpointUrl.trim();
+        const cleanSize = fileSizeBytes.trim();
+        const cleanSha = sha256.trim();
+
+        if (!cleanName) {
+          setFormError('أدخل اسم العرض للموديل.');
+          return;
+        }
+        if (!cleanModelId || /\s/.test(cleanModelId)) {
+          setFormError('معرّف الموديل (Model ID) مطلوب ويجب ألا يحتوي على مسافات (مثال: gemini-3.5-flash أو gpt-4.1-mini).');
+          return;
+        }
+        if (target === 'MOBILE_GGUF' && !cleanModelId.toLowerCase().endsWith('.gguf')) {
+          cleanModelId = `${cleanModelId}.gguf`;
+        }
+        if (target === 'SERVER_OCR' && provider !== 'local' && cleanApiKey && cleanApiKey.length < 8) {
+          setFormError('مفتاح الـ API قصير جدًا (يجب أن يكون 8 أحرف على الأقل).');
+          return;
+        }
+
         const body = {
-          name: data.name,
-          target: data.target,
-          ...(data.target === 'SERVER_OCR' ? { provider: data.provider } : {}),
-          modelId: data.modelId,
-          ...(data.apiKey?.trim() ? { apiKey: data.apiKey.trim() } : {}),
-          ...(data.endpointUrl?.trim() ? { endpointUrl: data.endpointUrl.trim() } : {}),
-          ...(data.fileSizeBytes?.trim() ? { fileSizeBytes: data.fileSizeBytes.trim() } : {}),
-          ...(data.sha256?.trim() ? { sha256: data.sha256.trim() } : {}),
+          name: cleanName,
+          target,
+          ...(target === 'SERVER_OCR' ? { provider } : {}),
+          modelId: cleanModelId,
+          ...(target === 'SERVER_OCR' && provider !== 'local' && cleanApiKey ? { apiKey: cleanApiKey } : {}),
+          ...((target === 'MOBILE_GGUF' || provider === 'local') && cleanEndpoint ? { endpointUrl: cleanEndpoint } : {}),
+          ...(target === 'MOBILE_GGUF' && cleanSize ? { fileSizeBytes: cleanSize } : {}),
+          ...(target === 'MOBILE_GGUF' && cleanSha ? { sha256: cleanSha } : {}),
           enabled: true,
-          isDefault: data.isDefault === 'on',
+          isDefault,
         };
         run(async () => {
-          const created = await api('/operations/models', { body });
-          setRows((previous) => [created, ...(previous ?? []).map((item) =>
-            created.isDefault && item.target === created.target && item.provider === created.provider
-              ? { ...item, isDefault: false } : item)]);
-          form.reset();
-          setTarget('SERVER_OCR');
-          setProvider('gemini');
+          try {
+            const created = await api('/operations/models', { body });
+            setRows((previous) => [created, ...(previous ?? []).map((item) =>
+              created.isDefault && item.target === created.target
+                ? { ...item, isDefault: false } : item)]);
+            setName('');
+            setTarget('SERVER_OCR');
+            setProvider('gemini');
+            setModelId(defaultModelIdByChoice.gemini);
+            setApiKey('');
+            setEndpointUrl('');
+            setFileSizeBytes('');
+            setSha256('');
+            setIsDefault(false);
+            setFormNotice(`تمت إضافة الموديل «${created.name}» بنجاح.`);
+          } catch (err) {
+            setFormError(err?.message || 'تعذّر إضافة الموديل.');
+            setFormNeedsMfa(err?.status === 403);
+            throw err;
+          }
         });
       }}>
         <div className="two-col">
-          <label>اسم العرض <input name="name" required maxLength={120} placeholder="مثال: Gemini Flash أو ChatGPT أو Claude" /></label>
-          <label>نوع الموديل <select name="target" value={target} onChange={(e) => setTarget(e.target.value)}>
+          <label>اسم العرض <input name="name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} placeholder="مثال: ChatGPT 4.1 Mini أو Claude Sonnet" /></label>
+          <label>نوع الموديل <select name="target" value={target} onChange={(e) => handleTargetChange(e.target.value)}>
             <option value="SERVER_OCR">موديل ذكاء اصطناعي (خادم)</option>
             <option value="MOBILE_GGUF">موديل محلي للموبايل (GGUF)</option>
           </select></label>
         </div>
         <div className="two-col">
-          {target === 'SERVER_OCR' && <label>المزوّد <select name="provider" value={provider} onChange={(e) => setProvider(e.target.value)}>
+          {target === 'SERVER_OCR' && <label>المزوّد <select name="provider" value={provider} onChange={(e) => handleProviderChange(e.target.value)}>
             <option value="gemini">Google Gemini</option>
             <option value="openai">ChatGPT (OpenAI)</option>
             <option value="claude">Claude (Anthropic)</option>
             <option value="local">Ollama محلي</option>
           </select></label>}
           <label>{target === 'MOBILE_GGUF' ? 'اسم ملف GGUF' : 'معرّف الموديل (Model ID)'}
-            <input name="modelId" dir="ltr" required maxLength={200} placeholder={target === 'MOBILE_GGUF' ? 'qwen3-1.7b-q4.gguf' : provider === 'openai' ? 'gpt-4.1-mini' : provider === 'claude' ? 'claude-sonnet-4-5' : provider === 'gemini' ? 'gemini-3.5-flash' : 'qwen2.5vl:7b'} />
+            <input name="modelId" value={modelId} onChange={(e) => setModelId(e.target.value)} dir="ltr" required maxLength={200} placeholder={target === 'MOBILE_GGUF' ? 'qwen3-1.7b-q4.gguf' : defaultModelIdByChoice[provider]} />
           </label>
         </div>
         {target === 'SERVER_OCR' && provider !== 'local' && (
           <label>مفتاح API للموديل (API Key)
-            <input name="apiKey" type="password" dir="ltr" maxLength={500} placeholder="الصق الـ API Key هنا (يُحفظ مشفرًا على الخادم)" />
+            <input name="apiKey" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} dir="ltr" maxLength={500} placeholder="الصق الـ API Key هنا (يُحفظ مشفرًا على الخادم)" />
+            {(provider === 'openai' || provider === 'claude') && !apiKey.trim() && (
+              <small className="muted">ملاحظة: لتشغيل {ocrProviders[provider]} مباشرة في قراءة الروشتات والأسئلة، يُفضّل لصق الـ API Key هنا.</small>
+            )}
           </label>
         )}
         {(target === 'MOBILE_GGUF' || provider === 'local') && (
           <label>{target === 'MOBILE_GGUF' ? 'رابط التنزيل HTTPS (اختياري)' : 'رابط Ollama المحلي (اختياري، مثل http://ollama:11434/api/chat)'}
-            <input name="endpointUrl" dir="ltr" maxLength={500} placeholder={target === 'MOBILE_GGUF' ? 'https://...' : 'http://ollama:11434/api/chat'} />
+            <input name="endpointUrl" value={endpointUrl} onChange={(e) => setEndpointUrl(e.target.value)} dir="ltr" maxLength={500} placeholder={target === 'MOBILE_GGUF' ? 'https://...' : 'http://ollama:11434/api/chat'} />
           </label>
         )}
         {target === 'MOBILE_GGUF' && <div className="two-col">
-          <label>حجم الملف بالبايت (اختياري) <input name="fileSizeBytes" dir="ltr" placeholder="1282439584" /></label>
-          <label>SHA-256 (اختياري) <input name="sha256" dir="ltr" maxLength={64} placeholder="64 حرف hex" /></label>
+          <label>حجم الملف بالبايت (اختياري) <input name="fileSizeBytes" value={fileSizeBytes} onChange={(e) => setFileSizeBytes(e.target.value)} dir="ltr" placeholder="1282439584" /></label>
+          <label>SHA-256 (اختياري) <input name="sha256" value={sha256} onChange={(e) => setSha256(e.target.value)} dir="ltr" maxLength={64} placeholder="64 حرف hex" /></label>
         </div>}
-        <label className="check"><input type="checkbox" name="isDefault" /> تعيين كموديل افتراضي لهذا النوع</label>
-        <button disabled={saving}>إضافة الموديل</button>
+        <label className="check"><input type="checkbox" name="isDefault" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} /> تعيين كموديل افتراضي لهذا النوع</label>
+        <div className="actions">
+          <button disabled={saving}>إضافة الموديل</button>
+          <a className="quiet" href="/v1/auth/login?mode=operations&stepup=1&page=platform-models">تأكيد جلسة الأدمن (MFA)</a>
+        </div>
       </form>
     </section>
     <section className="panel">
@@ -434,7 +531,7 @@ export function PlatformModels({ api, run, saving }) {
           {!row.isDefault && <button className="secondary" disabled={saving} onClick={() => run(async () => {
             const updated = await api(`/operations/models/${row.id}/state`, { body: { isDefault: true } });
             setRows((previous) => previous?.map((item) => item.id === row.id ? updated
-              : (item.target === updated.target && item.provider === updated.provider ? { ...item, isDefault: false } : item)));
+              : (item.target === updated.target ? { ...item, isDefault: false } : item)));
           })}>تعيين كافتراضي</button>}
           <button className="secondary" disabled={saving} onClick={() => {
             if (!window.confirm('حذف هذا الموديل؟')) return;

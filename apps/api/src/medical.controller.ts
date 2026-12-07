@@ -15,6 +15,11 @@ import { PatientData, type EntryInput } from './patient-data.js';
 import type { DocumentKind, TaskKind } from './generated/prisma/client.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
+const emptyToNull = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed.length ? trimmed : null;
+};
 
 class EntryDto implements EntryInput {
   @IsIn(['ALLERGY', 'CONDITION', 'MEDICATION', 'LAB_RESULT']) kind!: EntryInput['kind'];
@@ -96,8 +101,8 @@ class AiQuestionDto {
 class UserAiConfigDto {
   @IsOptional() @IsUUID('4') selectedModelId?: string | null;
   @IsOptional() @IsIn(['gemini', 'openai', 'claude']) personalProvider?: 'gemini' | 'openai' | 'claude' | null;
-  @IsOptional() @Transform(trim) @IsString() @MinLength(1) @MaxLength(200) personalModelId?: string | null;
-  @IsOptional() @Transform(trim) @IsString() @MinLength(8) @MaxLength(500) apiKey?: string | null;
+  @IsOptional() @Transform(emptyToNull) @IsString() @MinLength(1) @MaxLength(200) personalModelId?: string | null;
+  @IsOptional() @Transform(emptyToNull) @IsString() @MinLength(8, { message: 'API key must be at least 8 characters' }) @MaxLength(500) apiKey?: string | null;
   @IsOptional() @IsBoolean() clearApiKey?: boolean;
   @IsOptional() @IsBoolean() usePersonalKey?: boolean;
 }

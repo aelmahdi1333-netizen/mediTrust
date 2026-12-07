@@ -29,6 +29,8 @@ class _AdminPanelState extends State<AdminPanel> {
   bool busy = false;
   String? error;
   String? notice;
+  bool needsMfaReauth = false;
+  Future<void> Function()? _pendingRetry;
   List<dynamic> companies = [];
   List<dynamic> queue = [];
   List<dynamic> accounts = [];
@@ -53,16 +55,22 @@ class _AdminPanelState extends State<AdminPanel> {
       busy = true;
       error = null;
       notice = null;
+      needsMfaReauth = false;
     });
     try {
       await action();
+      _pendingRetry = null;
     } on RequestError catch (e) {
       if (mounted) {
-        setState(
-          () => error = e.status == 403
-              ? 'يتطلب تنفيذ هذه العملية إعادة التحقق بخطوتين (MFA).'
-              : e.message,
-        );
+        setState(() {
+          if (e.status == 403) {
+            error = 'يتطلب تنفيذ هذه العملية إعادة التحقق بخطوتين (MFA).';
+            needsMfaReauth = true;
+            _pendingRetry = action;
+          } else {
+            error = e.message;
+          }
+        });
       }
     } catch (_) {
       if (mounted) {
@@ -73,6 +81,18 @@ class _AdminPanelState extends State<AdminPanel> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<void> reauthAndRetry() async {
+    final retry = _pendingRetry;
+    await run(() async {
+      await widget.onReauthMfa();
+      if (retry != null) {
+        await retry();
+      } else {
+        await _fetchAll();
+      }
+    });
   }
 
   Future<void> _fetchAll() async {
@@ -526,14 +546,25 @@ class _AdminPanelState extends State<AdminPanel> {
     });
   }
 
+  String _defaultModelId(String target, String provider) {
+    if (target == 'MOBILE_GGUF') return 'qwen3-1.7b-q4.gguf';
+    return switch (provider) {
+      'openai' => 'gpt-4.1-mini',
+      'claude' => 'claude-sonnet-4-5',
+      'local' => 'qwen2.5vl:7b',
+      _ => 'gemini-3.5-flash',
+    };
+  }
+
   Future<void> openAddModel() async {
     String nameText = '';
-    String modelIdText = '';
-    String apiKeyText = '';
-    String endpointText = '';
     String target = 'SERVER_OCR';
     String provider = 'gemini';
+    String modelIdText = _defaultModelId(target, provider);
+    String apiKeyText = '';
+    String endpointText = '';
     bool isDefault = false;
+    String? dialogError;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -542,11 +573,25 @@ class _AdminPanelState extends State<AdminPanel> {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (dialogError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      dialogError!,
+                      style: TextStyle(
+                        color: Theme.of(ctx).colorScheme.error,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
                 TextFormField(
                   initialValue: nameText,
                   onChanged: (v) => nameText = v,
-                  decoration: const InputDecoration(labelText: 'اسم العرض'),
+                  decoration: const InputDecoration(
+                    labelText: 'اسم العرض (مثال: ChatGPT 4.1)',
+                  ),
                 ),
                 DropdownButtonFormField<String>(
                   initialValue: target,
@@ -561,8 +606,16 @@ class _AdminPanelState extends State<AdminPanel> {
                       child: Text('موديل محلي للموبايل (GGUF)'),
                     ),
                   ],
-                  onChanged: (v) =>
-                      setDialog(() => target = v ?? 'SERVER_OCR'),
+                  onChanged: (v) => setDialog(() {
+                    target = v ?? 'SERVER_OCR';
+                    modelIdText = _defaultModelId(target, provider);
+                    dialogError = null;
+                    if (target == 'MOBILE_GGUF') {
+                      apiKeyText = '';
+                    } else if (provider != 'local') {
+                      endpointText = '';
+                    }
+                  }),
                 ),
                 if (target == 'SERVER_OCR')
                   DropdownButtonFormField<String>(
@@ -586,21 +639,32 @@ class _AdminPanelState extends State<AdminPanel> {
                         child: Text('Ollama محلي'),
                       ),
                     ],
-                    onChanged: (v) =>
-                        setDialog(() => provider = v ?? 'gemini'),
+                    onChanged: (v) => setDialog(() {
+                      provider = v ?? 'gemini';
+                      modelIdText = _defaultModelId(target, provider);
+                      dialogError = null;
+                      if (provider != 'local') {
+                        endpointText = '';
+                      } else {
+                        apiKeyText = '';
+                      }
+                    }),
                   ),
                 TextFormField(
+                  key: ValueKey('modelId-$target-$provider'),
                   initialValue: modelIdText,
                   onChanged: (v) => modelIdText = v,
                   textDirection: TextDirection.ltr,
                   decoration: InputDecoration(
                     labelText: target == 'MOBILE_GGUF'
                         ? 'اسم ملف .gguf'
-                        : 'Model ID (مثال: gemini-3.5-flash)',
+                        : 'معرّف الموديل (Model ID)',
+                    hintText: _defaultModelId(target, provider),
                   ),
                 ),
-                if (target == 'SERVER_OCR' && provider != 'local')
+                if (target == 'SERVER_OCR' && provider != 'local') ...[
                   TextFormField(
+                    key: ValueKey('apiKey-$provider'),
                     initialValue: apiKeyText,
                     onChanged: (v) => apiKeyText = v,
                     obscureText: true,
@@ -609,8 +673,18 @@ class _AdminPanelState extends State<AdminPanel> {
                       labelText: 'API Key للموديل',
                     ),
                   ),
+                  if (provider == 'openai' || provider == 'claude')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'أضف API Key لتشغيل هذا المزوّد مباشرة في قراءة الروشتات والأسئلة.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                ],
                 if (target == 'MOBILE_GGUF' || provider == 'local')
                   TextFormField(
+                    key: ValueKey('endpoint-$target-$provider'),
                     initialValue: endpointText,
                     onChanged: (v) => endpointText = v,
                     textDirection: TextDirection.ltr,
@@ -618,6 +692,9 @@ class _AdminPanelState extends State<AdminPanel> {
                       labelText: target == 'MOBILE_GGUF'
                           ? 'رابط HTTPS (اختياري)'
                           : 'رابط Ollama (اختياري)',
+                      hintText: target == 'MOBILE_GGUF'
+                          ? 'https://...'
+                          : 'http://ollama:11434/api/chat',
                     ),
                   ),
                 CheckboxListTile(
@@ -635,7 +712,33 @@ class _AdminPanelState extends State<AdminPanel> {
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: () {
+                final cleanName = nameText.trim();
+                final cleanModel = modelIdText.trim();
+                final cleanKey = apiKeyText.trim();
+                if (cleanName.isEmpty) {
+                  setDialog(() => dialogError = 'أدخل اسم العرض للموديل.');
+                  return;
+                }
+                if (cleanModel.isEmpty || RegExp(r'\s').hasMatch(cleanModel)) {
+                  setDialog(
+                    () => dialogError =
+                        'معرّف الموديل لا يجب أن يحتوي على مسافات (مثال: ${_defaultModelId(target, provider)}).',
+                  );
+                  return;
+                }
+                if (target == 'SERVER_OCR' &&
+                    provider != 'local' &&
+                    cleanKey.isNotEmpty &&
+                    cleanKey.length < 8) {
+                  setDialog(
+                    () => dialogError =
+                        'مفتاح الـ API قصير جدًا (8 أحرف على الأقل).',
+                  );
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
               child: const Text('إضافة'),
             ),
           ],
@@ -643,29 +746,30 @@ class _AdminPanelState extends State<AdminPanel> {
       ),
     );
     if (ok != true) return;
-    if (nameText.trim().isEmpty || modelIdText.trim().isEmpty) {
-      if (mounted) {
-        setState(() => error = 'أدخل اسم العرض ومعرّف الموديل.');
-      }
-      return;
+    var finalModelId = modelIdText.trim();
+    if (target == 'MOBILE_GGUF' &&
+        !finalModelId.toLowerCase().endsWith('.gguf')) {
+      finalModelId = '$finalModelId.gguf';
     }
+    final cleanKey = apiKeyText.trim();
+    final cleanEndpoint = endpointText.trim();
+    final payload = <String, dynamic>{
+      'name': nameText.trim(),
+      'target': target,
+      if (target == 'SERVER_OCR') 'provider': provider,
+      'modelId': finalModelId,
+      if (target == 'SERVER_OCR' && provider != 'local' && cleanKey.isNotEmpty)
+        'apiKey': cleanKey,
+      if ((target == 'MOBILE_GGUF' || provider == 'local') &&
+          cleanEndpoint.isNotEmpty)
+        'endpointUrl': cleanEndpoint,
+      'enabled': true,
+      'isDefault': isDefault,
+    };
     await run(() async {
-      await widget.request(
-        '/operations/models',
-        body: {
-          'name': nameText.trim(),
-          'target': target,
-          if (target == 'SERVER_OCR') 'provider': provider,
-          'modelId': modelIdText.trim(),
-          if (apiKeyText.trim().isNotEmpty) 'apiKey': apiKeyText.trim(),
-          if (endpointText.trim().isNotEmpty)
-            'endpointUrl': endpointText.trim(),
-          'enabled': true,
-          'isDefault': isDefault,
-        },
-      );
+      await widget.request('/operations/models', body: payload);
       await _fetchAll();
-      if (mounted) setState(() => notice = 'تمت إضافة الموديل.');
+      if (mounted) setState(() => notice = 'تمت إضافة الموديل بنجاح.');
     });
   }
 
@@ -922,9 +1026,22 @@ class _AdminPanelState extends State<AdminPanel> {
           if (error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    error!,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
+                  if (needsMfaReauth) ...[
+                    const SizedBox(height: 6),
+                    FilledButton.icon(
+                      onPressed: busy ? null : reauthAndRetry,
+                      icon: const Icon(Icons.verified_user_outlined),
+                      label: const Text('تأكيد جلسة الأدمن (MFA) وإكمال العملية'),
+                    ),
+                  ],
+                ],
               ),
             ),
           if (notice != null)

@@ -280,15 +280,52 @@ class PortalApi {
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         String? serverCode;
+        String? serverMessage;
         try {
           final parsed = jsonDecode(utf8.decode(response.bodyBytes));
-          if (parsed is Map && parsed['error'] is String) {
-            serverCode = parsed['error'] as String;
+          if (parsed is Map) {
+            if (parsed['error'] is String) {
+              serverCode = parsed['error'] as String;
+            }
+            final rawMsg = parsed['message'];
+            if (rawMsg is String && rawMsg.trim().isNotEmpty) {
+              serverMessage = rawMsg.trim();
+            } else if (rawMsg is List && rawMsg.isNotEmpty) {
+              serverMessage = rawMsg.map((e) => e.toString()).join(' · ');
+            }
           }
         } catch (_) {}
+        String formatBadRequest(String? msg) {
+          if (msg == null || msg.isEmpty) {
+            return 'البيانات المدخلة غير صالحة. راجع الحقول وحاول مرة أخرى.';
+          }
+          final lower = msg.toLowerCase();
+          if (lower.contains('api key must be at least 8') ||
+              lower.contains('apikey must be longer')) {
+            return 'مفتاح الـ API قصير جدًا (يجب أن يكون 8 أحرف على الأقل).';
+          }
+          if (lower.contains('model id must not contain spaces') ||
+              lower.contains('modelid must match')) {
+            return 'معرّف الموديل لا يجب أن يحتوي على مسافات (مثال: gemini-3.5-flash).';
+          }
+          if (lower.contains('valid .gguf filename')) {
+            return 'اسم ملف الموبايل يجب أن ينتهي بـ .gguf بدون مسافات.';
+          }
+          if (lower.contains('private host ending in /api/chat')) {
+            return 'رابط Ollama المحلي يجب أن يكون عنوانًا داخليًا ينتهي بـ /api/chat.';
+          }
+          if (lower.contains('mobile model url must use https')) {
+            return 'رابط تنزيل موديل الموبايل يجب أن يبدأ بـ https://.';
+          }
+          if (lower.contains('invalid endpoint url')) {
+            return 'صيغة الرابط غير صالحة.';
+          }
+          return msg;
+        }
         throw RequestError(
           response.statusCode,
           switch (response.statusCode) {
+            400 => formatBadRequest(serverMessage),
             401 => 'انتهت الجلسة. سجّل الدخول مرة أخرى.',
             403 => serverCode == 'GMAIL_REQUIRED'
                 ? 'التسجيل يتطلب بريدًا إلكترونيًا مرتبطًا بـ Google (Gmail).'
@@ -308,7 +345,7 @@ class PortalApi {
                 : path.contains('/verify-company-code')
                 ? 'محاولات كثيرة. انتظر دقيقة وحاول مجددًا.'
                 : 'وصلت للحد اليومي المسموح لرفع المستندات.',
-            _ => 'تعذّر إتمام الطلب. راجع البيانات وحاول مرة أخرى.',
+            _ => serverMessage ?? 'تعذّر إتمام الطلب. راجع البيانات وحاول مرة أخرى.',
           },
           code: serverCode,
         );
