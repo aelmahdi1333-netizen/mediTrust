@@ -5,12 +5,12 @@ import {
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import {
-  IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength,
+  IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength,
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
 import { Db, required } from './db.js';
 import type { DependentRelation, NotificationKind, Prisma, ReviewRequestStatus, ReviewTarget } from './generated/prisma/client.js';
-import { decryptModelApiKey } from './model-secrets.js';
+import { decryptModelApiKey, encryptModelApiKey } from './model-secrets.js';
 import { geminiDrugInteractionCheck } from './ocr-adapters.js';
 import { PatientData, patientAudit } from './patient-data.js';
 import { PrivateImages, sha256 } from './storage.js';
@@ -49,6 +49,10 @@ function emergencyPublicUrl(token: string) {
 class DrugInteractionDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(180) candidateDrug?: string;
   @IsOptional() @Transform(trim) @IsString() @MaxLength(180) candidateDose?: string;
+}
+
+class CreateClinicQrDto {
+  @IsOptional() @IsBoolean() rotate?: boolean;
 }
 
 class OpenClinicQrDto {
@@ -208,41 +212,105 @@ export class V2FeaturesController {
     return this.runInteractionCheck(patientUserId, dto.candidateDrug, dto.candidateDose);
   }
 
-  // ==================== 3. TEMPORARY CLINIC QR (15 MIN) ====================
+  // ==================== 3. PERMANENT PRINTABLE PATIENT CLINIC QR ====================
   @Get('me/clinic-qr')
   async currentClinicQr(@CurrentIdentity() identity: Identity) {
     const user = await this.accounts.current(identity);
     return this.patients.scoped(user.id, async (tx, patientId) => {
+      const now = new Date();
       const pass = await tx.clinicAccessPass.findFirst({
-        where: { patientId, revokedAt: null, expiresAt: { gt: new Date() } },
-        select: { id: true, expiresAt: true, usedAt: true, createdAt: true },
+        where: {
+          patientId,
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        select: { id: true, tokenEncrypted: true, expiresAt: true, usedAt: true, createdAt: true },
         orderBy: { createdAt: 'desc' },
       });
-      return { active: Boolean(pass), pass };
+      if (!pass) return { active: false, permanent: false, pass: null };
+      let token: string | null = null;
+      if (pass.tokenEncrypted) {
+        try {
+          token = decryptModelApiKey(pass.tokenEncrypted);
+        } catch {
+          token = null;
+        }
+      }
+      return {
+        active: true,
+        permanent: pass.expiresAt === null,
+        pass: {
+          id: pass.id,
+          ...(token ? { token, qrPayload: `meditrust-clinic:${token}` } : {}),
+          expiresAt: pass.expiresAt,
+          permanent: pass.expiresAt === null,
+          usedAt: pass.usedAt,
+          createdAt: pass.createdAt,
+        },
+      };
     });
   }
 
   @Post('me/clinic-qr')
-  async createClinicQr(@CurrentIdentity() identity: Identity) {
+  async createClinicQr(
+    @CurrentIdentity() identity: Identity,
+    @Body() dto?: CreateClinicQrDto,
+  ) {
     const user = await this.accounts.current(identity);
+    const rotate = dto?.rotate === true;
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const now = new Date();
+      if (!rotate) {
+        const existing = await tx.clinicAccessPass.findFirst({
+          where: {
+            patientId,
+            revokedAt: null,
+            expiresAt: null,
+            tokenEncrypted: { not: null },
+          },
+          select: { id: true, tokenEncrypted: true, expiresAt: true, usedAt: true, createdAt: true },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (existing?.tokenEncrypted) {
+          try {
+            const token = decryptModelApiKey(existing.tokenEncrypted);
+            return {
+              id: existing.id,
+              token,
+              qrPayload: `meditrust-clinic:${token}`,
+              expiresAt: null,
+              permanent: true,
+              usedAt: existing.usedAt,
+              createdAt: existing.createdAt,
+            };
+          } catch {
+            // Fall through to issue a clean permanent pass if decryption fails
+          }
+        }
+      }
       await tx.clinicAccessPass.updateMany({
-        where: { patientId, revokedAt: null, expiresAt: { gt: now } },
+        where: { patientId, revokedAt: null },
         data: { revokedAt: now },
       });
       const token = randomBytes(24).toString('base64url');
-      const expiresAt = new Date(now.getTime() + 15 * 60_000);
       const pass = await tx.clinicAccessPass.create({
-        data: { id: randomUUID(), patientId, tokenHash: sha256(token), expiresAt },
+        data: {
+          id: randomUUID(),
+          patientId,
+          tokenHash: sha256(token),
+          tokenEncrypted: encryptModelApiKey(token),
+          expiresAt: null,
+        },
         select: { id: true, expiresAt: true, createdAt: true },
       });
-      await patientAudit(tx, user.id, pass.id, 'medical.clinic_qr.created');
+      await patientAudit(tx, user.id, pass.id, rotate ? 'medical.clinic_qr.rotated' : 'medical.clinic_qr.created');
       return {
         id: pass.id,
         token,
         qrPayload: `meditrust-clinic:${token}`,
-        expiresAt: pass.expiresAt,
+        expiresAt: null,
+        permanent: true,
+        createdAt: pass.createdAt,
       };
     });
   }
@@ -253,7 +321,7 @@ export class V2FeaturesController {
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const now = new Date();
       await tx.clinicAccessPass.updateMany({
-        where: { patientId, revokedAt: null, expiresAt: { gt: now } },
+        where: { patientId, revokedAt: null },
         data: { revokedAt: now },
       });
       return { revoked: true };
@@ -275,8 +343,8 @@ export class V2FeaturesController {
       include: { patient: { include: { user: { select: { id: true, displayName: true, email: true, disabledAt: true } } } } },
     });
     const now = new Date();
-    if (!pass || pass.revokedAt || pass.expiresAt <= now || pass.patient.user.disabledAt) {
-      throw new NotFoundException('Clinic QR code is invalid or expired');
+    if (!pass || pass.revokedAt || (pass.expiresAt && pass.expiresAt <= now) || pass.patient.user.disabledAt) {
+      throw new NotFoundException('Clinic QR code is invalid or revoked');
     }
 
     const patientId = pass.patientId;
@@ -300,12 +368,13 @@ export class V2FeaturesController {
         tx,
         patientUser.id,
         'SYSTEM',
-        'تم فتح ملخصك عبر QR العيادة',
-        `قام د. ${doctor.displayName || doctor.email} (${membership.company.name}) بالاطلاع على ملخصك الطبي المؤقت.`,
+        'تم فتح ملفك عبر بطاقة QR العيادة',
+        `قام د. ${doctor.displayName || doctor.email} (${membership.company.name}) بالاطلاع على ملفك الطبي عبر بطاقة QR الخاصة بك.`,
       );
       return {
         patient: { id: patientUser.id, displayName: patientUser.displayName, email: patientUser.email },
         expiresAt: pass.expiresAt,
+        permanent: pass.expiresAt === null,
         summary: {
           allergies: entries.filter((e) => e.kind === 'ALLERGY'),
           conditions: entries.filter((e) => e.kind === 'CONDITION'),

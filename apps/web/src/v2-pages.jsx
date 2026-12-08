@@ -500,53 +500,87 @@ export function LabTrendsAndInteractions({ api }) {
 export function ClinicQrPanel({ api }) {
   const [pass, setPass] = useState(null);
   const [qrImg, setQrImg] = useState("");
-  const [secondsLeft, setSecondsLeft] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState(null);
 
+  async function renderPrintableQr(qrPayload) {
+    const rawQr = await QRCode.toDataURL(qrPayload, {
+      width: 380,
+      margin: 3,
+      errorCorrectionLevel: "M",
+    });
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = 480;
+          canvas.height = 580;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return resolve(rawQr);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.strokeStyle = "#d5e0f0";
+          ctx.lineWidth = 4;
+          ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
+          ctx.fillStyle = "#163569";
+          ctx.font = "bold 22px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("mediTrust · بطاقة المريض للعيادة", canvas.width / 2, 54);
+          ctx.drawImage(img, 50, 82, 380, 380);
+          ctx.fillStyle = "#374151";
+          ctx.font = "16px sans-serif";
+          ctx.fillText("بطاقة QR ثابتة ودائمة لزيارات الطبيب", canvas.width / 2, 508);
+          ctx.fillStyle = "#6b7280";
+          ctx.font = "14px sans-serif";
+          ctx.fillText("امسح الرمز في بوابة الطبيب لفتح الملف الطبي", canvas.width / 2, 538);
+          resolve(canvas.toDataURL("image/png"));
+        } catch {
+          resolve(rawQr);
+        }
+      };
+      img.onerror = () => resolve(rawQr);
+      img.src = rawQr;
+    });
+  }
+
   useEffect(() => {
+    let active = true;
     api("/me/clinic-qr")
-      .then((res) => {
-        if (res?.active && res.pass) {
-          setPass((prev) => prev || res.pass);
+      .then(async (res) => {
+        if (!active || !res?.active || !res.pass) return;
+        setPass(res.pass);
+        if (res.pass.qrPayload) {
+          const imgUrl = await renderPrintableQr(res.pass.qrPayload);
+          if (active) setQrImg(imgUrl);
         }
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
-  useEffect(() => {
-    if (!pass?.expiresAt) {
-      setSecondsLeft(0);
+  async function generate(rotate = false) {
+    if (busy) return;
+    if (
+      rotate &&
+      !window.confirm("استبدال الكود سيوقف النسخ المطبوعة السابقة فورًا. هل تريد المتابعة؟")
+    ) {
       return;
     }
-    const tick = () => {
-      const diff = Math.max(0, Math.floor((Date.parse(pass.expiresAt) - Date.now()) / 1000));
-      setSecondsLeft(diff);
-      if (diff === 0) {
-        setPass(null);
-        setQrImg("");
-      }
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [pass?.expiresAt]);
-
-  async function generate() {
-    if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      const created = await api("/me/clinic-qr", { body: {} });
-      setPass(created);
-      const url = await QRCode.toDataURL(created.qrPayload, {
-        width: 260,
-        margin: 3,
-        errorCorrectionLevel: "M",
+      const created = await api("/me/clinic-qr", {
+        body: rotate ? { rotate: true } : {},
       });
+      setPass(created);
+      const url = await renderPrintableQr(created.qrPayload);
       setQrImg(url);
     } catch (err) {
-      setError(err?.message || "تعذّر توليد كود العيادة.");
+      setError(err?.message || "تعذّر إنشاء بطاقة QR الثابتة.");
     } finally {
       setBusy(false);
     }
@@ -554,6 +588,11 @@ export function ClinicQrPanel({ api }) {
 
   async function revoke() {
     if (busy) return;
+    if (
+      !window.confirm("إيقاف الكود سيعطّل جميع النسخ المطبوعة الحالية. هل تريد المتابعة؟")
+    ) {
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -561,27 +600,24 @@ export function ClinicQrPanel({ api }) {
       setPass(null);
       setQrImg("");
     } catch (err) {
-      setError(err?.message || "تعذّر إلغاء الكود.");
+      setError(err?.message || "تعذّر إيقاف الكود.");
     } finally {
       setBusy(false);
     }
   }
 
-  const mins = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
-  const secs = String(secondsLeft % 60).padStart(2, "0");
-
   return (
     <section className="panel" style={{ marginTop: "1rem" }}>
       <header className="section-head">
         <div>
-          <h2>كود QR مؤقت لزيارة الطبيب (15 دقيقة)</h2>
+          <h2>بطاقة QR الثابتة للمريض (لزيارات الطبيب والعيادة)</h2>
           <p className="muted" style={{ margin: 0 }}>
-            اعرض الكود لطبيب المستشفى أثناء الكشف ليطّلع مؤقتًا على حساسياتك وأدويتك وآخر تحاليلك ويضيف لك التقرير فورًا.
+            كود QR ثابت ودائم باسمك يمكنك طباعته والاحتفاظ به معك؛ يعرض للطبيب عند المسح حساسياتك وأدويتك وآخر تحاليلك فورًا، ويمكنك استبداله أو إيقافه في أي وقت.
           </p>
         </div>
-        {pass && secondsLeft > 0 && (
-          <span className="badge active" dir="ltr">
-            ⏱ {mins}:{secs}
+        {pass?.token && (
+          <span className="badge active">
+            ✓ دائم · قابل للطباعة
           </span>
         )}
       </header>
@@ -591,37 +627,51 @@ export function ClinicQrPanel({ api }) {
           <div style={{ textAlign: "center" }}>
             <img
               src={qrImg}
-              alt="رمز QR المؤقت لزيارة العيادة"
-              style={{ width: "210px", borderRadius: "10px", border: "1px solid var(--line)" }}
+              alt="بطاقة QR الثابتة للمريض"
+              style={{ width: "240px", maxWidth: "100%", borderRadius: "10px", border: "1px solid var(--line)" }}
             />
           </div>
           <div className="form">
             <label>
-              كود العيادة المؤقت (لإعطائه للطبيب)
+              كود العيادة الثابت (للطباعة أو إعطائه للطبيب)
               <input value={pass.token} readOnly dir="ltr" onFocus={(e) => e.currentTarget.select()} />
             </label>
             <div className="actions">
+              <a
+                className="button"
+                href={qrImg}
+                download="meditrust-patient-clinic-qr.png"
+              >
+                تنزيل صورة QR للطباعة (PNG)
+              </a>
               <button
                 type="button"
                 className="secondary"
-                onClick={() => navigator.clipboard?.writeText(pass.token)}
+                onClick={() => {
+                  navigator.clipboard?.writeText(pass.token);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
               >
-                نسخ الكود
+                {copied ? "تم النسخ ✓" : "نسخ الكود"}
+              </button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => generate(true)}>
+                استبدال الكود بكود جديد
               </button>
               <button type="button" className="ghost danger" disabled={busy} onClick={revoke}>
-                إلغاء الكود فورًا
+                إيقاف الكود
               </button>
             </div>
           </div>
         </div>
       ) : (
         <div className="actions" style={{ marginTop: "0.75rem" }}>
-          <button type="button" disabled={busy} onClick={generate}>
-            {busy ? "جاري التوليد…" : "توليد كود QR مؤقت لمدة 15 دقيقة"}
+          <button type="button" disabled={busy} onClick={() => generate(false)}>
+            {busy ? "جاري الإنشاء…" : "إنشاء بطاقة QR ثابتة وقابلة للطباعة"}
           </button>
           {pass && !pass.token && (
-            <button type="button" className="ghost danger" disabled={busy} onClick={revoke}>
-              إلغاء الكود النشط السابق
+            <button type="button" className="secondary" disabled={busy} onClick={() => generate(true)}>
+              ترقية الكود القديم إلى كود ثابت للطباعة
             </button>
           )}
         </div>

@@ -3255,8 +3255,8 @@ function Portal() {
           {page === "emergency" && (
             <>
               <SectionTitle
-                title="بطاقة الطوارئ وكود العيادة المؤقت"
-                detail="تحكّم في بطاقة الطوارئ الدائمة أو ولّد كود QR مؤقت لمدة 15 دقيقة لزيارة الطبيب."
+                title="بطاقة الطوارئ وبطاقة QR الثابتة للعيادة"
+                detail="تحكّم في بطاقة الطوارئ الدائمة أو بطاقة QR الثابتة القابلة للطباعة لزيارات الطبيب والعيادة."
               />
               <EmergencySettings card={card} run={run} userName={user.name || user.email} />
               <ClinicQrPanel api={api} />

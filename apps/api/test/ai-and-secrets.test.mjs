@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { isGoogleEmail } from '../../../dist/app.js';
 import { AccountController } from '../../../dist/account.controller.js';
+import { V2FeaturesController } from '../../../dist/v2-features.controller.js';
 import { generateJoinCode, validateCompanyCode } from '../../../dist/companies.js';
 import { encryptModelApiKey, decryptModelApiKey } from '../../../dist/model-secrets.js';
 import { claudeExtraction, claudeReportQa, geminiExtraction, geminiReportQa, openAiReportQa } from '../../../dist/ocr-adapters.js';
@@ -273,4 +274,104 @@ test('AccountController.createModel normalizes fields, encrypts API keys, and re
   assert.equal(createdMobile.modelId, 'qwen3-1.7b-q4.gguf');
   assert.equal(createdMobile.provider, null);
   assert.equal(createdMobile.hasApiKey, false);
+});
+
+test('V2FeaturesController issues permanent reusable Clinic QR codes and only changes them on rotate', async (context) => {
+  const prev = process.env.AI_MODEL_KEY;
+  process.env.AI_MODEL_KEY = 'unit-test-secret-key-32-bytes-long!!';
+  context.after(() => {
+    if (prev === undefined) delete process.env.AI_MODEL_KEY;
+    else process.env.AI_MODEL_KEY = prev;
+  });
+
+  const passes = [];
+  const tx = {
+    $queryRaw: async () => [],
+    clinicAccessPass: {
+      findFirst: async ({ where }) => {
+        const list = passes
+          .filter((p) => p.patientId === where.patientId && p.revokedAt === null)
+          .filter((p) => (where.expiresAt === null ? p.expiresAt === null : true))
+          .filter((p) => (where.tokenEncrypted?.not === null ? p.tokenEncrypted !== null : true));
+        return list.length ? { ...list[list.length - 1] } : null;
+      },
+      updateMany: async ({ where, data }) => {
+        let count = 0;
+        for (const p of passes) {
+          if (p.patientId === where.patientId && p.revokedAt === null) {
+            p.revokedAt = data.revokedAt;
+            count += 1;
+          }
+        }
+        return { count };
+      },
+      create: async ({ data }) => {
+        const row = { ...data, revokedAt: null, usedAt: null, createdAt: new Date() };
+        passes.push(row);
+        return { ...row };
+      },
+      update: async ({ where, data }) => {
+        const row = passes.find((p) => p.id === where.id);
+        Object.assign(row, data);
+        return { ...row };
+      },
+    },
+    medicalEntry: { findMany: async () => [] },
+    auditEvent: { create: async () => ({ id: 'audit-1' }) },
+    notification: { create: async () => ({ id: 'notif-1' }) },
+  };
+  const fakeDb = {
+    $transaction: async (fn) => fn(tx),
+    membership: {
+      findFirst: async () => ({ companyId: 'hosp-1', company: { name: 'مستشفى الشفاء' } }),
+    },
+    clinicAccessPass: {
+      findUnique: async ({ where }) => {
+        const found = passes.find((p) => p.tokenHash === where.tokenHash);
+        if (!found) return null;
+        return {
+          ...found,
+          patient: {
+            user: { id: 'user-1', displayName: 'أحمد المريض', email: 'ahmed@gmail.com', disabledAt: null },
+          },
+        };
+      },
+    },
+  };
+  const fakeAccounts = {
+    current: async (id) => ({ id: id.subject, email: id.email, displayName: id.name }),
+  };
+  const fakePatients = {
+    scoped: async (_userId, fn) => fn(tx, 'patient-1'),
+  };
+  const ctrl = new V2FeaturesController(fakeDb, fakeAccounts, fakePatients);
+  const patientIdentity = { subject: 'user-1', email: 'ahmed@gmail.com', name: 'أحمد' };
+  const doctorIdentity = { subject: 'doc-1', email: 'doc@hosp.com', name: 'طارق' };
+
+  const first = await ctrl.createClinicQr(patientIdentity, {});
+  assert.equal(first.expiresAt, null);
+  assert.equal(first.permanent, true);
+  assert.ok(first.token.length >= 24);
+
+  // Calling again without rotate returns the EXACT SAME permanent token (printed card stays valid!)
+  const second = await ctrl.createClinicQr(patientIdentity, {});
+  assert.equal(second.token, first.token);
+
+  // GET /me/clinic-qr retrieves the exact same decrypted token across sessions
+  const current = await ctrl.currentClinicQr(patientIdentity);
+  assert.equal(current.active, true);
+  assert.equal(current.permanent, true);
+  assert.equal(current.pass.token, first.token);
+
+  // Doctor can open a permanent pass (expiresAt === null)
+  const opened = await ctrl.openClinicQr(doctorIdentity, { token: first.qrPayload });
+  assert.equal(opened.patient.email, 'ahmed@gmail.com');
+  assert.equal(opened.permanent, true);
+
+  // Explicit rotate revokes old token and issues a new permanent token
+  const rotated = await ctrl.createClinicQr(patientIdentity, { rotate: true });
+  assert.notEqual(rotated.token, first.token);
+  await assert.rejects(() => ctrl.openClinicQr(doctorIdentity, { token: first.qrPayload }), { status: 404 });
+  const openedNew = await ctrl.openClinicQr(doctorIdentity, { token: rotated.qrPayload });
+  assert.equal(openedNew.patient.email, 'ahmed@gmail.com');
 });

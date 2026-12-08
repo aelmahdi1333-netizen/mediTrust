@@ -184,7 +184,7 @@ class _DoctorPanelState extends State<DoctorPanel> {
   Future<void> openClinicQr() async {
     final code = clinicQrCode.trim();
     if (code.length < 20) {
-      setState(() => error = 'أدخل كود QR العيادة المؤقت من المريض.');
+      setState(() => error = 'أدخل كود QR الثابت من المريض.');
       return;
     }
     await run(() async {
@@ -199,7 +199,7 @@ class _DoctorPanelState extends State<DoctorPanel> {
             drugCheckResult = null;
           }
           clinicQrCode = '';
-          notice = 'تم فتح ملخص المريض المؤقت بنجاح.';
+          notice = 'تم فتح ملف المريض بنجاح.';
         });
       }
     });
@@ -430,7 +430,7 @@ class _DoctorPanelState extends State<DoctorPanel> {
               ),
             const SizedBox(height: 12),
             Text(
-              'فتح ملف مريض مؤقت عبر كود/QR العيادة (15 دقيقة)',
+              'فتح ملف المريض عبر بطاقة QR الثابتة',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             Row(

@@ -409,7 +409,7 @@ export function DoctorWorkspace({ api, run, saving }) {
         detail="ابحث عن المريض بالاسم أو البريد أو افتح ملخصه المؤقت بكود QR العيادة وأضف له التقرير أو الروشتة مباشرة."
       />
       <section className="panel" style={{ marginBottom: "1rem" }}>
-        <h2>فتح ملف مريض مؤقت عبر كود/QR العيادة (15 دقيقة)</h2>
+        <h2>فتح ملف المريض عبر بطاقة QR الثابتة</h2>
         <form
           className="filter-form"
           onSubmit={async (event) => {
@@ -428,14 +428,14 @@ export function DoctorWorkspace({ api, run, saving }) {
               }
               setClinicCode("");
             } catch (err) {
-              setClinicErr(err?.message || "كود العيادة غير صالح أو منتهي الصلاحية.");
+              setClinicErr(err?.message || "كود العيادة غير صالح أو تم إيقافه.");
             } finally {
               setClinicLoading(false);
             }
           }}
         >
           <label style={{ flex: 1 }}>
-            أدخل كود العيادة المؤقت من المريض (أو امسحه بقارئ QR)
+            أدخل كود QR الثابت من المريض (أو امسحه بقارئ QR)
             <input
               value={clinicCode}
               onChange={(e) => setClinicCode(e.target.value)}

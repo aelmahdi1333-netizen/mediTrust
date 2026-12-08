@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -545,7 +544,7 @@ class _LabTrendsAndInteractionsPageState
   }
 }
 
-// ==================== 3. TEMPORARY CLINIC QR (15 MIN) ====================
+// ==================== 3. PERMANENT PRINTABLE CLINIC QR ====================
 class ClinicQrSection extends StatefulWidget {
   const ClinicQrSection({super.key, required this.request});
   final V2Json request;
@@ -557,56 +556,74 @@ class ClinicQrSection extends StatefulWidget {
 class _ClinicQrSectionState extends State<ClinicQrSection> {
   final _clinicQrKey = GlobalKey();
   Map<String, dynamic>? pass;
-  int secondsLeft = 0;
-  Timer? timer;
+  bool loading = true;
   bool busy = false;
   String? error;
 
   @override
-  void dispose() {
-    timer?.cancel();
-    super.dispose();
+  void initState() {
+    super.initState();
+    Future.microtask(_loadCurrent);
   }
 
-  void _startTimer(String expiresAt) {
-    timer?.cancel();
-    void tick() {
-      final diff = DateTime.parse(expiresAt)
-          .difference(DateTime.now().toUtc())
-          .inSeconds;
+  Future<void> _loadCurrent() async {
+    try {
+      final res =
+          await widget.request('/me/clinic-qr') as Map<String, dynamic>;
       if (!mounted) return;
-      if (diff <= 0) {
-        timer?.cancel();
-        setState(() {
-          pass = null;
-          secondsLeft = 0;
-        });
-      } else {
-        setState(() => secondsLeft = diff);
-      }
+      final existing = res['pass'];
+      setState(() {
+        pass = res['active'] == true && existing is Map
+            ? Map<String, dynamic>.from(existing)
+            : null;
+        loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => loading = false);
     }
-
-    tick();
-    timer = Timer.periodic(const Duration(seconds: 1), (_) => tick());
   }
 
-  Future<void> generate() async {
+  Future<void> generate({bool rotate = false}) async {
     if (busy) return;
+    if (rotate) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('استبدال كود QR الثابت؟'),
+          content: const Text(
+            'استبدال الكود سيوقف النسخ المطبوعة السابقة فورًا وينشئ كودًا جديدًا.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('رجوع'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('استبدال'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
     setState(() {
       busy = true;
       error = null;
     });
     try {
       final created =
-          await widget.request('/me/clinic-qr', body: {})
+          await widget.request(
+                '/me/clinic-qr',
+                body: rotate ? {'rotate': true} : {},
+              )
               as Map<String, dynamic>;
       if (!mounted) return;
       setState(() => pass = created);
-      _startTimer(created['expiresAt'] as String);
     } on RequestError catch (e) {
       if (mounted) setState(() => error = e.message);
     } catch (_) {
-      if (mounted) setState(() => error = 'تعذّر توليد كود العيادة.');
+      if (mounted) setState(() => error = 'تعذّر إنشاء بطاقة QR الثابتة.');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -614,16 +631,30 @@ class _ClinicQrSectionState extends State<ClinicQrSection> {
 
   Future<void> revoke() async {
     if (busy) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إيقاف بطاقة QR الثابتة؟'),
+        content: const Text(
+          'سيتم إيقاف جميع النسخ المطبوعة من هذا الكود ولن يتمكن الأطباء من مسحه.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('رجوع'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('إيقاف'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
     setState(() => busy = true);
     try {
       await widget.request('/me/clinic-qr/revoke', body: {});
-      timer?.cancel();
-      if (mounted) {
-        setState(() {
-          pass = null;
-          secondsLeft = 0;
-        });
-      }
+      if (mounted) setState(() => pass = null);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -631,8 +662,8 @@ class _ClinicQrSectionState extends State<ClinicQrSection> {
 
   @override
   Widget build(BuildContext context) {
-    final mins = (secondsLeft ~/ 60).toString().padLeft(2, '0');
-    final secs = (secondsLeft % 60).toString().padLeft(2, '0');
+    final token = pass?['token'] as String?;
+    final qrPayload = pass?['qrPayload'] as String?;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -640,24 +671,34 @@ class _ClinicQrSectionState extends State<ClinicQrSection> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'كود QR مؤقت لزيارة الطبيب (15 دقيقة)',
+              'بطاقة QR الثابتة للمريض (قابلة للطباعة)',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 4),
             const Text(
-              'خيار إضافي عند زيارة طبيب أو مستشفى ليطّلع مؤقتًا على ملخصك الطبي.',
+              'كود QR دائم وثابت معك لزيارات الطبيب والمستشفى يمكنك طباعته والاحتفاظ به، مع إمكانية استبداله أو إيقافه في أي وقت.',
             ),
             if (error != null)
-              Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               ),
             const SizedBox(height: 8),
-            if (pass != null && secondsLeft > 0) ...[
-              Center(
+            if (loading)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(12),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            else if (token != null && qrPayload != null) ...[
+              const Center(
                 child: Text(
-                  'صالح لمدة $mins:$secs',
-                  style: const TextStyle(
+                  '✓ كود ثابت ودائم · قابل للطباعة',
+                  style: TextStyle(
                     fontWeight: FontWeight.bold,
                     color: _v2BrandBlue,
                   ),
@@ -670,12 +711,12 @@ class _ClinicQrSectionState extends State<ClinicQrSection> {
                   child: ColoredBox(
                     color: Colors.white,
                     child: Padding(
-                      padding: const EdgeInsets.all(10),
+                      padding: const EdgeInsets.all(12),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const Text(
-                            'mediTrust · QR مؤقت للطبيب',
+                            'mediTrust · بطاقة المريض للعيادة',
                             style: TextStyle(
                               color: _v2BrandBlue,
                               fontWeight: FontWeight.bold,
@@ -683,9 +724,16 @@ class _ClinicQrSectionState extends State<ClinicQrSection> {
                             ),
                           ),
                           QrImageView(
-                            data: pass!['qrPayload'] as String,
-                            size: 190,
+                            data: qrPayload,
+                            size: 200,
                             backgroundColor: Colors.white,
+                          ),
+                          const Text(
+                            'كود ثابت ودائم · امسحه في بوابة الطبيب',
+                            style: TextStyle(
+                              color: Colors.black54,
+                              fontSize: 11,
+                            ),
                           ),
                         ],
                       ),
@@ -693,17 +741,20 @@ class _ClinicQrSectionState extends State<ClinicQrSection> {
                   ),
                 ),
               ),
+              const SizedBox(height: 6),
               SelectableText(
-                pass!['token'] as String,
+                token,
                 textAlign: TextAlign.center,
                 textDirection: TextDirection.ltr,
               ),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
+                runSpacing: 6,
                 alignment: WrapAlignment.center,
                 children: [
                   FilledButton.tonalIcon(
-                    icon: const Icon(Icons.share, size: 18),
+                    icon: const Icon(Icons.print_outlined, size: 18),
                     onPressed: () async {
                       final boundary =
                           _clinicQrKey.currentContext?.findRenderObject()
@@ -723,29 +774,40 @@ class _ClinicQrSectionState extends State<ClinicQrSection> {
                               mimeType: 'image/png',
                             ),
                           ],
-                          fileNameOverrides: ['meditrust-clinic-qr.png'],
+                          fileNameOverrides: ['meditrust-patient-clinic-qr.png'],
                         ),
                       );
                     },
-                    label: const Text('مشاركة QR كصورة'),
+                    label: const Text('حفظ / مشاركة QR للطباعة'),
                   ),
                   OutlinedButton(
-                    onPressed: () => Clipboard.setData(
-                      ClipboardData(text: pass!['token'] as String),
-                    ),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: token));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('تم نسخ كود العيادة.')),
+                      );
+                    },
                     child: const Text('نسخ الكود'),
+                  ),
+                  OutlinedButton(
+                    onPressed: busy ? null : () => generate(rotate: true),
+                    child: const Text('استبدال الكود'),
                   ),
                   TextButton(
                     onPressed: busy ? null : revoke,
-                    child: const Text('إلغاء فورًا'),
+                    child: const Text('إيقاف الكود'),
                   ),
                 ],
               ),
             ] else
               FilledButton.tonalIcon(
-                onPressed: busy ? null : generate,
-                icon: const Icon(Icons.timer_outlined),
-                label: const Text('توليد كود QR مؤقت للطبيب (15 دقيقة)'),
+                onPressed: busy ? null : () => generate(rotate: pass != null),
+                icon: const Icon(Icons.qr_code_2),
+                label: Text(
+                  pass != null
+                      ? 'ترقية الكود القديم إلى كود ثابت للطباعة'
+                      : 'إنشاء بطاقة QR ثابتة للطبيب',
+                ),
               ),
           ],
         ),

@@ -369,7 +369,8 @@ model ClinicAccessPass {
   patientId      String         @db.Uuid
   patient        PatientProfile @relation(fields: [patientId], references: [id], onDelete: NoAction)
   tokenHash      String         @unique
-  expiresAt      DateTime       @db.Timestamptz(3)
+  tokenEncrypted String?
+  expiresAt      DateTime?      @db.Timestamptz(3)
   revokedAt      DateTime?      @db.Timestamptz(3)
   usedAt         DateTime?      @db.Timestamptz(3)
   usedByDoctorId String?        @db.Uuid

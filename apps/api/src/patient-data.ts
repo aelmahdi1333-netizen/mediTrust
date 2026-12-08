@@ -26,7 +26,7 @@ const activityActions = ['medical.entry.created', 'medical.entry.edited', 'medic
   'medical.timeline.exported', 'medical.document.created', 'medical.document.reprocessed', 'medical.document.approved',
   'medical.document.rejected', 'medical.document.deleted', 'medical.document.shared',
   'medical.document.shared_accepted', 'medical.emergency.published', 'medical.emergency.rotated', 'medical.emergency.revoked',
-  'medical.emergency.scanned', 'medical.task.created', 'medical.task.completed', 'medical.task.reopened',
+  'medical.emergency.scanned', 'medical.clinic_qr.created', 'medical.clinic_qr.rotated', 'medical.task.created', 'medical.task.completed', 'medical.task.reopened',
   'medical.ai.question', 'doctor.document.added', 'doctor.entry.added'];
 
 function maskEmail(email: string): string {
