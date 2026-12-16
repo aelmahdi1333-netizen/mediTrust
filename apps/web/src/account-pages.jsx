@@ -281,6 +281,7 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
   const [rows, setRows, error] = useRows(api, `/operations/accounts?${new URLSearchParams({ q: query })}`);
   const [companies] = useRows(api, '/operations/companies');
   const [policy, setPolicy] = useRows(api, '/operations/policy');
+  const [opNotifs, setOpNotifs] = useRows(api, '/operations/notifications');
   const [activateCompany, setActivateCompany] = useState({});
   const [activateRole, setActivateRole] = useState({});
   const [confirmAction, setConfirmAction] = useState(null);
@@ -288,6 +289,58 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
   const guestRows = (rows ?? []).filter((r) => r.isGuest);
   return <>
     <SectionTitle title="إدارة الحسابات والأفراد" detail="أضف أفرادًا جددًا وتحكم في حالة وصلاحية وحد الرفع اليومي لكل الحسابات." />
+    {opNotifs?.items?.length > 0 && (
+      <section className="panel" style={{ border: '1px solid var(--line)', background: '#f8fafc' }}>
+        <div className="section-head" style={{ marginBottom: '0.5rem' }}>
+          <h2 style={{ margin: 0 }}>إشعارات المشغّل {opNotifs.unreadCount > 0 ? `(${opNotifs.unreadCount} غير مقروء)` : ''}</h2>
+          {opNotifs.unreadCount > 0 && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={saving}
+              onClick={() => run(async () => {
+                await api('/operations/notifications/read-all', { body: {} });
+                setOpNotifs((prev) => prev ? {
+                  ...prev,
+                  unreadCount: 0,
+                  items: prev.items.map((n) => ({ ...n, readAt: n.readAt || new Date().toISOString() })),
+                } : prev);
+              })}
+            >
+              قراءة الكل
+            </button>
+          )}
+        </div>
+        {opNotifs.items.map((n) => (
+          <div className="record" key={n.id} style={{ opacity: n.readAt ? 0.65 : 1 }}>
+            <div>
+              <strong>{n.title}</strong>
+              <small>{date(n.createdAt)}</small>
+              <p style={{ margin: '0.2rem 0 0' }}>{n.body}</p>
+            </div>
+            {!n.readAt && (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={saving}
+                  onClick={() => run(async () => {
+                    await api(`/operations/notifications/${n.id}/read`, { body: {} });
+                    setOpNotifs((prev) => prev ? {
+                      ...prev,
+                      unreadCount: Math.max(0, prev.unreadCount - 1),
+                      items: prev.items.map((item) => item.id === n.id ? { ...item, readAt: new Date().toISOString() } : item),
+                    } : prev);
+                  })}
+                >
+                  تحديد كمقروء
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      </section>
+    )}
     <section className="panel">
       <h2>الحدود اليومية الافتراضية</h2>
       <form className="filter-form" onSubmit={(event) => {

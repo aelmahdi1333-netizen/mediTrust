@@ -296,6 +296,39 @@ export class AccountController {
     };
   }
 
+  @Get('operations/notifications')
+  async operatorNotifications(@CurrentIdentity() identity: Identity) {
+    const actor = await this.operator(identity);
+    const items = await this.db.notification.findMany({
+      where: { userId: actor.id, audience: 'OPERATOR' },
+      select: { id: true, kind: true, title: true, body: true, readAt: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+    const unreadCount = items.filter((n) => !n.readAt).length;
+    return { unreadCount, items };
+  }
+
+  @Post('operations/notifications/:id/read')
+  async markOperatorNotificationRead(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
+    const actor = await this.operator(identity);
+    await this.db.notification.updateMany({
+      where: { id, userId: actor.id, audience: 'OPERATOR', readAt: null },
+      data: { readAt: new Date() },
+    });
+    return { read: true };
+  }
+
+  @Post('operations/notifications/read-all')
+  async markAllOperatorNotificationsRead(@CurrentIdentity() identity: Identity) {
+    const actor = await this.operator(identity);
+    await this.db.notification.updateMany({
+      where: { userId: actor.id, audience: 'OPERATOR', readAt: null },
+      data: { readAt: new Date() },
+    });
+    return { readAll: true };
+  }
+
   @Get('operations/accounts')
   async list(@CurrentIdentity() identity: Identity, @Query() query: AccountFilter) {
     await this.operator(identity);
