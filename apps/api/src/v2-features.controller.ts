@@ -773,7 +773,7 @@ export class V2FeaturesController {
       counts: {
         submitted: items.filter((i) => i.status === 'SUBMITTED').length,
         inReview: items.filter((i) => i.status === 'IN_REVIEW').length,
-        verified: items.filter((i) => i.status === 'VERIFIED').length,
+        verified: items.filter((i) => (i.document ? i.document.status === 'APPROVED' : i.status === 'VERIFIED')).length,
         referredToDoctor: items.filter((i) => i.status === 'REFERRED_TO_DOCTOR').length,
       },
       items,
@@ -798,6 +798,52 @@ export class V2FeaturesController {
     });
     if (!req || !req.documentId) throw new NotFoundException('Document not available for this review');
     return this.streamReviewDocument(req.patientId, req.documentId);
+  }
+
+  private async syncDocumentStatusFromReview(
+    tx: Prisma.TransactionClient,
+    existing: { patientId: string; documentId: string | null; companyId?: string | null },
+    reviewStatus: ReviewRequestStatus,
+    actorId: string,
+  ): Promise<'APPROVED' | 'REJECTED' | 'NEEDS_INFO' | null> {
+    if (!existing.documentId) return null;
+    const targetStatus: 'APPROVED' | 'REJECTED' | 'NEEDS_INFO' | null =
+      reviewStatus === 'VERIFIED'
+        ? 'APPROVED'
+        : reviewStatus === 'NEEDS_CLARIFICATION'
+          ? 'NEEDS_INFO'
+          : reviewStatus === 'CLOSED'
+            ? 'REJECTED'
+            : null;
+    if (!targetStatus) return null;
+
+    await tx.$queryRaw`SELECT set_config('medical.patient_id', ${existing.patientId}, true)`;
+    const where: Prisma.DocumentWhereInput = {
+      id: existing.documentId,
+      patientId: existing.patientId,
+      ...(targetStatus === 'REJECTED' ? { status: { not: 'APPROVED' } } : {}),
+    };
+    const updatedDoc = await tx.document.updateMany({
+      where,
+      data: { status: targetStatus, version: { increment: 1 } },
+    });
+    if (updatedDoc.count > 0) {
+      const action =
+        targetStatus === 'APPROVED'
+          ? 'medical.document.approved'
+          : targetStatus === 'REJECTED'
+            ? 'medical.document.rejected'
+            : 'medical.document.needs_info';
+      await tx.auditEvent.create({
+        data: {
+          actorId,
+          ...(existing.companyId ? { companyId: existing.companyId } : {}),
+          resourceId: existing.documentId,
+          action,
+        },
+      });
+    }
+    return targetStatus;
   }
 
   @Post('call-center/reviews/:id/decide')
@@ -837,6 +883,8 @@ export class V2FeaturesController {
         select: { id: true, status: true, reviewerNote: true, reviewedByRole: true, reviewedAt: true },
       });
 
+      const documentStatus = await this.syncDocumentStatusFromReview(tx, existing, dto.status, actor.id);
+
       await tx.auditEvent.create({
         data: { actorId: actor.id, companyId: existing.companyId, resourceId: existing.id, action: 'review.call_center.updated' },
       });
@@ -865,7 +913,7 @@ export class V2FeaturesController {
           `${existing.title}${dto.reviewerNote?.trim() ? ` — ${dto.reviewerNote.trim()}` : ''}`,
         );
       }
-      return updated;
+      return { ...updated, ...(documentStatus ? { documentStatus } : {}) };
     });
   }
 
@@ -956,6 +1004,7 @@ export class V2FeaturesController {
         },
         select: { id: true, status: true, reviewerNote: true, reviewedByRole: true, reviewedAt: true },
       });
+      const documentStatus = await this.syncDocumentStatusFromReview(tx, existing, dto.status, doctor.id);
       await tx.auditEvent.create({
         data: { actorId: doctor.id, companyId: existing.companyId ?? companyIds[0], resourceId: existing.id, action: 'review.doctor.responded' },
       });
@@ -966,7 +1015,7 @@ export class V2FeaturesController {
         `رد الطبيب على طلب المراجعة: ${existing.title}`,
         `د. ${doctor.displayName || doctor.email}: ${dto.reviewerNote}`,
       );
-      return updated;
+      return { ...updated, ...(documentStatus ? { documentStatus } : {}) };
     });
   }
 

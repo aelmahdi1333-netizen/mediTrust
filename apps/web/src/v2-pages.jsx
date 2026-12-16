@@ -24,6 +24,8 @@ const docStatusLabels = {
   QUEUED: "بانتظار المعالجة",
   PROCESSING: "قيد القراءة",
   REVIEW: "جاهز للمراجعة",
+  NEEDS_TYPE_CONFIRMATION: "يحتاج تأكيد نوع المستند",
+  NEEDS_INFO: "يحتاج معلومات إضافية",
   APPROVED: "معتمَد",
   REJECTED: "مرفوض",
   FAILED: "تعذّرت القراءة",
