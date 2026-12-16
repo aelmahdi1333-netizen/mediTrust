@@ -138,7 +138,7 @@ export class BrowserAuth {
   @Get('options')
   options() {
     const selfService = process.env.IDENTITY_SMTP_PROVIDER !== 'disabled';
-    return { google: selfService && process.env.WEB_OIDC_GOOGLE_ENABLED === 'true', selfService };
+    return { google: false, selfService };
   }
 
   @Post('verify-company-code')
@@ -237,8 +237,8 @@ export class BrowserAuth {
   }
 
   @Get('google')
-  google(@Req() request: WebRequest, @Res() response: WebResponse) {
-    return this.begin(request, response, 'google');
+  google(@Res() response: WebResponse) {
+    return response.status(410).json({ statusCode: 410, message: 'Google sign-in is disabled; use company invitation or join code' });
   }
 
   @Get('password')

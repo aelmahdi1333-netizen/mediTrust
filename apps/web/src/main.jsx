@@ -555,19 +555,6 @@ function UnifiedLoginPage({ error: initialError, onSignedIn }) {
           </button>
         </form>
 
-        <div className="simple-login-divider" aria-hidden="true">
-          <span>أو</span>
-        </div>
-
-        <a
-          className="button simple-google-btn"
-          href="/v1/auth/google"
-          onClick={handleGoogleClick}
-        >
-          <GoogleMark />
-          <span>تسجيل الدخول بواسطة جوجل</span>
-        </a>
-
         <div className="simple-login-links">
           {signInOptions?.selfService !== false && (
             <>
@@ -604,7 +591,7 @@ function UnifiedLoginPage({ error: initialError, onSignedIn }) {
         )}
 
         {(signInOptions?.selfService === false || message === "managed") && (
-          <p className="access-hint">تواصل مع الإدارة لإنشاء حساب أو تفعيل الدخول بحساب Google.</p>
+          <p className="access-hint">تواصل مع الإدارة لإنشاء حساب عبر دعوة الشركة أو كود الانضمام.</p>
         )}
       </section>
       <footer className="simple-login-footer">
@@ -675,7 +662,7 @@ function SignIn({ error }) {
       {bannerOpen && (
         <div className="home-promo-bar">
           <span>
-            سجّل دخولك بالبريد الإلكتروني أو حساب <strong>Google</strong> وسيتم توجيهك تلقائيًا لمساحتك (فرد، شركة، كول سنتر، أو طبيب).
+            سجّل دخولك بالبريد الإلكتروني وكلمة المرور وسيتم توجيهك تلقائيًا لمساحتك (فرد، شركة، كول سنتر، أو طبيب).
           </span>
           <a className="home-promo-cta" href="/v1/auth/login">
             سجّل الآن

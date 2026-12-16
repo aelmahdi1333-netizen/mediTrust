@@ -8,6 +8,7 @@
   "supportedLocales": ["ar", "en"],
   "defaultLocale": "ar",
   "registrationAllowed": false,
+  "identityProviders": [],
   "registrationEmailAsUsername": true,
   "verifyEmail": true,
   "resetPasswordAllowed": true,
