@@ -177,6 +177,7 @@ export class PortalController {
             'SYSTEM',
             'مستخدم ضيف جديد بانتظار التفعيل',
             `سجّل ${user.displayName || user.email} (${user.email}) كضيف عبر Gmail بانتظار ربطه بشركة وتفعيله.`,
+            'OPERATOR',
           );
         }
       }

@@ -418,8 +418,8 @@ export class V2FeaturesController {
     const now = Date.now();
     const [rawItems, upcomingTasks] = await Promise.all([
       this.db.notification.findMany({
-        where: { userId: user.id },
-        select: { id: true, kind: true, title: true, body: true, readAt: true, createdAt: true },
+        where: { userId: user.id, audience: 'USER' },
+        select: { id: true, audience: true, kind: true, title: true, body: true, readAt: true, createdAt: true },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 40,
       }),

@@ -147,11 +147,13 @@ export async function createUserNotification(
   kind: NotificationKind,
   title: string,
   body: string,
+  audience: 'USER' | 'OPERATOR' | 'COMPANY_ADMIN' = 'USER',
 ) {
   await tx.notification.create({
     data: {
       id: randomUUID(),
       userId,
+      audience,
       kind,
       title: title.slice(0, 180),
       body: body.slice(0, 600),
