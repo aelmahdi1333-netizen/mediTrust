@@ -827,10 +827,21 @@ export class AccountController {
     const actor = await this.operator(identity, true);
     return this.supportScope('medical.support_operator', 'yes', async (tx) => {
       const changed = await tx.supportRequest.updateMany({ where: { id, status: { not: input.status } }, data: { status: input.status } });
-      const request = await tx.supportRequest.findUnique({ where: { id }, select: requestFields });
+      const request = await tx.supportRequest.findUnique({ where: { id }, select: { ...requestFields, userId: true } });
       if (!request) throw new NotFoundException();
-      if (changed.count) await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'support.status.changed' } });
-      return request;
+      if (changed.count) {
+        await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'support.status.changed' } });
+        const statusAr = input.status === 'RESOLVED' ? 'تم الحل' : input.status === 'IN_PROGRESS' ? 'قيد المعالجة' : 'مفتوح';
+        await createUserNotification(
+          tx,
+          request.userId,
+          'SYSTEM',
+          `تحديث حالة طلب الدعم: ${statusAr}`,
+          `تم تحديث حالة طلب الدعم الخاص بك إلى (${statusAr}).`,
+        );
+      }
+      const { userId: _uid, ...safeRequest } = request;
+      return safeRequest;
     });
   }
 
