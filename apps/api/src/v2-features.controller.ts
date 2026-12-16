@@ -669,6 +669,24 @@ export class V2FeaturesController {
       }
     }
 
+    let assignedAgentUserId: string | null = null;
+    if (target === 'CALL_CENTER') {
+      if (!companyId) {
+        throw new BadRequestException('لا توجد شركة مفعّلة مرتبطة بحسابك لمراجعة الكول سنتر؛ يمكنك اختيار مراجعة الطبيب.');
+      }
+      const activeAgents = await this.db.membership.findMany({
+        where: { companyId, role: 'CALL_CENTER', endedAt: null, user: { disabledAt: null } },
+        select: { userId: true },
+        orderBy: { joinedAt: 'asc' },
+        take: 50,
+      });
+      if (!activeAgents.length) {
+        throw new BadRequestException('لا يوجد موظفو كول سنتر نشطون في هذه الشركة حالياً؛ يمكنك اختيار مراجعة الطبيب بدلاً من ذلك.');
+      }
+      const existingCount = await this.db.prescriptionReviewRequest.count({ where: { companyId, target: 'CALL_CENTER' } });
+      assignedAgentUserId = activeAgents[existingCount % activeAgents.length].userId;
+    }
+
     const created = await this.patients.scoped(user.id, async (tx, patientId) => {
       if (dto.documentId) {
         const doc = await tx.document.findFirst({ where: { id: dto.documentId, patientId }, select: { id: true } });
@@ -698,24 +716,15 @@ export class V2FeaturesController {
       return req;
     });
 
-    // Notify Call Center agents (or chosen Doctor)
-    if (target === 'CALL_CENTER' && companyId) {
-      const agents = await this.db.membership.findMany({
-        where: { companyId, role: { in: ['CALL_CENTER', 'ADMIN'] }, endedAt: null, user: { disabledAt: null } },
-        select: { userId: true },
-        take: 15,
-      });
-      for (const a of agents) {
-        if (a.userId !== user.id) {
-          await createUserNotification(
-            this.db,
-            a.userId,
-            'REVIEW_UPDATE',
-            'طلب مراجعة جديد في الكول سنتر',
-            `أرسل ${user.displayName || user.email} طلب مراجعة: ${dto.title}`,
-          );
-        }
-      }
+    // Notify assigned Call Center agent (round-robin) or chosen Doctor
+    if (target === 'CALL_CENTER' && assignedAgentUserId && assignedAgentUserId !== user.id) {
+      await createUserNotification(
+        this.db,
+        assignedAgentUserId,
+        'REVIEW_UPDATE',
+        'طلب مراجعة جديد مُسند إليك في الكول سنتر',
+        `أرسل ${user.displayName || user.email} طلب مراجعة: ${dto.title}`,
+      );
     } else if (target === 'DOCTOR' && assignedDoctorId && assignedDoctorId !== user.id) {
       await createUserNotification(
         this.db,
