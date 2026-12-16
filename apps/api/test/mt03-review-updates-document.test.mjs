@@ -4,7 +4,15 @@ import { V2FeaturesController } from '../../../dist/v2-features.controller.js';
 
 function makeController(initialDocStatus = 'REVIEW') {
   const state = {
-    doc: { id: 'doc-1', patientId: 'pat-1', status: initialDocStatus, version: 1 },
+    doc: {
+      id: 'doc-1',
+      patientId: 'pat-1',
+      status: initialDocStatus,
+      version: 1,
+      kind: 'PRESCRIPTION',
+      draft: { items: [{ kind: 'MEDICATION', title: 'Amoxicillin 500mg', details: { dose: '500mg' } }] },
+    },
+    entries: [],
     review: {
       id: 'rev-1',
       patientId: 'pat-1',
@@ -41,8 +49,10 @@ function makeController(initialDocStatus = 'REVIEW') {
       },
     },
     document: {
+      findFirst: async ({ where }) => (where.id === state.doc.id && where.patientId === state.doc.patientId ? { ...state.doc } : null),
       updateMany: async ({ where, data }) => {
         if (where.status?.not && state.doc.status === where.status.not) return { count: 0 };
+        if (where.version !== undefined && where.version !== state.doc.version) return { count: 0 };
         if (where.id === state.doc.id && where.patientId === state.doc.patientId) {
           state.doc = {
             ...state.doc,
@@ -52,6 +62,12 @@ function makeController(initialDocStatus = 'REVIEW') {
           return { count: 1 };
         }
         return { count: 0 };
+      },
+    },
+    medicalEntry: {
+      create: async ({ data }) => {
+        state.entries.push(data);
+        return { id: `entry-${state.entries.length}` };
       },
     },
     auditEvent: {
@@ -93,6 +109,9 @@ test('MT-03: callCenterDecide VERIFIED moves Document.status to APPROVED in the 
   assert.equal(state.review.reviewedBy, 'agent-1');
   assert.ok(state.review.reviewedAt instanceof Date);
   assert.equal(res.documentStatus, 'APPROVED');
+  assert.equal(state.entries.length, 1);
+  assert.equal(state.entries[0].documentId, 'doc-1');
+  assert.equal(state.entries[0].title, 'Amoxicillin 500mg');
   assert.ok(state.audits.some((a) => a.action === 'medical.document.approved' && a.resourceId === 'doc-1'));
 });
 

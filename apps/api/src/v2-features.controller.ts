@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import {
-  BadRequestException, Body, Controller, ForbiddenException, Get, Header, NotFoundException, Optional,
+  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, NotFoundException, Optional,
   Param, ParseUUIDPipe, Post, ServiceUnavailableException, StreamableFile, UseGuards,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
@@ -11,7 +11,7 @@ import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from 
 import { InvitationsMail } from './companies.js';
 import { Db, required } from './db.js';
 import { ReminderDispatcher } from './reminders.js';
-import type { DependentRelation, NotificationKind, Prisma, ReviewRequestStatus, ReviewTarget } from './generated/prisma/client.js';
+import type { DependentRelation, EntryKind, NotificationKind, Prisma, ReviewRequestStatus, ReviewTarget } from './generated/prisma/client.js';
 import { decryptModelApiKey, encryptModelApiKey } from './model-secrets.js';
 import { geminiDrugInteractionCheck } from './ocr-adapters.js';
 import { PatientData, patientAudit } from './patient-data.js';
@@ -893,31 +893,75 @@ export class V2FeaturesController {
     if (!targetStatus) return null;
 
     await tx.$queryRaw`SELECT set_config('medical.patient_id', ${existing.patientId}, true)`;
-    const where: Prisma.DocumentWhereInput = {
-      id: existing.documentId,
-      patientId: existing.patientId,
-      ...(targetStatus === 'REJECTED' ? { status: { not: 'APPROVED' } } : {}),
-    };
+    const doc = await tx.document.findFirst({
+      where: { id: existing.documentId, patientId: existing.patientId },
+      select: { id: true, status: true, version: true, kind: true, draft: true },
+    });
+    if (!doc) return null;
+    if (targetStatus === 'REJECTED' && doc.status === 'APPROVED') return doc.status as 'APPROVED';
+
     const updatedDoc = await tx.document.updateMany({
-      where,
+      where: {
+        id: doc.id,
+        patientId: existing.patientId,
+        version: doc.version,
+        ...(targetStatus === 'REJECTED' ? { status: { not: 'APPROVED' } } : {}),
+      },
       data: { status: targetStatus, version: { increment: 1 } },
     });
-    if (updatedDoc.count > 0) {
-      const action =
-        targetStatus === 'APPROVED'
-          ? 'medical.document.approved'
-          : targetStatus === 'REJECTED'
-            ? 'medical.document.rejected'
-            : 'medical.document.needs_info';
-      await tx.auditEvent.create({
-        data: {
-          actorId,
-          ...(existing.companyId ? { companyId: existing.companyId } : {}),
-          resourceId: existing.documentId,
-          action,
-        },
-      });
+    if (updatedDoc.count === 0) {
+      throw new ConflictException('Document was modified concurrently; reload and retry');
     }
+
+    if (targetStatus === 'APPROVED' && doc.status !== 'APPROVED') {
+      const draftObj = doc.draft && typeof doc.draft === 'object' ? (doc.draft as Record<string, unknown>) : null;
+      const rawItems = Array.isArray(draftObj?.items)
+        ? draftObj.items
+        : Array.isArray(draftObj?.entries)
+          ? draftObj.entries
+          : [];
+      const fallbackKind: EntryKind =
+        doc.kind === 'LAB_REPORT' ? 'LAB_RESULT' : doc.kind === 'PRESCRIPTION' ? 'MEDICATION' : 'CONDITION';
+      const allowedKinds = new Set<EntryKind>(['ALLERGY', 'CONDITION', 'MEDICATION', 'LAB_RESULT']);
+      for (const raw of rawItems) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const title = typeof item.title === 'string' ? item.title.trim().slice(0, 180) : '';
+        if (!title) continue;
+        const kind = typeof item.kind === 'string' && allowedKinds.has(item.kind as EntryKind)
+          ? (item.kind as EntryKind)
+          : fallbackKind;
+        const details = item.details && typeof item.details === 'object' && !Array.isArray(item.details)
+          ? (item.details as Prisma.InputJsonValue)
+          : {};
+        await tx.medicalEntry.create({
+          data: {
+            patientId: existing.patientId,
+            documentId: doc.id,
+            kind,
+            title,
+            details,
+            reviewedBy: actorId,
+          },
+          select: { id: true },
+        });
+      }
+    }
+
+    const action =
+      targetStatus === 'APPROVED'
+        ? 'medical.document.approved'
+        : targetStatus === 'REJECTED'
+          ? 'medical.document.rejected'
+          : 'medical.document.needs_info';
+    await tx.auditEvent.create({
+      data: {
+        actorId,
+        ...(existing.companyId ? { companyId: existing.companyId } : {}),
+        resourceId: existing.documentId,
+        action,
+      },
+    });
     return targetStatus;
   }
 
