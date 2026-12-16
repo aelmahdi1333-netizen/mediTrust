@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { DEFAULT_PRIVACY_CONFIG } from './privacy-config.js';
 import { actionNames, Activity, SectionTitle } from './workspace.jsx';
 
 const types = {
@@ -97,15 +98,38 @@ function RowStatus({ rows, error, empty }) {
 
 export function PublicInformation({ page, Brand }) {
   const [contactSent, setContactSent] = useState(false);
+  const [privacyCfg, setPrivacyCfg] = useState(DEFAULT_PRIVACY_CONFIG);
   const supportEmail = 'support@meditrust.eg';
+  useEffect(() => {
+    if (page !== '/privacy') return;
+    fetch('/v1/privacy-config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => { if (data?.dataController) setPrivacyCfg(data); })
+      .catch(() => undefined);
+  }, [page]);
   return <main className="emergency-page">
     <header><Brand /><a className="quiet" href="/">الصفحة الرئيسية</a></header>
     <article className="panel">
       {page === '/privacy' ? <div className="form">
-        <h1>خصوصية بياناتك</h1>
-        <p>يحفظ mediTrust بيانات الحساب والعضوية والبنود والمستندات التي تضيفها إلى سجلك الصحي.</p>
-        <p>تستخدم إدارة الشركة بيانات العضوية لإدارة الأعضاء والدعوات. ويختار صاحب الملف بنفسه الحقول والبنود التي تظهر في بطاقة الطوارئ، ويمكن لأي شخص يمتلك الرمز فتح الملخص المنشور.</p>
-        <p>يمكنك إيقاف مشاركة البطاقة في أي وقت من حسابك، وتنزيل نسخة من بنود السجل بعد التحقق بخطوتين. ومن صفحة الدعم يمكنك طلب تصحيح البيانات أو حذفها لمراجعة طلبك.</p>
+        <h1>سياسة الخصوصية وحماية البيانات</h1>
+        <p><strong>متحكّم البيانات (Data Controller):</strong> <bdi>{privacyCfg.dataController}</bdi></p>
+        <p><strong>جهة التواصل للخصوصية:</strong> <a className="quiet" href={`mailto:${privacyCfg.privacyContact}`} dir="ltr">{privacyCfg.privacyContact}</a></p>
+        <h2>البيانات التي نعالجها</h2>
+        <p>يحفظ mediTrust بيانات الحساب والعضوية والبنود والمستندات التي تضيفها إلى سجلك الصحي. وتستخدم إدارة الشركة بيانات العضوية لإدارة الأعضاء والدعوات دون الاطلاع على ملفك الطبي الشخصي.</p>
+        <h2>مدد الاحتفاظ بالبيانات</h2>
+        <ul>
+          <li>{privacyCfg.retention.medicalRecordsAndDocuments.labelAr}</li>
+          <li>{privacyCfg.retention.auditLog.labelAr}</li>
+          <li>{privacyCfg.retention.authAndSessionLogs.labelAr}</li>
+          <li>{privacyCfg.retention.supportTickets.labelAr}</li>
+          <li>{privacyCfg.retention.accountDeletion.labelAr}</li>
+        </ul>
+        <h2>معالجو البيانات الفرعيون</h2>
+        <ul>
+          {(privacyCfg.subProcessors || []).map((sp, idx) => <li key={idx}>{sp.roleAr}</li>)}
+        </ul>
+        <h2>حقوقك وطلب حذف الحساب</h2>
+        <p>يمكنك إيقاف مشاركة بطاقة الطوارئ في أي وقت، وتنزيل نسخة كاملة من سجلك الطبي بعد التحقق بخطوتين (MFA)، وطلب تصحيح البيانات أو حذف الحساب خلال مهلة استجابة لا تتجاوز <strong>{privacyCfg.deletionSlaDays} يوماً</strong> مع تأكيد عند تقديم الطلب وعند إتمام الحذف.</p>
         <a className="quiet" href="/support">الدعم وطلبات البيانات</a>
       </div> : page === '/support' ? <div className="form">
         <h1>الدعم والتواصل</h1>

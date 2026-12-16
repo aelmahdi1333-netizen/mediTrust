@@ -14,6 +14,7 @@ import { EmergencyController, MedicalController } from './medical.controller.js'
 import { PatientData } from './patient-data.js';
 import { BrowserAuth } from './web-auth.js';
 import { openApi } from './openapi.js';
+import { getPrivacyConfig } from './privacy-config.js';
 import { AccountController } from './account.controller.js';
 import { V2FeaturesController } from './v2-features.controller.js';
 import { createUserNotification } from './v2-helpers.js';
@@ -75,6 +76,11 @@ export class PublicController {
   @Header('Content-Type', 'application/json')
   contract() {
     return openApi;
+  }
+
+  @Get('privacy-config')
+  privacyConfig() {
+    return getPrivacyConfig();
   }
 }
 
