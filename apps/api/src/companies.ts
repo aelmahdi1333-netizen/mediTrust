@@ -21,6 +21,9 @@ export function generateJoinCode(): string {
   return `MT-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
 }
 
+const JOIN_CODE_TTL_MS = 30 * 86_400_000;
+const nextJoinCodeExpiry = () => new Date(Date.now() + JOIN_CODE_TTL_MS);
+
 export async function validateCompanyCode(
   db: Pick<Prisma.TransactionClient, 'company' | 'invitation'>,
   rawCode: string | undefined,
@@ -31,9 +34,14 @@ export async function validateCompanyCode(
   const upper = trimmed.toUpperCase();
   const byJoinCode = await db.company.findFirst({
     where: { joinCode: upper, status: 'ACTIVE' },
-    select: { id: true, name: true, status: true, joinCode: true },
+    select: { id: true, name: true, status: true, joinCode: true, joinCodeExpiresAt: true },
   });
-  if (byJoinCode) return { kind: 'join_code' as const, company: byJoinCode };
+  if (byJoinCode) {
+    if (byJoinCode.joinCodeExpiresAt && byJoinCode.joinCodeExpiresAt <= new Date()) {
+      return null;
+    }
+    return { kind: 'join_code' as const, company: byJoinCode };
+  }
   if (/^[A-Za-z0-9_-]{43}$/.test(trimmed)) {
     const invitation = await db.invitation.findUnique({
       where: { tokenHash: hash(trimmed) },
@@ -210,8 +218,8 @@ export class Companies {
       await requireAdmin(tx, user, companyId);
       const updated = await tx.company.update({
         where: { id: companyId },
-        data: { joinCode: generateJoinCode() },
-        select: { id: true, joinCode: true },
+        data: { joinCode: generateJoinCode(), joinCodeExpiresAt: nextJoinCodeExpiry(), joinCodeRotatedAt: new Date() },
+        select: { id: true, joinCode: true, joinCodeExpiresAt: true, joinCodeRotatedAt: true },
       });
       await audit(tx, user.id, companyId, companyId, 'company.join_code.rotated');
       return updated;

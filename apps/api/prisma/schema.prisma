@@ -239,7 +239,9 @@ model Company {
   requester     User          @relation(fields: [requesterId], references: [id])
   createdAt     DateTime      @default(now())
   activatedAt   DateTime?
-  joinCode      String?       @unique
+  joinCode          String?       @unique
+  joinCodeExpiresAt DateTime?     @db.Timestamptz(3)
+  joinCodeRotatedAt DateTime?     @db.Timestamptz(3)
   portalLabel   String?
   supportEmail  String?
   accentColor   String?

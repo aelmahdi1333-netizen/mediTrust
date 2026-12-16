@@ -462,23 +462,30 @@ export class AccountController {
 
   @Get('operations/companies')
   async companies(@CurrentIdentity() identity: Identity) {
-    await this.operator(identity);
-    const rows = await this.db.company.findMany({
-      select: {
-        id: true, name: true, type: true, status: true, joinCode: true, portalLabel: true, supportEmail: true, accentColor: true,
-        createdAt: true, activatedAt: true,
-        requester: { select: { email: true } },
-        memberships: { where: { endedAt: null }, select: { role: true } },
-      },
-      orderBy: [{ createdAt: 'desc' }],
-      take: 100,
-    });
+    const actor = await this.operator(identity);
+    const [rows, adminMemberships] = await Promise.all([
+      this.db.company.findMany({
+        select: {
+          id: true, name: true, type: true, status: true, joinCode: true, joinCodeExpiresAt: true, portalLabel: true, supportEmail: true, accentColor: true,
+          createdAt: true, activatedAt: true,
+          requester: { select: { email: true } },
+          memberships: { where: { endedAt: null }, select: { role: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }],
+        take: 100,
+      }),
+      this.db.membership.findMany({
+        where: { userId: actor.id, role: 'ADMIN', endedAt: null },
+        select: { companyId: true },
+      }),
+    ]);
+    const adminCompanyIds = new Set(adminMemberships.map((m) => m.companyId));
     return rows.map((row) => ({
       id: row.id,
       name: row.name,
       type: row.type,
       status: row.status,
-      joinCode: row.joinCode,
+      ...(adminCompanyIds.has(row.id) ? { joinCode: row.joinCode, joinCodeExpiresAt: row.joinCodeExpiresAt } : {}),
       portalLabel: row.portalLabel,
       supportEmail: row.supportEmail,
       accentColor: row.accentColor,
@@ -546,12 +553,21 @@ export class AccountController {
 
   @Get('operations/companies/:companyId')
   async companyDetails(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string) {
-    await this.operator(identity);
-    const company = await this.db.company.findUnique({
-      where: { id: companyId },
-      select: { id: true, name: true, type: true, status: true, joinCode: true, portalLabel: true, supportEmail: true, accentColor: true, createdAt: true, activatedAt: true },
-    });
+    const actor = await this.operator(identity);
+    const [company, isCompanyAdmin] = await Promise.all([
+      this.db.company.findUnique({
+        where: { id: companyId },
+        select: { id: true, name: true, type: true, status: true, joinCode: true, joinCodeExpiresAt: true, portalLabel: true, supportEmail: true, accentColor: true, createdAt: true, activatedAt: true },
+      }),
+      this.db.membership.findFirst({
+        where: { userId: actor.id, companyId, role: 'ADMIN', endedAt: null },
+        select: { id: true },
+      }),
+    ]);
     if (!company) throw new NotFoundException();
+    const safeCompany = isCompanyAdmin
+      ? company
+      : (({ joinCode: _jc, joinCodeExpiresAt: _exp, ...rest }) => rest)(company);
     const memberships = await this.db.membership.findMany({
       where: { companyId },
       select: { id: true, role: true, joinedAt: true, endedAt: true, user: { select: { id: true, email: true, displayName: true, disabledAt: true } } },
@@ -564,7 +580,7 @@ export class AccountController {
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
-    return { company, memberships, invitations };
+    return { company: safeCompany, memberships, invitations };
   }
 
   @Post('operations/companies/:companyId/members')
@@ -656,8 +672,8 @@ export class AccountController {
       if (!existing) throw new NotFoundException();
       const updated = await tx.company.update({
         where: { id: companyId },
-        data: { joinCode: generateJoinCode() },
-        select: { id: true, joinCode: true },
+        data: { joinCode: generateJoinCode(), joinCodeExpiresAt: new Date(Date.now() + 30 * 86_400_000), joinCodeRotatedAt: new Date() },
+        select: { id: true, joinCode: true, joinCodeExpiresAt: true },
       });
       await tx.auditEvent.create({ data: { actorId: actor.id, companyId, resourceId: companyId, action: 'company.join_code.rotated' } });
       return updated;
