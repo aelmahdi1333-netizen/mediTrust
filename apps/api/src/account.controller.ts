@@ -345,6 +345,14 @@ export class AccountController {
       await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: targetUser.id, action: 'platform.account.activated' } });
 
       const roleAr = role === 'ADMIN' ? 'مسؤول شركة' : role === 'CALL_CENTER' ? 'موظف كول سنتر' : role === 'DOCTOR' ? 'طبيب' : 'عضو مشترك';
+      await tx.notification.updateMany({
+        where: {
+          audience: 'OPERATOR',
+          readAt: null,
+          body: { contains: targetUser.email },
+        },
+        data: { readAt: new Date() },
+      });
       await createUserNotification(
         tx,
         targetUser.id,
