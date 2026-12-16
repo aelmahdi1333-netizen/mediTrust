@@ -11,6 +11,7 @@ import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from 
 import { Db } from './db.js';
 import { Emergency } from './emergency.js';
 import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from './ocr-policy.js';
+import { currentMonthWindow, enforceMonthlyQuota, resolveEffectivePlan } from './plans.js';
 import { PatientData, type EntryInput } from './patient-data.js';
 import type { DocumentKind, TaskKind } from './generated/prisma/client.js';
 
@@ -243,10 +244,47 @@ export class MedicalController {
     return this.patients.listAiQuestions((await this.accounts.current(identity)).id);
   }
 
+  @Get('quota')
+  async monthlyQuota(@CurrentIdentity() identity: Identity) {
+    const user = await this.accounts.current(identity);
+    const plan = await resolveEffectivePlan(this.db, user.id);
+    const { start, end } = currentMonthWindow();
+    const { docsUsed, aiUsed } = await this.patients.scoped(user.id, async (tx, patientId) => {
+      const [docsUsed, aiUsed] = await Promise.all([
+        tx.document.count({ where: { patientId, createdAt: { gte: start, lt: end } } }),
+        tx.aiQuestion.count({ where: { patientId, createdAt: { gte: start, lt: end } } }),
+      ]);
+      return { docsUsed, aiUsed };
+    });
+    return {
+      plan,
+      periodStart: start.toISOString(),
+      periodEnd: end.toISOString(),
+      documents: {
+        used: docsUsed,
+        limit: plan.documentsPerMonth,
+        remaining: plan.documentsPerMonth === null ? null : Math.max(0, plan.documentsPerMonth - docsUsed),
+      },
+      aiQuestions: {
+        used: aiUsed,
+        limit: plan.aiQuestionsPerMonth,
+        remaining: plan.aiQuestionsPerMonth === null ? null : Math.max(0, plan.aiQuestionsPerMonth - aiUsed),
+      },
+      familyProfiles: { limit: plan.maxFamilyProfiles },
+    };
+  }
+
   @Post('ai-questions')
   async askAi(@CurrentIdentity() identity: Identity, @Body() dto: AiQuestionDto) {
+    const user = await this.accounts.current(identity);
+    const plan = await resolveEffectivePlan(this.db, user.id);
+    const { start, end } = currentMonthWindow();
+    const aiUsed = await this.patients.scoped(user.id, (tx, patientId) =>
+      tx.aiQuestion.count({ where: { patientId, createdAt: { gte: start, lt: end } } }),
+    );
+    await enforceMonthlyQuota('ai_question', aiUsed, plan);
     return this.patients.askAiAboutReports(
-      (await this.accounts.current(identity)).id,
+      user.id,
       dto.question,
       dto.documentId,
       dto.aiModelId,
@@ -259,6 +297,12 @@ export class MedicalController {
     @Query() query: DocumentUploadQuery, @Body() body: unknown) {
     if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
     const user = await this.accounts.current(identity);
+    const plan = await resolveEffectivePlan(this.db, user.id);
+    const { start, end } = currentMonthWindow();
+    const docsUsed = await this.patients.scoped(user.id, (tx, patientId) =>
+      tx.document.count({ where: { patientId, createdAt: { gte: start, lt: end } } }),
+    );
+    await enforceMonthlyQuota('document', docsUsed, plan);
     const models = await this.enabledServerModels();
     return this.patients.upload(user.id, query.kind, body, type.split(';', 1)[0],
       selectOcrProvider(query.provider, query.consent, models.map((item) => item.provider!).filter(Boolean)));
