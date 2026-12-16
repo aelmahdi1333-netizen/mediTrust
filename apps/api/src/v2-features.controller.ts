@@ -730,27 +730,24 @@ export class V2FeaturesController {
     return enriched;
   }
 
-  private async resolveCallCenterScope(userId: string, platformRole: string) {
+  private async resolveCallCenterScope(userId: string) {
     const memberships = await this.db.membership.findMany({
       where: { userId, role: { in: ['CALL_CENTER', 'ADMIN'] }, endedAt: null, company: { status: 'ACTIVE' } },
       select: { id: true, role: true, companyId: true, company: { select: { id: true, name: true, type: true } } },
       take: 30,
     });
-    const isOperator = platformRole === 'OPERATOR';
-    if (!isOperator && !memberships.length) {
-      throw new ForbiddenException('Call center workspace requires CALL_CENTER, company ADMIN, or OPERATOR role');
+    if (!memberships.length) {
+      throw new ForbiddenException('Call center workspace requires an active company CALL_CENTER or ADMIN membership');
     }
-    return { isOperator, memberships, companyIds: memberships.map((m) => m.companyId) };
+    return { isOperator: false, memberships, companyIds: memberships.map((m) => m.companyId) };
   }
 
   @Get('call-center/workspace')
   async callCenterWorkspace(@CurrentIdentity() identity: Identity) {
     const actor = await this.accounts.current(identity);
-    const scope = await this.resolveCallCenterScope(actor.id, actor.platformRole);
+    const scope = await this.resolveCallCenterScope(actor.id);
 
-    const where: Prisma.PrescriptionReviewRequestWhereInput = scope.isOperator
-      ? {}
-      : { companyId: { in: scope.companyIds } };
+    const where: Prisma.PrescriptionReviewRequestWhereInput = { companyId: { in: scope.companyIds } };
 
     const [rows, hospitals, doctors] = await Promise.all([
       this.db.prescriptionReviewRequest.findMany({
@@ -808,9 +805,9 @@ export class V2FeaturesController {
   @Header('Cache-Control', 'no-store')
   async callCenterReviewDocument(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
     const actor = await this.accounts.current(identity);
-    const scope = await this.resolveCallCenterScope(actor.id, actor.platformRole);
+    const scope = await this.resolveCallCenterScope(actor.id);
     const req = await this.db.prescriptionReviewRequest.findFirst({
-      where: { id, ...(scope.isOperator ? {} : { companyId: { in: scope.companyIds } }) },
+      where: { id, companyId: { in: scope.companyIds } },
       select: { patientId: true, documentId: true },
     });
     if (!req || !req.documentId) throw new NotFoundException('Document not available for this review');
@@ -870,18 +867,16 @@ export class V2FeaturesController {
     @Body() dto: CallCenterReviewDecisionDto,
   ) {
     const actor = await this.accounts.current(identity);
-    const scope = await this.resolveCallCenterScope(actor.id, actor.platformRole);
+    const scope = await this.resolveCallCenterScope(actor.id);
 
     return this.db.$transaction(async (tx) => {
       const existing = await tx.prescriptionReviewRequest.findFirst({
-        where: { id, ...(scope.isOperator ? {} : { companyId: { in: scope.companyIds } }) },
+        where: { id, companyId: { in: scope.companyIds } },
         include: { patient: { select: { userId: true } } },
       });
       if (!existing) throw new NotFoundException();
 
-      const actorRole = scope.isOperator
-        ? 'OPERATOR'
-        : scope.memberships.find((m) => m.companyId === existing.companyId)?.role ?? 'CALL_CENTER';
+      const actorRole = scope.memberships.find((m) => m.companyId === existing.companyId)?.role ?? 'CALL_CENTER';
 
       const updated = await tx.prescriptionReviewRequest.update({
         where: { id: existing.id },
