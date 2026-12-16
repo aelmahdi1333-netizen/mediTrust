@@ -318,7 +318,7 @@ export function NotificationsBell({ api, onNavigate, onTaskChanged }) {
 
           {browserPerm === "default" && (
             <div style={{ marginBottom: "0.65rem", padding: "0.5rem 0.65rem", borderRadius: "8px", background: "#f4f7fc", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
-              <small>فعّل إشعارات الدفع (Web Push) لتصلك تذكيرات الأدوية والمواعيد حتى عند إغلاق التبويب.</small>
+              <small>تصلك تذكيرات الأدوية والمواعيد عبر البريد الإلكتروني، ويمكنك أيضًا تفعيل إشعارات المتصفح.</small>
               <button
                 type="button"
                 className="secondary"

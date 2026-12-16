@@ -1,9 +1,13 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import webpush from 'web-push';
 import { Db } from './db.js';
 import { InvitationsMail } from './companies.js';
 import { createUserNotification } from './v2-helpers.js';
 
-export type PushDeliveryFn = (sub: { endpoint: string; p256dh: string; auth: string }, payload: { title: string; body: string; url: string }) => Promise<boolean>;
+export type PushDeliveryFn = (
+  sub: { id?: string; endpoint: string; p256dh: string; auth: string },
+  payload: { title: string; body: string; url: string },
+) => Promise<boolean>;
 
 @Injectable()
 export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
@@ -92,16 +96,23 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
       const subs = user.pushSubscriptions ?? [];
       if (subs.length > 0 && (deliverPush || this.vapidPublicKey())) {
         for (const sub of subs) {
+          let delivered = false;
           try {
-            const ok = deliverPush
+            delivered = deliverPush
               ? await deliverPush(sub, { title, body, url: '/' })
-              : await this.sendWebPushSignal(sub);
-            if (ok) {
-              deliveredByPush = true;
-              pushSent += 1;
+              : await this.sendWebPushSignal(sub, { title, body, url: '/' });
+          } catch (err: unknown) {
+            const statusCode = typeof err === 'object' && err !== null && 'statusCode' in err
+              ? Number((err as { statusCode?: unknown }).statusCode)
+              : 0;
+            if ((statusCode === 404 || statusCode === 410) && sub.id) {
+              await this.db.pushSubscription.deleteMany({ where: { id: sub.id } }).catch(() => {});
             }
-          } catch {
-            // Fall through to email fallback below
+          }
+          console.info('Reminder push delivery attempt', { taskId: task.id, subscriptionId: sub.id, delivered });
+          if (delivered) {
+            deliveredByPush = true;
+            pushSent += 1;
           }
         }
       }
@@ -120,16 +131,22 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
     return { checked: dueTasks.length, dispatched, pushSent, emailSent };
   }
 
-  private async sendWebPushSignal(sub: { endpoint: string }): Promise<boolean> {
-    if (!this.vapidPublicKey() || !process.env.VAPID_PRIVATE_KEY?.trim()) return false;
-    // Validate HTTPS endpoint before sending Web Push wake-up signal
+  private async sendWebPushSignal(
+    sub: { id: string; endpoint: string; p256dh: string; auth: string },
+    payload: { title: string; body: string; url: string },
+  ): Promise<boolean> {
+    const publicKey = this.vapidPublicKey();
+    const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
+    if (!publicKey || !privateKey) return false;
     const parsed = new URL(sub.endpoint);
     if (parsed.protocol !== 'https:') return false;
-    const res = await fetch(sub.endpoint, {
-      method: 'POST',
-      headers: { TTL: '300' },
-      signal: AbortSignal.timeout(5000),
-    });
-    return res.ok || res.status === 201;
+    const subject = process.env.VAPID_SUBJECT?.trim() || 'mailto:support@meditrust.eg';
+    webpush.setVapidDetails(subject, publicKey, privateKey);
+    const res = await webpush.sendNotification(
+      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+      JSON.stringify(payload),
+      { TTL: 300 },
+    );
+    return res.statusCode >= 200 && res.statusCode < 300;
   }
 }

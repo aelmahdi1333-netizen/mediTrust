@@ -74,3 +74,47 @@ test('MT-30: server-side ReminderDispatcher delivers via Web Push when subscribe
   assert.equal(pushes.length, 1);
   assert.equal(emails.some((e) => e.to === 'u2@example.com'), true, 'must fall back to email when push is denied');
 });
+
+test('MT-30: 410 Gone push error deletes dead PushSubscription and falls back to email', async () => {
+  const deletedSubs = [];
+  const emails = [];
+  const db = {
+    personalTask: {
+      findMany: async () => [{
+        id: 't-dead',
+        kind: 'OTHER',
+        title: 'تذكير فحص',
+        dueAt: new Date(Date.now() - 60_000),
+        patient: {
+          userId: 'u-dead',
+          user: {
+            id: 'u-dead',
+            email: 'deadsub@example.com',
+            displayName: 'Mona',
+            pushSubscriptions: [{ id: 'sub-gone', endpoint: 'https://push.example.com/gone', p256dh: 'k', auth: 'a' }],
+          },
+        },
+      }],
+      updateMany: async () => ({ count: 1 }),
+    },
+    pushSubscription: {
+      deleteMany: async ({ where }) => { deletedSubs.push(where.id); return { count: 1 }; },
+    },
+    notification: { create: async () => ({ id: 'n-dead' }) },
+  };
+  const mail = {
+    sendTransactionalEmail: async (to) => { emails.push(to); return true; },
+  };
+
+  const dispatcher = new ReminderDispatcher(db, mail);
+  const res = await dispatcher.dispatchDueReminders(new Date(), async () => {
+    const err = new Error('Gone');
+    err.statusCode = 410;
+    throw err;
+  });
+
+  assert.equal(res.pushSent, 0);
+  assert.equal(res.emailSent, 1);
+  assert.deepEqual(deletedSubs, ['sub-gone']);
+  assert.deepEqual(emails, ['deadsub@example.com']);
+});
