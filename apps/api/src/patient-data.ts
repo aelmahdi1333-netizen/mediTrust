@@ -96,11 +96,23 @@ export class PatientData {
     return this.scoped(userId, async (tx, patientId) => {
       const anchor = after && await tx.medicalEntry.findFirst({ where: { id: after, patientId }, select: { id: true, createdAt: true } });
       if (after && !anchor) throw new NotFoundException();
-      const literal = query?.replace(/[\\%_]/g, '\\$&');
-      const rows = await tx.medicalEntry.findMany({ where: { patientId, kind: emergencyOnly ? { not: 'LAB_RESULT' } : kind, archivedAt: archived ? { not: null } : null,
-        title: literal ? { contains: literal, mode: 'insensitive' } : undefined, ...(anchor ? { OR: [
+      const needle = query?.trim().toLowerCase() ?? '';
+      const rawTake = needle ? 500 : 51;
+      const fetched = await tx.medicalEntry.findMany({ where: { patientId, kind: emergencyOnly ? { not: 'LAB_RESULT' } : kind, archivedAt: archived ? { not: null } : null,
+        ...(anchor ? { OR: [
         { createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } },
-      ] } : {}) }, select: entrySelect, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 51 });
+      ] } : {}) }, select: entrySelect, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: rawTake });
+      const rows = needle
+        ? fetched.filter((row) => {
+            if (row.title.toLowerCase().includes(needle)) return true;
+            if (row.details && typeof row.details === 'object') {
+              return Object.values(row.details as Record<string, unknown>).some(
+                (v) => typeof v === 'string' && v.toLowerCase().includes(needle),
+              );
+            }
+            return false;
+          })
+        : fetched;
       await patientAudit(tx, userId, patientId, 'medical.timeline.read');
       return { items: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null };
     });
