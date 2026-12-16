@@ -1,5 +1,5 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { Db } from './db.js';
 import { InvitationsMail } from './companies.js';
 import { createUserNotification } from './v2-helpers.js';

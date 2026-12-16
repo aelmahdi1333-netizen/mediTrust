@@ -96,7 +96,7 @@ test('MT-24: resolving a DELETION support ticket does NOT send a deletion comple
   };
 
   const ctrl = new AccountController(db, accounts, mail);
-  await ctrl.handle({ sub: 'op', mfa: true, mfaAt: Math.floor(Date.now() / 1000) }, 'req-del-2', { status: 'RESOLVED' });
+  await ctrl.handle({ sub: 'op', mfa: true, authTime: Math.floor(Date.now() / 1000) }, 'req-del-2', { status: 'RESOLVED' });
   assert.equal(emails.length, 0);
 });
 
@@ -133,7 +133,7 @@ test('MT-24: executeDeletionPurge deletes patient records, keeps audit trail, an
   };
 
   const ctrl = new AccountController(db, accounts, mail);
-  const res = await ctrl.executeDeletionPurge({ sub: 'op', mfa: true, mfaAt: Math.floor(Date.now() / 1000) }, 'req-del-3');
+  const res = await ctrl.executeDeletionPurge({ sub: 'op', mfa: true, authTime: Math.floor(Date.now() / 1000) }, 'req-del-3');
   assert.equal(res.status, 'RESOLVED');
   assert.equal(res.purged.documents, 3);
   assert.equal(res.purged.entries, 4);

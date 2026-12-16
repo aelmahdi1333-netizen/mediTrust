@@ -60,13 +60,14 @@ test('MT-05: operator notifications inbox is forbidden to non-operators and isol
 
   // Operator reads only OPERATOR notifications and marks read within OPERATOR audience
   const opCtrl = new AccountController(db, { current: async () => ({ id: 'op1', platformRole: 'OPERATOR' }) }, {});
-  const inbox = await opCtrl.operatorNotifications({ sub: 'op' });
+  const opIdentity = { sub: 'op', mfa: true, authTime: Math.floor(Date.now() / 1000) };
+  const inbox = await opCtrl.operatorNotifications(opIdentity);
   assert.equal(capturedWhere?.audience, 'OPERATOR');
   assert.equal(inbox.items.length, 1);
   assert.equal(inbox.items[0].id, 'n-op');
   assert.equal(inbox.unreadCount, 1);
 
-  await opCtrl.markOperatorNotificationRead({ sub: 'op' }, 'n-op');
+  await opCtrl.markOperatorNotificationRead(opIdentity, 'n-op');
   assert.equal(markReadWhere?.audience, 'OPERATOR');
   assert.equal(markReadWhere?.userId, 'op1');
 });
