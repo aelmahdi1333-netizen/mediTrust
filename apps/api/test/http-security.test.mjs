@@ -138,3 +138,40 @@ test('OIDC entry points share a request budget and the API denies framing', asyn
   const options = await fetch(`${origin}/v1/auth/options`);
   assert.deepEqual(await options.json(), { google: false, selfService: true });
 });
+
+test('passwordLogin seals session cookies, rejects bad credentials, and falls back when direct grant is disabled', async (context) => {
+  configure(context, {
+    WEB_ORIGIN: portal,
+    WEB_SESSION_KEY: '36'.repeat(32),
+    WEB_OIDC_CLIENT_ID: 'test-web',
+    OIDC_ISSUER: issuer,
+    NODE_ENV: 'test',
+  });
+  const tokenEndpoint = `${issuer}/token`;
+  const metadataEndpoint = `${issuer}/.well-known/openid-configuration`;
+  let nextTokenResponse = () => Response.json({ access_token: 'direct-token', refresh_token: 'direct-refresh', token_type: 'Bearer', expires_in: 900 });
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === metadataEndpoint) return Response.json({
+      issuer,
+      authorization_endpoint: `${issuer}/auth`,
+      token_endpoint: tokenEndpoint,
+    });
+    assert.equal(url, tokenEndpoint);
+    return nextTokenResponse();
+  });
+
+  const browserAuth = new BrowserAuth();
+  const okRes = browserResponse();
+  const okBody = await browserAuth.passwordLogin({ username: 'user@example.test', password: 'secret-password' }, okRes);
+  assert.deepEqual(okBody, { signedIn: true });
+  const sessionHeader = okRes.headers.get('Set-Cookie').find((h) => h.startsWith('__Host-medical_session='));
+  assert.ok(sessionHeader);
+  assert.equal(webAccessToken({ headers: { cookie: sessionHeader.split(';', 1)[0] } }), 'direct-token');
+
+  nextTokenResponse = () => Response.json({ error: 'invalid_grant', error_description: 'Invalid user credentials' }, { status: 401 });
+  await assert.rejects(browserAuth.passwordLogin({ username: 'user@example.test', password: 'wrong' }, browserResponse()), { status: 401 });
+
+  nextTokenResponse = () => Response.json({ error: 'unauthorized_client', error_description: 'Client not allowed for direct access grants' }, { status: 400 });
+  const fallback = await browserAuth.passwordLogin({ username: 'user@example.test', password: 'secret-password' }, browserResponse());
+  assert.deepEqual(fallback, { signedIn: false, fallbackUrl: '/v1/auth/login?login_hint=user%40example.test' });
+});

@@ -274,6 +274,7 @@ export class PortalController {
       email: user.email,
       name: user.displayName ?? identity.name,
       platformRole: user.platformRole,
+      mfa: identity.mfa,
       patientId: profile.id,
       isGuest,
       membership,

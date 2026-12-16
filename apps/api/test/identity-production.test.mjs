@@ -36,7 +36,7 @@ test('production realm retains web and mobile login contracts and uses HTTPS', (
     assert.equal(client.attributes['pkce.code.challenge.method'], 'S256');
     assert.equal(client.standardFlowEnabled, true);
     assert.equal(client.implicitFlowEnabled, false);
-    assert.equal(client.directAccessGrantsEnabled, false);
+    assert.equal(client.directAccessGrantsEnabled, client.clientId === 'medical-portal-web');
     assert.equal(client.protocolMappers[0].config['included.custom.audience'], 'medical-portal-api');
   }
   assert.ok(!JSON.stringify(realm).includes(settings.WEB_OIDC_CLIENT_SECRET));

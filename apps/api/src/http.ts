@@ -87,6 +87,7 @@ export async function createApp(quiet = false) {
   }
   app.use('/v1/emergency/lookup', limitPerAddress(45));
   app.use('/v1/auth/verify-company-code', limitPerAddress(10));
+  app.use('/v1/auth/password-login', limitPerAddress(20));
   app.use('/v1/auth/refresh', limitPerAddress(30));
   app.use('/v1/individuals/register', limitPerAddress(20));
   app.use('/v1/me/ai-questions', limitPerAddress(20));

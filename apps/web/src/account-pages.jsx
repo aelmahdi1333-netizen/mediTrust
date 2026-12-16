@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, SectionTitle } from './workspace.jsx';
+import { actionNames, Activity, SectionTitle } from './workspace.jsx';
 
 const types = {
   HELP: 'دعم الحساب',
@@ -8,7 +8,72 @@ const types = {
   QUOTA_INCREASE: 'طلب زيادة أسئلة الذكاء الاصطناعي',
 };
 const states = { OPEN: 'مفتوح', IN_PROGRESS: 'قيد المراجعة', RESOLVED: 'مغلق' };
-const date = (value) => new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium' }).format(new Date(value));
+const date = (value) => {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+};
+const dateTimeFmt = (value) => {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return `${date(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+function TypedConfirmDialog({ title, detail, expectedText, confirmLabel, busy, onConfirm, onCancel }) {
+  const [typed, setTyped] = useState('');
+  const matched = typed.trim() === expectedText.trim();
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="typed-confirm-title"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 60,
+        display: 'grid',
+        placeItems: 'center',
+        padding: '1rem',
+        background: 'rgba(16, 38, 50, 0.45)',
+      }}
+    >
+      <section className="panel" style={{ width: 'min(480px, 100%)', margin: 0 }}>
+        <h2 id="typed-confirm-title">{title}</h2>
+        <p className="muted" style={{ margin: '0.5rem 0 0.85rem' }}>{detail}</p>
+        <form
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!matched || busy) return;
+            onConfirm();
+          }}
+        >
+          <label>
+            للتأكيد، اكتب النص التالي بدقة: <strong dir="ltr">{expectedText}</strong>
+            <input
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              dir="ltr"
+              autoFocus
+              autoComplete="off"
+              placeholder={expectedText}
+            />
+          </label>
+          <div className="actions">
+            <button type="submit" disabled={!matched || busy}>
+              {busy ? 'جاري التنفيذ…' : confirmLabel}
+            </button>
+            <button type="button" className="ghost" disabled={busy} onClick={onCancel}>
+              إلغاء
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
 
 function useRows(api, path) {
   const [rows, setRows] = useState(null);
@@ -31,25 +96,63 @@ function RowStatus({ rows, error, empty }) {
 }
 
 export function PublicInformation({ page, Brand }) {
+  const [contactSent, setContactSent] = useState(false);
+  const supportEmail = 'support@meditrust.eg';
   return <main className="emergency-page">
     <header><Brand /><a className="quiet" href="/">الصفحة الرئيسية</a></header>
     <article className="panel">
       {page === '/privacy' ? <div className="form">
         <h1>خصوصية بياناتك</h1>
-        <p>mediTrust بيحفظ بيانات الحساب والعضوية والبنود والمستندات اللي تضيفها لسجلك الصحي.</p>
-        <p>إدارة الشركة تستخدم بيانات العضوية لإدارة الأعضاء والدعوات. صاحب الملف هو اللي يختار البنود اللي تظهر في بطاقة الطوارئ، وأي شخص معاه الكود يقدر يفتح الملخص المنشور.</p>
-        <p>تقدر توقف مشاركة البطاقة من حسابك، وتنزّل نسخة من بنود السجل بعد التحقق بخطوتين. من الدعم تقدر تطلب تصحيح بيانات أو حذفها عشان يتراجع طلبك.</p>
+        <p>يحفظ mediTrust بيانات الحساب والعضوية والبنود والمستندات التي تضيفها إلى سجلك الصحي.</p>
+        <p>تستخدم إدارة الشركة بيانات العضوية لإدارة الأعضاء والدعوات. ويختار صاحب الملف بنفسه الحقول والبنود التي تظهر في بطاقة الطوارئ، ويمكن لأي شخص يمتلك الرمز فتح الملخص المنشور.</p>
+        <p>يمكنك إيقاف مشاركة البطاقة في أي وقت من حسابك، وتنزيل نسخة من بنود السجل بعد التحقق بخطوتين. ومن صفحة الدعم يمكنك طلب تصحيح البيانات أو حذفها لمراجعة طلبك.</p>
         <a className="quiet" href="/support">الدعم وطلبات البيانات</a>
       </div> : page === '/support' ? <div className="form">
-        <h1>الدعم</h1>
-        <p>سجّل الدخول لإرسال طلب مساعدة أو طلب بخصوص بياناتك ومتابعة حالته.</p>
-        <a className="button" href="/login?page=support">الدخول لطلبات الدعم</a>
-        <a className="quiet" href="/v1/auth/recover">نسيت كلمة المرور؟</a>
-        <a className="quiet" href="/privacy">خصوصية بياناتك</a>
+        <h1>الدعم والتواصل</h1>
+        <p>يمكنك التواصل مع فريق دعم mediTrust مباشرة عبر البريد الإلكتروني أو النموذج أدناه دون الحاجة لتسجيل الدخول، أو تسجيل الدخول لمتابعة تذاكر الدعم الخاصة بحسابك.</p>
+        <div style={{ padding: '0.75rem 0.9rem', borderRadius: '10px', background: '#f4f7fc', border: '1px solid var(--line)' }}>
+          <strong>البريد الإلكتروني المباشر للدعم: </strong>
+          <a className="quiet" href={`mailto:${supportEmail}`} dir="ltr">{supportEmail}</a>
+        </div>
+        {contactSent ? (
+          <p className="notice" role="status">
+            تم فتح رسالة البريد الإلكتروني الجاهزة للإرسال إلى <bdi dir="ltr">{supportEmail}</bdi>. إذا لم يُفتح تطبيق البريد تلقائيًا، يمكنك مراسلتنا مباشرة على نفس العنوان.
+          </p>
+        ) : (
+          <form
+            className="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              const senderName = String(data.get('name') || '').trim();
+              const senderEmail = String(data.get('email') || '').trim();
+              const subject = String(data.get('subject') || 'استفسار دعم mediTrust').trim();
+              const message = String(data.get('message') || '').trim();
+              const body = `الاسم: ${senderName}\nالبريد الإلكتروني: ${senderEmail}\n\n${message}`;
+              window.location.href = `mailto:${supportEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+              setContactSent(true);
+            }}
+          >
+            <div className="two-col">
+              <label>الاسم <input name="name" required maxLength={80} placeholder="الاسم الكامل" /></label>
+              <label>البريد الإلكتروني <input name="email" type="email" dir="ltr" required maxLength={254} placeholder="name@example.com" /></label>
+            </div>
+            <label>موضوع الرسالة <input name="subject" required maxLength={120} placeholder="مثال: استفسار حول الحساب أو الشركات" /></label>
+            <label>تفاصيل الرسالة <textarea name="message" required maxLength={1000} rows={4} placeholder="اكتب رسالتك باختصار دون إرفاق بيانات طبية حساسة" /></label>
+            <div className="actions">
+              <button type="submit">إرسال رسالة للدعم</button>
+              <a className="button secondary" href="/v1/auth/login?page=support">الدخول لمتابعة طلبات الدعم</a>
+            </div>
+          </form>
+        )}
+        <div className="actions" style={{ marginTop: '0.5rem' }}>
+          <a className="quiet" href="/v1/auth/recover">نسيت كلمة المرور؟</a>
+          <a className="quiet" href="/privacy">خصوصية بياناتك</a>
+        </div>
       </div> : <div className="form">
         <h1>الصفحة غير موجودة</h1>
-        <p>راجع عنوان الرابط أو ارجع للصفحة الرئيسية.</p>
-        <a className="button" href="/">العودة للرئيسية</a>
+        <p>تحقق من عنوان الرابط أو عد إلى الصفحة الرئيسية.</p>
+        <a className="button" href="/">العودة إلى الرئيسية</a>
       </div>}
     </article>
   </main>;
@@ -105,7 +208,7 @@ export function SupportPage({ api, run, saving, operator = false, companyEmail }
     </section>}
     <section className="panel">
       <h2>{operator ? 'الطلبات' : 'طلباتي'}</h2>
-      <RowStatus rows={rows} error={error} empty="مفيش طلبات لعرضها." />
+      <RowStatus rows={rows} error={error} empty="لا توجد طلبات لعرضها." />
       {rows?.map((row) => <div className="record" key={row.id}>
         <div>
           <strong>{types[row.kind] || row.kind} · {states[row.status]}</strong>
@@ -152,6 +255,7 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
   const [policy, setPolicy] = useRows(api, '/operations/policy');
   const [activateCompany, setActivateCompany] = useState({});
   const [activateRole, setActivateRole] = useState({});
+  const [confirmAction, setConfirmAction] = useState(null);
   const activeCompanies = (companies ?? []).filter((c) => c.status === 'ACTIVE');
   const guestRows = (rows ?? []).filter((r) => r.isGuest);
   return <>
@@ -277,7 +381,7 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
         <label>البريد أو اسم العرض <input name="q" maxLength={120} type="search" /></label>
         <button>بحث</button>
       </form>
-      <RowStatus rows={rows} error={error} empty="مفيش حسابات مطابقة." />
+      <RowStatus rows={rows} error={error} empty="لا توجد حسابات مطابقة." />
       {rows?.map((row) => <div className="record" key={row.id}>
         <div>
           <strong><bdi>{row.displayName || row.email}</bdi></strong>
@@ -312,16 +416,41 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
           {row.id !== currentUserId && <>
             <button className="secondary" disabled={saving} onClick={() => {
               const nextRole = row.platformRole === 'OPERATOR' ? 'USER' : 'OPERATOR';
+              if (nextRole === 'OPERATOR') {
+                setConfirmAction({
+                  title: 'تأكيد الترقية إلى أدمن المنصة',
+                  detail: `سيحصل الحساب (${row.email}) على صلاحيات إدارة المنصة الكاملة.`,
+                  expectedText: row.email,
+                  confirmLabel: 'تأكيد الترقية لأدمن',
+                  execute: () => run(async () => {
+                    const updated = await api(`/operations/accounts/${row.id}/role`, { body: { platformRole: 'OPERATOR' } });
+                    setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
+                  }),
+                });
+                return;
+              }
               run(async () => {
                 const updated = await api(`/operations/accounts/${row.id}/role`, { body: { platformRole: nextRole } });
                 setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
               });
-            }}>{row.platformRole === 'OPERATOR' ? 'تحويل لفرد' : 'ترقية لأدمن'}</button>
+            }}>{row.platformRole === 'OPERATOR' ? 'تحويل إلى فرد' : 'ترقية إلى أدمن'}</button>
             <button className="secondary" disabled={saving} onClick={() => {
               const disabled = !row.disabledAt;
-              if (disabled && !window.confirm('إيقاف الحساب وإنهاء صلاحية دخوله الحالية؟')) return;
+              if (disabled) {
+                setConfirmAction({
+                  title: 'تأكيد إيقاف الحساب',
+                  detail: `سيتم إيقاف الحساب (${row.email}) وإنهاء صلاحية جلساته الحالية فورًا.`,
+                  expectedText: row.email,
+                  confirmLabel: 'تأكيد إيقاف الحساب',
+                  execute: () => run(async () => {
+                    const updated = await api(`/operations/accounts/${row.id}/state`, { body: { disabled: true } });
+                    setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
+                  }),
+                });
+                return;
+              }
               run(async () => {
-                const updated = await api(`/operations/accounts/${row.id}/state`, { body: { disabled } });
+                const updated = await api(`/operations/accounts/${row.id}/state`, { body: { disabled: false } });
                 setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
               });
             }}>{row.disabledAt ? 'إعادة التفعيل' : 'إيقاف الحساب'}</button>
@@ -330,6 +459,21 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
       </div>)}
       <a className="quiet" href="/v1/auth/login?mode=operations">إعادة التحقق بخطوتين</a>
     </section>
+    {confirmAction && (
+      <TypedConfirmDialog
+        title={confirmAction.title}
+        detail={confirmAction.detail}
+        expectedText={confirmAction.expectedText}
+        confirmLabel={confirmAction.confirmLabel}
+        busy={saving}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={async () => {
+          const fn = confirmAction.execute;
+          setConfirmAction(null);
+          await fn();
+        }}
+      />
+    )}
   </>;
 }
 
@@ -504,8 +648,8 @@ export function PlatformModels({ api, run, saving }) {
       </form>
     </section>
     <section className="panel">
-      <h2>الموديلز المضافة</h2>
-      <RowStatus rows={rows} error={error} empty="مفيش موديلز مضافة حاليًا. يتم استخدام إعدادات البيئة الافتراضية." />
+      <h2>النماذج المضافة</h2>
+      <RowStatus rows={rows} error={error} empty="لا توجد نماذج مضافة حاليًا. يتم استخدام إعدادات الخادم الافتراضية." />
       {rows?.map((row) => <div className="record" key={row.id}>
         <div>
           <strong>{row.name} {row.isDefault ? '· افتراضي' : ''}</strong>
@@ -551,10 +695,21 @@ export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated,
   const [issued, setIssued] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [details, setDetails] = useState(null);
+  const [loadingDetails, setLoadingDetails] = useState(false);
+  const [detailsError, setDetailsError] = useState('');
+  const [confirmRotate, setConfirmRotate] = useState(null);
 
   const loadDetails = async (companyId) => {
     setSelectedId(companyId);
-    setDetails(await api(`/operations/companies/${companyId}`));
+    setLoadingDetails(true);
+    setDetailsError('');
+    try {
+      setDetails(await api(`/operations/companies/${companyId}`));
+    } catch (err) {
+      setDetailsError(err?.message || 'تعذّر تحميل أعضاء الشركة.');
+    } finally {
+      setLoadingDetails(false);
+    }
   };
 
   return <>
@@ -639,20 +794,36 @@ export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated,
           {company.joinCode && (
             <button type="button" className="ghost" onClick={() => navigator.clipboard?.writeText(company.joinCode)}>نسخ الكود</button>
           )}
-          <button type="button" className="ghost" disabled={saving} onClick={() => {
-            if (!window.confirm('تجديد كود تسجيل هذه الشركة؟')) return;
-            run(async () => {
-              const res = await api(`/operations/companies/${company.id}/join-code/rotate`, { body: {} });
-              setCompanies((prev) => prev?.map((c) => c.id === company.id ? { ...c, joinCode: res.joinCode } : c));
-              if (details?.company?.id === company.id) {
-                setDetails((d) => d ? { ...d, company: { ...d.company, joinCode: res.joinCode } } : d);
-              }
-            });
-          }}>تجديد الكود</button>
-          <button className="secondary" disabled={saving} onClick={() => run(() => loadDetails(company.id))}>إدارة الأعضاء</button>
+          <button type="button" className="ghost" disabled={saving} onClick={() => setConfirmRotate(company)}>تجديد الكود</button>
+          <button type="button" className="secondary" disabled={saving || loadingDetails} onClick={() => loadDetails(company.id)}>إدارة الأعضاء</button>
         </div>
       </div>)}
     </section>
+
+    {confirmRotate && (
+      <TypedConfirmDialog
+        title="تأكيد تجديد كود التسجيل"
+        detail={`سيتم إيقاف كود التسجيل القديم لشركة «${confirmRotate.name}» وإصدار كود جديد فورًا.`}
+        expectedText={confirmRotate.name}
+        confirmLabel="تأكيد تجديد الكود"
+        busy={saving}
+        onCancel={() => setConfirmRotate(null)}
+        onConfirm={async () => {
+          const target = confirmRotate;
+          setConfirmRotate(null);
+          await run(async () => {
+            const res = await api(`/operations/companies/${target.id}/join-code/rotate`, { body: {} });
+            setCompanies((prev) => prev?.map((c) => c.id === target.id ? { ...c, joinCode: res.joinCode } : c));
+            if (details?.company?.id === target.id) {
+              setDetails((d) => d ? { ...d, company: { ...d.company, joinCode: res.joinCode } } : d);
+            }
+          });
+        }}
+      />
+    )}
+
+    {detailsError && <p className="error" role="alert">{detailsError}</p>}
+    {loadingDetails && !details && <p role="status">جاري تحميل الأعضاء…</p>}
 
     {details && selectedId === details.company.id && <section className="panel">
       <h2>أعضاء شركة: {details.company.name}</h2>
@@ -703,10 +874,112 @@ export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated,
   </>;
 }
 
+function csvCell(value) {
+  const text = String(value ?? '');
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 export function PlatformActivity({ api }) {
-  const [rows, , error] = useRows(api, '/operations/activity');
+  const [filters, setFilters] = useState({ action: '', actor: '', from: '', to: '' });
+  const [applied, setApplied] = useState({ action: '', actor: '', from: '', to: '' });
+  const params = new URLSearchParams();
+  if (applied.action) params.set('action', applied.action);
+  if (applied.actor) params.set('actor', applied.actor);
+  if (applied.from) params.set('from', applied.from);
+  if (applied.to) params.set('to', applied.to);
+  const path = params.toString() ? `/operations/activity?${params}` : '/operations/activity';
+  const [rows, , error] = useRows(api, path);
+
+  const exportCsv = () => {
+    if (!rows?.length) return;
+    const header = ['التاريخ', 'الإجراء', 'اسم المنفّذ', 'بريد المنفّذ', 'المعرّف'];
+    const lines = [
+      header.map(csvCell).join(','),
+      ...rows.map((r) => [
+        dateTimeFmt(r.createdAt),
+        actionNames[r.action] || r.action,
+        r.actorName || '',
+        r.actorEmail || '',
+        r.resourceId || '',
+      ].map(csvCell).join(',')),
+    ];
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `meditrust-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   return <>
-    <SectionTitle title="سجل عمليات المنصة" />
+    <SectionTitle
+      title="سجل عمليات المنصة"
+      action={
+        <button type="button" className="secondary" disabled={!rows?.length} onClick={exportCsv}>
+          تصدير CSV
+        </button>
+      }
+    />
+    <section className="panel" style={{ marginBottom: '1rem' }}>
+      <form
+        className="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setApplied({
+            action: filters.action,
+            actor: filters.actor.trim(),
+            from: filters.from,
+            to: filters.to,
+          });
+        }}
+      >
+        <div className="two-col">
+          <label>
+            نوع الإجراء
+            <select value={filters.action} onChange={(e) => setFilters((p) => ({ ...p, action: e.target.value }))}>
+              <option value="">جميع الإجراءات</option>
+              {Object.entries(actionNames).map(([key, label]) => (
+                <option key={key} value={key}>{label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            المنفّذ (الاسم أو البريد)
+            <input
+              type="search"
+              value={filters.actor}
+              onChange={(e) => setFilters((p) => ({ ...p, actor: e.target.value }))}
+              placeholder="مثال: admin@example.com"
+            />
+          </label>
+        </div>
+        <div className="two-col">
+          <label>
+            من تاريخ
+            <input type="date" value={filters.from} onChange={(e) => setFilters((p) => ({ ...p, from: e.target.value }))} />
+          </label>
+          <label>
+            إلى تاريخ
+            <input type="date" value={filters.to} onChange={(e) => setFilters((p) => ({ ...p, to: e.target.value }))} />
+          </label>
+        </div>
+        <div className="actions">
+          <button type="submit">تصفية السجل</button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              const empty = { action: '', actor: '', from: '', to: '' };
+              setFilters(empty);
+              setApplied(empty);
+            }}
+          >
+            إعادة تعيين
+          </button>
+        </div>
+      </form>
+    </section>
     {rows ? <Activity items={rows} title="العمليات الإدارية الأخيرة" references /> : <RowStatus rows={rows} error={error} />}
   </>;
 }

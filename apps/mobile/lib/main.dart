@@ -50,12 +50,35 @@ const kinds = {
 const fields = {
   'dose': 'الجرعة',
   'strength': 'التركيز',
+  'form': 'الشكل الدوائي',
   'frequency': 'التكرار',
   'duration': 'المدة',
-  'value': 'القيمة',
+  'quantity': 'الكمية',
+  'prescriber': 'الطبيب المعالج',
+  'value': 'النتيجة / القيمة',
   'unit': 'الوحدة',
   'range': 'المدى المرجعي',
+  'flag': 'المؤشر (طبيعي / مرتفع / منخفض)',
+  'admissionDate': 'تاريخ الدخول',
+  'dischargeDate': 'تاريخ الخروج',
+  'procedures': 'الإجراءات الطبية',
+  'dischargeMedications': 'أدوية الخروج',
+  'modality': 'نوع الفحص',
+  'bodyPart': 'موضع الفحص',
+  'impression': 'الخلاصة / التقرير',
   'note': 'ملاحظات',
+};
+const detectedDocTypes = {
+  'PRESCRIPTION': 'روشتة طبية',
+  'LAB_REPORT': 'تقرير تحليل مخبري',
+  'DISCHARGE_SUMMARY': 'ملخص خروج من المستشفى',
+  'IMAGING_REPORT': 'تقرير أشعة / تصوير طبي',
+  'OTHER': 'مستند طبي آخر',
+};
+const confidenceLabels = {
+  'high': 'ثقة عالية',
+  'medium': 'ثقة متوسطة',
+  'low': 'تحتاج مراجعة',
 };
 const statuses = {
   'QUEUED': 'بانتظار المعالجة',
@@ -442,6 +465,10 @@ class _HomeState extends State<Home> {
   Uint8List? pendingImage;
   String pendingMimeType = 'image/jpeg';
   int unreadNotifications = 0;
+  List<dynamic> dueNowTasks = [];
+  bool get canManageModels =>
+      account?['platformRole'] == 'OPERATOR' ||
+      ((account?['callCenterMemberships'] as List?)?.isNotEmpty ?? false);
   List<dynamic> serverMobileModels = [];
   String uploadKind = 'PRESCRIPTION';
   Set<DocumentProcessing> availableProcessing = const {};
@@ -556,6 +583,7 @@ class _HomeState extends State<Home> {
         unreadNotifications =
             ((notif['unreadCount'] as int?) ?? 0) +
             (((notif['upcomingTasks'] as List?)?.length) ?? 0);
+        dueNowTasks = (notif['dueNowTasks'] as List?) ?? [];
       }
       final mobModels = result[8];
       if (mobModels is List) {
@@ -631,6 +659,7 @@ class _HomeState extends State<Home> {
     pendingImage = null;
     pendingMimeType = 'image/jpeg';
     unreadNotifications = 0;
+    dueNowTasks = [];
     serverMobileModels = [];
     uploadKind = 'PRESCRIPTION';
     availableProcessing = const {};
@@ -1142,22 +1171,30 @@ class _HomeState extends State<Home> {
       );
       return;
     }
-    final result = await showDialog<List<Map<String, dynamic>>>(
+    final draftMap = doc['draft'] is Map ? doc['draft'] as Map : const {};
+    final detected = draftMap['detectedType'] as String? ?? doc['kind'] as String?;
+    final schemaVer = draftMap['schemaVersion'] as String?;
+    final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (_) => EditEntries(
         kind: doc['kind'] == 'PRESCRIPTION' ? 'MEDICATION' : 'LAB_RESULT',
+        initialDetectedType: detected,
+        schemaVersion: schemaVer,
         image: response.bodyBytes,
         isPdf: isPdf,
-        extracted: (doc['draft']?['rows'] as List?) ?? [],
+        extracted: (draftMap['rows'] as List?) ?? [],
       ),
     );
     if (result != null) {
-      final action = result.isEmpty ? 'reject' : 'approve';
+      final approvedRows = (result['rows'] as List?) ?? [];
+      final action = approvedRows.isEmpty ? 'reject' : 'approve';
       await api.json(
         '/me/extractions/${doc['id']}/$action',
         body: {
           'version': doc['version'],
-          if (result.isNotEmpty) 'rows': result,
+          if (approvedRows.isNotEmpty) 'rows': approvedRows,
+          if (approvedRows.isNotEmpty && result['detectedType'] != null)
+            'detectedType': result['detectedType'],
         },
       );
       await refresh();
@@ -1867,7 +1904,8 @@ class _HomeState extends State<Home> {
                           item['status'] == 'FAILED' ? 'إدخال يدوي' : 'مراجعة واعتماد',
                         ),
                       ),
-                    if (item['status'] != 'APPROVED' &&
+                    if (canManageModels &&
+                        item['status'] != 'APPROVED' &&
                         item['status'] != 'PROCESSING')
                       const PopupMenuItem(
                         value: 'reprocess',
@@ -1953,123 +1991,125 @@ class _HomeState extends State<Home> {
                 ),
               ),
           ],
-          const Divider(height: 24),
-          Text('اسأل الذكاء الاصطناعي عن تقاريرك', style: Theme.of(context).textTheme.titleMedium),
-          if (aiQuota != null)
-            Text(
-              'المتبقي اليوم مجانًا (الموديل الرئيسي للإدارة): ${aiQuota!['remainingToday']} من ${aiQuota!['dailyLimit']} أسئلة',
-            ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: busy ? null : openRequestQuotaDialog,
-                icon: const Icon(Icons.add_circle_outline),
-                label: const Text('طلب زيادة الأسئلة من الأدمن'),
+          if (canManageModels) ...[
+            const Divider(height: 24),
+            Text('اسأل الذكاء الاصطناعي عن تقاريرك', style: Theme.of(context).textTheme.titleMedium),
+            if (aiQuota != null)
+              Text(
+                'المتبقي اليوم مجانًا (الموديل الرئيسي للإدارة): ${aiQuota!['remainingToday']} من ${aiQuota!['dailyLimit']} أسئلة',
               ),
-              OutlinedButton.icon(
-                onPressed: busy ? null : openPersonalAiDialog,
-                icon: const Icon(Icons.vpn_key_outlined),
-                label: Text(
-                  aiSavedConfig?['hasPersonalKey'] == true
-                      ? 'موديلي الشخصي المحفوظ ✓'
-                      : 'حفظ موديل و API Key خاص بي',
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: busy ? null : openRequestQuotaDialog,
+                  icon: const Icon(Icons.add_circle_outline),
+                  label: const Text('طلب زيادة الأسئلة من الأدمن'),
                 ),
-              ),
-            ],
-          ),
-          if (aiSavedConfig?['hasPersonalKey'] == true)
-            DropdownButtonFormField<bool>(
-              initialValue: usePersonalAi,
-              decoration: const InputDecoration(labelText: 'وضع التشغيل'),
-              items: [
-                DropdownMenuItem<bool>(
-                  value: false,
-                  child: Text(
-                    'الموديل الرئيسي للإدارة (مجاني · متبقي ${(aiQuota?['remainingToday'] as int?) ?? 5})',
-                  ),
-                ),
-                DropdownMenuItem<bool>(
-                  value: true,
-                  child: Text(
-                    'موديلي الشخصي المحفوظ (${aiSavedConfig?['personalProvider']} · ${aiSavedConfig?['personalModelId'] ?? ''})',
+                OutlinedButton.icon(
+                  onPressed: busy ? null : openPersonalAiDialog,
+                  icon: const Icon(Icons.vpn_key_outlined),
+                  label: Text(
+                    aiSavedConfig?['hasPersonalKey'] == true
+                        ? 'موديلي الشخصي المحفوظ ✓'
+                        : 'حفظ موديل و API Key خاص بي',
                   ),
                 ),
               ],
-              onChanged: busy
-                  ? null
-                  : (v) {
-                      final nextVal = v ?? false;
-                      setState(() => usePersonalAi = nextVal);
-                      api.json('/me/ai-config', body: {'usePersonalKey': nextVal}).then((cfg) {
-                        if (mounted && cfg is Map) {
-                          setState(() => aiSavedConfig = Map<String, dynamic>.from(cfg));
+            ),
+            if (aiSavedConfig?['hasPersonalKey'] == true)
+              DropdownButtonFormField<bool>(
+                initialValue: usePersonalAi,
+                decoration: const InputDecoration(labelText: 'وضع التشغيل'),
+                items: [
+                  DropdownMenuItem<bool>(
+                    value: false,
+                    child: Text(
+                      'الموديل الرئيسي للإدارة (مجاني · متبقي ${(aiQuota?['remainingToday'] as int?) ?? 5})',
+                    ),
+                  ),
+                  DropdownMenuItem<bool>(
+                    value: true,
+                    child: Text(
+                      'موديلي الشخصي المحفوظ (${aiSavedConfig?['personalProvider']} · ${aiSavedConfig?['personalModelId'] ?? ''})',
+                    ),
+                  ),
+                ],
+                onChanged: busy
+                    ? null
+                    : (v) {
+                        final nextVal = v ?? false;
+                        setState(() => usePersonalAi = nextVal);
+                        api.json('/me/ai-config', body: {'usePersonalKey': nextVal}).then((cfg) {
+                          if (mounted && cfg is Map) {
+                            setState(() => aiSavedConfig = Map<String, dynamic>.from(cfg));
+                          }
+                        }).catchError((_) {});
+                      },
+              ),
+            if (!usePersonalAi && availableAiModels.isNotEmpty)
+              DropdownButtonFormField<String>(
+                initialValue: aiModelId,
+                decoration: const InputDecoration(labelText: 'اختر الموديل الرئيسي'),
+                items: [
+                  for (final m in availableAiModels)
+                    DropdownMenuItem<String>(
+                      value: m['id'] as String,
+                      child: Text('${m['name']} (${m['provider']})'),
+                    ),
+                ],
+                onChanged: busy
+                    ? null
+                    : (v) {
+                        setState(() => aiModelId = v);
+                        if (v != null) {
+                          api.json('/me/ai-config', body: {'selectedModelId': v}).catchError((_) {});
                         }
-                      }).catchError((_) {});
-                    },
-            ),
-          if (!usePersonalAi && availableAiModels.isNotEmpty)
-            DropdownButtonFormField<String>(
-              initialValue: aiModelId,
-              decoration: const InputDecoration(labelText: 'اختر الموديل الرئيسي'),
-              items: [
-                for (final m in availableAiModels)
-                  DropdownMenuItem<String>(
-                    value: m['id'] as String,
-                    child: Text('${m['name']} (${m['provider']})'),
-                  ),
-              ],
-              onChanged: busy
-                  ? null
-                  : (v) {
-                      setState(() => aiModelId = v);
-                      if (v != null) {
-                        api.json('/me/ai-config', body: {'selectedModelId': v}).catchError((_) {});
-                      }
-                    },
-            ),
-          if (documents.isNotEmpty)
-            DropdownButtonFormField<String?>(
-              initialValue: documents.any((d) => d['id'] == aiDocumentId) ? aiDocumentId : null,
-              decoration: const InputDecoration(labelText: 'اختر التقرير (اختياري)'),
-              items: [
-                const DropdownMenuItem<String?>(value: null, child: Text('كل تقاريري المرفوعة')),
-                for (final d in documents)
-                  DropdownMenuItem<String?>(
-                    value: d['id'] as String,
-                    child: Text('${d['kind'] == 'PRESCRIPTION' ? 'روشتة' : 'تحليل'} · ${statuses[d['status']] ?? ''}'),
-                  ),
-              ],
-              onChanged: busy ? null : (v) => setState(() => aiDocumentId = v),
-            ),
-          TextField(
-            controller: aiQuestionInput,
-            minLines: 2,
-            maxLines: 4,
-            decoration: const InputDecoration(
-              labelText: 'سؤالك عن التقرير',
-              hintText: 'مثال: اشرح لي نتائج التحليل ده بشكل مبسط',
-            ),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: busy ||
-                    documents.isEmpty ||
-                    (!usePersonalAi && ((aiQuota?['remainingToday'] as int?) ?? 5) <= 0)
-                ? null
-                : () => run(askGemini),
-            icon: const Icon(Icons.auto_awesome_outlined),
-            label: Text(
-              usePersonalAi ? 'اسأل موديلي المحفوظ' : 'اسأل الذكاء الاصطناعي',
-            ),
-          ),
-          for (final qa in aiQuestions)
-            Card(
-              child: ListTile(
-                title: Text((qa['question'] ?? '') as String),
-                subtitle: Text('${qa['answer'] ?? ''}\n(${qa['model'] ?? 'gemini'})'),
+                      },
+              ),
+            if (documents.isNotEmpty)
+              DropdownButtonFormField<String?>(
+                initialValue: documents.any((d) => d['id'] == aiDocumentId) ? aiDocumentId : null,
+                decoration: const InputDecoration(labelText: 'اختر التقرير (اختياري)'),
+                items: [
+                  const DropdownMenuItem<String?>(value: null, child: Text('كل تقاريري المرفوعة')),
+                  for (final d in documents)
+                    DropdownMenuItem<String?>(
+                      value: d['id'] as String,
+                      child: Text('${d['kind'] == 'PRESCRIPTION' ? 'روشتة' : 'تحليل'} · ${statuses[d['status']] ?? ''}'),
+                    ),
+                ],
+                onChanged: busy ? null : (v) => setState(() => aiDocumentId = v),
+              ),
+            TextField(
+              controller: aiQuestionInput,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'سؤالك عن التقرير',
+                hintText: 'مثال: اشرح لي نتائج التحليل بشكل مبسط',
               ),
             ),
+            FilledButton.tonalIcon(
+              onPressed: busy ||
+                      documents.isEmpty ||
+                      (!usePersonalAi && ((aiQuota?['remainingToday'] as int?) ?? 5) <= 0)
+                  ? null
+                  : () => run(askGemini),
+              icon: const Icon(Icons.auto_awesome_outlined),
+              label: Text(
+                usePersonalAi ? 'اسأل موديلي المحفوظ' : 'اسأل الذكاء الاصطناعي',
+              ),
+            ),
+            for (final qa in aiQuestions)
+              Card(
+                child: ListTile(
+                  title: Text((qa['question'] ?? '') as String),
+                  subtitle: Text('${qa['answer'] ?? ''}\n(${qa['model'] ?? 'gemini'})'),
+                ),
+              ),
+          ],
         ];
       case 2:
         final url = card?['url'] as String?;
@@ -2133,6 +2173,12 @@ class _HomeState extends State<Home> {
                       Text(
                         'البنود المشاركة: ${(((card!['summary'] as Map)['entries'] as List?)?.length) ?? 0}',
                       ),
+                      if (card?['lastOpenedAt'] != null)
+                        Text(
+                          'آخر فتح للبطاقة: ${card!['lastOpenedAt'].toString().split('T').first} (${card!['openedCount'] ?? 1} مرة)',
+                        )
+                      else
+                        const Text('لم يتم فتح البطاقة عبر الرابط العام بعد.'),
                     ],
                   ),
                 ),
@@ -2426,12 +2472,23 @@ class _HomeState extends State<Home> {
     final rows = showCompleted ? completedTasks : openTasks;
     return [
       Text(
-        'المواعيد والمتابعات',
+        'المواعيد وتنبيهات الأدوية',
         style: Theme.of(context).textTheme.headlineMedium,
       ),
-      FilledButton(
-        onPressed: busy ? null : addTask,
-        child: const Text('إضافة متابعة'),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            onPressed: busy ? null : addMedicationReminder,
+            icon: const Icon(Icons.medication_outlined),
+            label: const Text('جدولة تنبيه دواء'),
+          ),
+          OutlinedButton(
+            onPressed: busy ? null : addTask,
+            child: const Text('إضافة متابعة عامة'),
+          ),
+        ],
       ),
       SegmentedButton<bool>(
         segments: const [
@@ -2442,7 +2499,7 @@ class _HomeState extends State<Home> {
         onSelectionChanged: (value) =>
             setState(() => showCompleted = value.single),
       ),
-      if (rows.isEmpty) const Text('مفيش متابعات في الحالة دي.'),
+      if (rows.isEmpty) const Text('لا توجد متابعات في هذه الحالة.'),
       for (final task in rows)
         Card(
           child: ListTile(
@@ -2680,6 +2737,141 @@ class _HomeState extends State<Home> {
     });
   }
 
+  Future<void> addMedicationReminder() async {
+    final medCtrl = TextEditingController();
+    final doseCtrl = TextEditingController();
+    DateTime startAt = DateTime.now().add(const Duration(minutes: 15));
+    int intervalHours = 12;
+    int days = 3;
+    final payload = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('💊 جدولة تنبيه دواء'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: medCtrl,
+                  decoration: const InputDecoration(labelText: 'اسم الدواء'),
+                ),
+                TextField(
+                  controller: doseCtrl,
+                  decoration: const InputDecoration(labelText: 'الجرعة (اختياري)'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    final date = await showDatePicker(
+                      context: ctx,
+                      initialDate: startAt,
+                      firstDate: DateTime.now().subtract(const Duration(days: 1)),
+                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                    );
+                    if (date == null || !ctx.mounted) return;
+                    final time = await showTimePicker(
+                      context: ctx,
+                      initialTime: TimeOfDay.fromDateTime(startAt),
+                    );
+                    if (time == null) return;
+                    setLocal(() {
+                      startAt = DateTime(
+                        date.year,
+                        date.month,
+                        date.day,
+                        time.hour,
+                        time.minute,
+                      );
+                    });
+                  },
+                  child: Text(
+                    'أول جرعة: ${startAt.toString().substring(0, 16)}',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<int>(
+                  initialValue: intervalHours,
+                  decoration: const InputDecoration(labelText: 'التكرار'),
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('مرة واحدة فقط')),
+                    DropdownMenuItem(value: 6, child: Text('كل 6 ساعات')),
+                    DropdownMenuItem(value: 8, child: Text('كل 8 ساعات')),
+                    DropdownMenuItem(value: 12, child: Text('كل 12 ساعة')),
+                    DropdownMenuItem(value: 24, child: Text('مرة يوميًا')),
+                  ],
+                  onChanged: (v) => setLocal(() => intervalHours = v ?? 12),
+                ),
+                if (intervalHours != 0)
+                  DropdownButtonFormField<int>(
+                    initialValue: days,
+                    decoration: const InputDecoration(labelText: 'المدة (أيام)'),
+                    items: [1, 2, 3, 5, 7, 10, 14]
+                        .map((d) => DropdownMenuItem(value: d, child: Text('$d أيام')))
+                        .toList(),
+                    onChanged: (v) => setLocal(() => days = v ?? 3),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (medCtrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, {
+                  'medicationName': medCtrl.text.trim(),
+                  if (doseCtrl.text.trim().isNotEmpty)
+                    'dose': doseCtrl.text.trim(),
+                  'startAt': startAt.toUtc().toIso8601String(),
+                  'intervalHours': intervalHours,
+                  'days': days,
+                });
+              },
+              child: const Text('تفعيل التنبيه'),
+            ),
+          ],
+        ),
+      ),
+    );
+    medCtrl.dispose();
+    doseCtrl.dispose();
+    if (payload == null) return;
+    await run(() async {
+      await api.json('/me/medication-reminders', body: payload);
+      await refresh();
+    });
+  }
+
+  void _navigateFromNotification(String? target) {
+    if (target == null || !mounted) return;
+    switch (target) {
+      case 'documents':
+        setState(() => tab = 1);
+      case 'emergency':
+        setState(() => tab = 2);
+      case 'membership':
+        setState(() => tab = 3);
+      case 'tasks':
+        setState(() => tab = 4);
+      case 'reviews':
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) =>
+                ReviewsCenterPage(request: api.json, documents: documents),
+          ),
+        );
+      case 'overview':
+      case 'timeline':
+      default:
+        setState(() => tab = 0);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: account == null
@@ -2692,13 +2884,15 @@ class _HomeState extends State<Home> {
                 onPressed: busy
                     ? null
                     : () async {
-                        await Navigator.of(context).push<void>(
+                        final target = await Navigator.of(context).push<String>(
                           MaterialPageRoute(
                             builder: (_) =>
                                 NotificationsPage(request: api.json),
                           ),
                         );
-                        if (mounted) run(refresh);
+                        if (!mounted) return;
+                        _navigateFromNotification(target);
+                        run(refresh);
                       },
                 icon: Badge(
                   isLabelVisible: unreadNotifications > 0,
@@ -2831,6 +3025,36 @@ class _HomeState extends State<Home> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (dueNowTasks.isNotEmpty)
+            Card(
+              color: const Color(0xfffef3f2),
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                leading: const Icon(Icons.alarm, color: Color(0xffb42318)),
+                title: Text(
+                  '⏰ حان الموعد: ${(dueNowTasks.first['title'] ?? '') as String}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  dueNowTasks.length > 1
+                      ? 'وعدد ${dueNowTasks.length - 1} مواعيد أخرى الآن · اضغط للفتح'
+                      : 'اضغط للانتقال إلى المواعيد أو تأكيد الإنجاز',
+                ),
+                trailing: FilledButton.tonal(
+                  onPressed: busy
+                      ? null
+                      : () => run(() async {
+                          await api.json(
+                            '/me/tasks/${dueNowTasks.first['id']}/state',
+                            body: {'completed': true},
+                          );
+                          await refresh();
+                        }),
+                  child: const Text('تم ✓'),
+                ),
+                onTap: () => setState(() => tab = 4),
+              ),
+            ),
           if (account?['isGuest'] == true)
             Card(
               color: const Color(0xffedf3fc),
@@ -3194,10 +3418,17 @@ class EntryRow {
       values = {
         for (final key in fields.keys)
           key: TextEditingController(text: initial['details']?[key] as String?),
+      },
+      fieldConfidence = {
+        if (initial['fieldConfidence'] is Map)
+          for (final entry in (initial['fieldConfidence'] as Map).entries)
+            if (entry.value is String)
+              entry.key.toString(): entry.value as String,
       };
   final TextEditingController title;
   final TextEditingController date;
   final Map<String, TextEditingController> values;
+  final Map<String, String> fieldConfidence;
   void dispose() {
     title.dispose();
     date.dispose();
@@ -3211,12 +3442,16 @@ class EditEntries extends StatefulWidget {
   const EditEntries({
     super.key,
     this.kind,
+    this.initialDetectedType,
+    this.schemaVersion,
     this.image,
     this.isPdf = false,
     this.extracted = const [],
     this.editing = false,
   });
   final String? kind;
+  final String? initialDetectedType;
+  final String? schemaVersion;
   final Uint8List? image;
   final bool isPdf;
   final List<dynamic> extracted;
@@ -3228,15 +3463,66 @@ class EditEntries extends StatefulWidget {
 class _EditEntriesState extends State<EditEntries> {
   final form = GlobalKey<FormState>();
   late String kind = widget.kind ?? 'CONDITION';
+  late String detectedType =
+      detectedDocTypes.containsKey(widget.initialDetectedType)
+      ? widget.initialDetectedType!
+      : (widget.kind == 'MEDICATION' ? 'PRESCRIPTION' : 'LAB_REPORT');
   late final rows = (widget.extracted.isEmpty ? [{}] : widget.extracted)
       .map((entry) => EntryRow(entry as Map))
       .toList();
   bool checked = false;
-  List<String> get visibleFields => switch (kind) {
-    'MEDICATION' => ['dose', 'strength', 'frequency', 'duration', 'note'],
-    'LAB_RESULT' => ['value', 'unit', 'range', 'note'],
-    _ => ['note'],
-  };
+  String get effectiveEntryKind => widget.image != null
+      ? switch (detectedType) {
+          'PRESCRIPTION' => 'MEDICATION',
+          'LAB_REPORT' => 'LAB_RESULT',
+          _ => 'CONDITION',
+        }
+      : kind;
+  List<String> get visibleFields {
+    if (widget.image != null) {
+      return switch (detectedType) {
+        'PRESCRIPTION' => [
+          'strength',
+          'form',
+          'dose',
+          'frequency',
+          'duration',
+          'quantity',
+          'prescriber',
+          'note',
+        ],
+        'LAB_REPORT' => ['value', 'unit', 'range', 'flag', 'note'],
+        'DISCHARGE_SUMMARY' => [
+          'admissionDate',
+          'dischargeDate',
+          'procedures',
+          'dischargeMedications',
+          'note',
+        ],
+        'IMAGING_REPORT' => ['modality', 'bodyPart', 'impression', 'note'],
+        _ => ['note'],
+      };
+    }
+    return switch (kind) {
+      'MEDICATION' => [
+        'strength',
+        'form',
+        'dose',
+        'frequency',
+        'duration',
+        'quantity',
+        'prescriber',
+        'note',
+      ],
+      'LAB_RESULT' => ['value', 'unit', 'range', 'flag', 'note'],
+      _ => ['note'],
+    };
+  }
+
+  String _labelWithConfidence(String baseLabel, String? level) {
+    final badge = level != null ? confidenceLabels[level] : null;
+    return badge != null ? '$baseLabel ($badge)' : baseLabel;
+  }
   @override
   void dispose() {
     for (final row in rows) {
@@ -3295,7 +3581,28 @@ class _EditEntriesState extends State<EditEntries> {
                   ),
                 ),
               const Text(
-                'راجع القراءة والوحدات على المستند. الحقول غير المقروءة ممكن تسيبها فاضية.',
+                'راجع القراءة والوحدات على المستند الأصلي. يمكنك تغيير نوع المستند المكتشف لإظهار الحقول المناسبة فقط.',
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: detectedType,
+                decoration: InputDecoration(
+                  labelText:
+                      'نوع المستند المكتشف (إصدار المخطط ${widget.schemaVersion ?? '2.0'})',
+                ),
+                items: detectedDocTypes.entries
+                    .map(
+                      (e) =>
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) {
+                    setState(() {
+                      detectedType = value;
+                      checked = false;
+                    });
+                  }
+                },
               ),
             ],
             if (widget.kind == null)
@@ -3313,7 +3620,12 @@ class _EditEntriesState extends State<EditEntries> {
               TextFormField(
                 controller: row.title,
                 maxLength: 180,
-                decoration: const InputDecoration(labelText: 'الاسم أو الوصف'),
+                decoration: InputDecoration(
+                  labelText: _labelWithConfidence(
+                    'الاسم أو الوصف',
+                    row.fieldConfidence['title'],
+                  ),
+                ),
                 validator: (value) =>
                     value?.trim().isEmpty ?? true ? 'أدخل الاسم' : null,
               ),
@@ -3321,7 +3633,12 @@ class _EditEntriesState extends State<EditEntries> {
                 TextFormField(
                   controller: row.values[key],
                   maxLength: 500,
-                  decoration: InputDecoration(labelText: fields[key]),
+                  decoration: InputDecoration(
+                    labelText: _labelWithConfidence(
+                      fields[key] ?? key,
+                      row.fieldConfidence[key],
+                    ),
+                  ),
                 ),
               TextFormField(
                 controller: row.date,
@@ -3365,7 +3682,10 @@ class _EditEntriesState extends State<EditEntries> {
       ),
       if (widget.image != null)
         TextButton(
-          onPressed: () => Navigator.pop(context, <Map<String, dynamic>>[]),
+          onPressed: () => Navigator.pop(
+            context,
+            <String, dynamic>{'rows': <Map<String, dynamic>>[]},
+          ),
           child: const Text('رفض المسودة'),
         ),
       FilledButton(
@@ -3373,25 +3693,30 @@ class _EditEntriesState extends State<EditEntries> {
             ? null
             : () {
                 if (!form.currentState!.validate()) return;
-                Navigator.pop(
-                  context,
-                  rows
-                      .map(
-                        (row) => <String, dynamic>{
-                          'kind': kind,
-                          'title': row.title.text.trim(),
-                          if (row.date.text.isNotEmpty)
-                            'occurredOn': row.date.text,
-                          'details': {
-                            for (final field in visibleFields)
-                              if (widget.editing ||
-                                  row.values[field]!.text.trim().isNotEmpty)
-                                field: row.values[field]!.text.trim(),
-                          },
+                final outputRows = rows
+                    .map(
+                      (row) => <String, dynamic>{
+                        'kind': effectiveEntryKind,
+                        'title': row.title.text.trim(),
+                        if (row.date.text.isNotEmpty)
+                          'occurredOn': row.date.text,
+                        'details': {
+                          for (final field in visibleFields)
+                            if (widget.editing ||
+                                row.values[field]!.text.trim().isNotEmpty)
+                              field: row.values[field]!.text.trim(),
                         },
-                      )
-                      .toList(),
-                );
+                      },
+                    )
+                    .toList();
+                if (widget.image != null) {
+                  Navigator.pop(context, <String, dynamic>{
+                    'detectedType': detectedType,
+                    'rows': outputRows,
+                  });
+                } else {
+                  Navigator.pop(context, outputRows);
+                }
               },
         child: Text(widget.image != null ? 'اعتماد في السجل' : 'حفظ'),
       ),
@@ -3425,6 +3750,10 @@ class _ChooseSummaryState extends State<ChooseSummary> {
   String bloodType = '';
   String emergencyContact = '';
   String emergencyNotes = '';
+  bool shareName = false;
+  bool shareBloodType = false;
+  bool shareEmergencyContact = false;
+  bool shareEmergencyNotes = false;
   bool loading = false, error = false;
   bool consent = false, rotate = false;
 
@@ -3469,45 +3798,94 @@ class _ChooseSummaryState extends State<ChooseSummary> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
           const Text(
-            'البنود المختارة والجرعة المسجلة للدواء ممكن يشوفها أي شخص معاه الكود.',
+            'يمكن لأي شخص يمتلك الرمز فتح الملخص المنشور. فعّل فقط الحقول والبنود التي ترغب في إتاحتها علنًا.',
           ),
-          TextField(
-            controller: name,
-            maxLength: 120,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(labelText: 'اسم للعرض (اختياري)'),
+          CheckboxListTile(
+            value: shareName,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('مشاركة الاسم على البطاقة'),
+            onChanged: (v) => setState(() {
+              shareName = v ?? false;
+              consent = false;
+            }),
           ),
-          DropdownButtonFormField<String>(
-            initialValue: bloodType,
-            decoration: const InputDecoration(labelText: 'فصيلة الدم (اختياري)'),
-            items: const [
-              DropdownMenuItem(value: '', child: Text('غير محدد')),
-              DropdownMenuItem(value: 'A+', child: Text('A+')),
-              DropdownMenuItem(value: 'A-', child: Text('A-')),
-              DropdownMenuItem(value: 'B+', child: Text('B+')),
-              DropdownMenuItem(value: 'B-', child: Text('B-')),
-              DropdownMenuItem(value: 'AB+', child: Text('AB+')),
-              DropdownMenuItem(value: 'AB-', child: Text('AB-')),
-              DropdownMenuItem(value: 'O+', child: Text('O+')),
-              DropdownMenuItem(value: 'O-', child: Text('O-')),
-            ],
-            onChanged: (v) => setState(() => bloodType = v ?? ''),
-          ),
-          TextFormField(
-            initialValue: emergencyContact,
-            onChanged: (v) => setState(() => emergencyContact = v),
-            textDirection: TextDirection.ltr,
-            decoration: const InputDecoration(
-              labelText: 'رقم تواصل للطوارئ (اختياري)',
+          if (shareName)
+            TextField(
+              controller: name,
+              maxLength: 120,
+              onChanged: (_) => setState(() => consent = false),
+              decoration: const InputDecoration(labelText: 'اسم للعرض'),
             ),
+          CheckboxListTile(
+            value: shareBloodType,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('مشاركة فصيلة الدم'),
+            onChanged: (v) => setState(() {
+              shareBloodType = v ?? false;
+              consent = false;
+            }),
           ),
-          TextFormField(
-            initialValue: emergencyNotes,
-            onChanged: (v) => setState(() => emergencyNotes = v),
-            decoration: const InputDecoration(
-              labelText: 'ملاحظات طوارئ (اختياري)',
+          if (shareBloodType)
+            DropdownButtonFormField<String>(
+              initialValue: bloodType,
+              decoration: const InputDecoration(labelText: 'فصيلة الدم'),
+              items: const [
+                DropdownMenuItem(value: '', child: Text('اختر فصيلة الدم')),
+                DropdownMenuItem(value: 'A+', child: Text('A+')),
+                DropdownMenuItem(value: 'A-', child: Text('A-')),
+                DropdownMenuItem(value: 'B+', child: Text('B+')),
+                DropdownMenuItem(value: 'B-', child: Text('B-')),
+                DropdownMenuItem(value: 'AB+', child: Text('AB+')),
+                DropdownMenuItem(value: 'AB-', child: Text('AB-')),
+                DropdownMenuItem(value: 'O+', child: Text('O+')),
+                DropdownMenuItem(value: 'O-', child: Text('O-')),
+              ],
+              onChanged: (v) => setState(() {
+                bloodType = v ?? '';
+                consent = false;
+              }),
             ),
+          CheckboxListTile(
+            value: shareEmergencyContact,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('مشاركة رقم تواصل للطوارئ (غير مفعّل افتراضيًا)'),
+            onChanged: (v) => setState(() {
+              shareEmergencyContact = v ?? false;
+              consent = false;
+            }),
           ),
+          if (shareEmergencyContact)
+            TextFormField(
+              initialValue: emergencyContact,
+              onChanged: (v) => setState(() {
+                emergencyContact = v;
+                consent = false;
+              }),
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(
+                labelText: 'رقم تواصل للطوارئ',
+              ),
+            ),
+          CheckboxListTile(
+            value: shareEmergencyNotes,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('مشاركة ملاحظات طوارئ إضافية (غير مفعّل افتراضيًا)'),
+            onChanged: (v) => setState(() {
+              shareEmergencyNotes = v ?? false;
+              consent = false;
+            }),
+          ),
+          if (shareEmergencyNotes)
+            TextFormField(
+              initialValue: emergencyNotes,
+              onChanged: (v) => setState(() {
+                emergencyNotes = v;
+                consent = false;
+              }),
+              decoration: const InputDecoration(
+                labelText: 'ملاحظات طوارئ',
+              ),
+            ),
           if (widget.lookup != null) ...[
             TextField(
               controller: search,
@@ -3571,9 +3949,42 @@ class _ChooseSummaryState extends State<ChooseSummary> {
               title: const Text('استبدال الكود الحالي'),
               onChanged: (value) => setState(() => rotate = value!),
             ),
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEDF3FC),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'ما سيظهر علنًا في رابط بطاقة الطوارئ:',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                if (shareName && name.text.trim().isNotEmpty)
+                  Text('• الاسم: ${name.text.trim()}'),
+                if (shareBloodType && bloodType.isNotEmpty)
+                  Text('• فصيلة الدم: $bloodType'),
+                if (shareEmergencyContact && emergencyContact.trim().isNotEmpty)
+                  Text('• رقم الطوارئ: ${emergencyContact.trim()}'),
+                if (shareEmergencyNotes && emergencyNotes.trim().isNotEmpty)
+                  Text('• ملاحظات الطوارئ: ${emergencyNotes.trim()}'),
+                if (selected.isNotEmpty)
+                  Text('• البنود الطبية المحددة (${selected.length})'),
+                if ((!shareName || name.text.trim().isEmpty) &&
+                    (!shareBloodType || bloodType.isEmpty) &&
+                    (!shareEmergencyContact || emergencyContact.trim().isEmpty) &&
+                    (!shareEmergencyNotes || emergencyNotes.trim().isEmpty) &&
+                    selected.isEmpty)
+                  const Text('لم تختر أي بيانات للمشاركة بعد.'),
+              ],
+            ),
+          ),
           CheckboxListTile(
             value: consent,
-            title: const Text('أوافق على مشاركة البنود المحددة'),
+            title: const Text('أوافق على إتاحة البيانات المذكورة أعلاه علنًا عبر رابط البطاقة'),
             onChanged: (value) => setState(() => consent = value!),
           ),
           ],
@@ -3589,21 +4000,21 @@ class _ChooseSummaryState extends State<ChooseSummary> {
         onPressed:
             !consent ||
                 (selected.isEmpty &&
-                    name.text.trim().isEmpty &&
-                    bloodType.isEmpty &&
-                    emergencyContact.trim().isEmpty &&
-                    emergencyNotes.trim().isEmpty)
+                    (!shareName || name.text.trim().isEmpty) &&
+                    (!shareBloodType || bloodType.isEmpty) &&
+                    (!shareEmergencyContact || emergencyContact.trim().isEmpty) &&
+                    (!shareEmergencyNotes || emergencyNotes.trim().isEmpty))
             ? null
             : () => Navigator.pop(context, <String, dynamic>{
                 'ids': selected.keys.toList(),
                 'versions': [
                   for (final entry in selected.values) entry['version'] ?? 0,
                 ],
-                'name': name.text,
-                if (bloodType.isNotEmpty) 'bloodType': bloodType,
-                if (emergencyContact.trim().isNotEmpty)
+                'name': shareName ? name.text.trim() : '',
+                if (shareBloodType && bloodType.isNotEmpty) 'bloodType': bloodType,
+                if (shareEmergencyContact && emergencyContact.trim().isNotEmpty)
                   'emergencyContact': emergencyContact.trim(),
-                if (emergencyNotes.trim().isNotEmpty)
+                if (shareEmergencyNotes && emergencyNotes.trim().isNotEmpty)
                   'emergencyNotes': emergencyNotes.trim(),
                 'consent': true,
                 'rotate': rotate,

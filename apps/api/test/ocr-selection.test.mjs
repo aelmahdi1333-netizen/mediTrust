@@ -87,11 +87,11 @@ test('worker handles legacy jobs manually and never switches selected providers'
   assert.equal(await worker.tick(), true);
   assert.equal(updates[3].status, 'REVIEW');
   assert.equal(updates[3].provider, 'openai:demo-vision');
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 3);
   process.env.OCR_EXTERNAL_APPROVED = 'false';
   assert.equal(await worker.tick(), true);
   assert.equal(updates[4].status, 'FAILED');
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 3);
 });
 
 test('operator-configured database OCR models extend available providers', (context) => {

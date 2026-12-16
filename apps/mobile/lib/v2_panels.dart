@@ -123,11 +123,28 @@ class NotificationsPage extends StatefulWidget {
   State<NotificationsPage> createState() => _NotificationsPageState();
 }
 
+String _defaultNotificationTarget(dynamic kind) {
+  switch (kind?.toString()) {
+    case 'DOCTOR_REPORT':
+    case 'SHARED_DOCUMENT':
+      return 'documents';
+    case 'REVIEW_UPDATE':
+      return 'reviews';
+    case 'QUOTA_UPDATE':
+      return 'support';
+    case 'TASK_REMINDER':
+      return 'tasks';
+    default:
+      return 'overview';
+  }
+}
+
 class _NotificationsPageState extends State<NotificationsPage> {
   bool busy = true;
   String? error;
   List<dynamic> items = [];
   List<dynamic> upcomingTasks = [];
+  List<dynamic> dueNowTasks = [];
 
   @override
   void initState() {
@@ -147,6 +164,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       setState(() {
         items = (res['items'] as List?) ?? [];
         upcomingTasks = (res['upcomingTasks'] as List?) ?? [];
+        dueNowTasks = (res['dueNowTasks'] as List?) ?? [];
       });
     } on RequestError catch (e) {
       if (mounted) setState(() => error = e.message);
@@ -183,9 +201,50 @@ class _NotificationsPageState extends State<NotificationsPage> {
               error!,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
+          if (dueNowTasks.isNotEmpty) ...[
+            const Text(
+              '⏰ حان موعدها الآن',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: Color(0xffb42318),
+              ),
+            ),
+            const SizedBox(height: 6),
+            for (final t in dueNowTasks)
+              Card(
+                color: const Color(0xfffef3f2),
+                child: ListTile(
+                  leading: const Icon(Icons.alarm, color: Color(0xffb42318)),
+                  title: Text(
+                    (t['title'] ?? '') as String,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text(
+                    DateTime.parse(t['dueAt'] as String)
+                        .toLocal()
+                        .toString()
+                        .substring(0, 16),
+                  ),
+                  trailing: FilledButton.tonal(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            await widget.request(
+                              '/me/tasks/${t['id']}/state',
+                              body: {'completed': true},
+                            );
+                            await load();
+                          },
+                    child: const Text('تم ✓'),
+                  ),
+                  onTap: () => Navigator.pop(context, 'tasks'),
+                ),
+              ),
+            const Divider(height: 20),
+          ],
           if (upcomingTasks.isNotEmpty) ...[
             const Text(
-              'مواعيد خلال 48 ساعة القادمة',
+              'مواعيد وأدوية خلال 48 ساعة القادمة',
               style: TextStyle(
                 fontWeight: FontWeight.bold,
                 color: _v2BrandBlue,
@@ -204,6 +263,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         .toString()
                         .substring(0, 16),
                   ),
+                  trailing: const Icon(Icons.chevron_left, color: _v2BrandBlue),
+                  onTap: () => Navigator.pop(context, 'tasks'),
                 ),
               ),
             const Divider(height: 20),
@@ -229,18 +290,30 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 ),
                 subtitle: Text('${n['body'] ?? ''}\n${_shortDate(n['createdAt'])}'),
                 isThreeLine: true,
-                trailing: n['readAt'] == null
-                    ? const Icon(Icons.circle, size: 10, color: _v2BrandBlue)
-                    : null,
-                onTap: n['readAt'] != null
-                    ? null
-                    : () async {
-                        await widget.request(
-                          '/me/notifications/${n['id']}/read',
-                          body: {},
-                        );
-                        await load();
-                      },
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (n['readAt'] == null)
+                      const Padding(
+                        padding: EdgeInsetsDirectional.only(end: 6),
+                        child: Icon(Icons.circle, size: 10, color: _v2BrandBlue),
+                      ),
+                    const Icon(Icons.chevron_left, color: _v2BrandBlue),
+                  ],
+                ),
+                onTap: () async {
+                  if (n['readAt'] == null) {
+                    await widget.request(
+                      '/me/notifications/${n['id']}/read',
+                      body: {},
+                    );
+                  }
+                  if (!context.mounted) return;
+                  final target =
+                      (n['targetPage'] as String?) ??
+                      _defaultNotificationTarget(n['kind']);
+                  Navigator.pop(context, target);
+                },
               ),
             ),
         ],

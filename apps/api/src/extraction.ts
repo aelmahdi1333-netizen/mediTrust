@@ -6,7 +6,10 @@ import { databaseConnectionString, required } from './db.js';
 import { PrismaClient, type DocumentKind, type OcrProvider } from './generated/prisma/client.js';
 import { decryptModelApiKey } from './model-secrets.js';
 import { claudeExtraction, geminiExtraction, localExtraction } from './ocr-adapters.js';
-import { maxProviderResponseBytes, ocrInstructions, ocrOutputShape, parseOcrOutput, type OcrResult } from './ocr-output.js';
+import {
+  classificationInstructions, classificationOutputShape, EXTRACTION_SCHEMA_VERSION, maxProviderResponseBytes,
+  ocrInstructions, ocrOutputShape, parseClassificationOutput, parseOcrOutput, type DetectedDocumentType, type OcrResult,
+} from './ocr-output.js';
 import { availableOcrProviders, needsExternalConsent, syntheticOcrEnabled } from './ocr-policy.js';
 import { PrivateImages } from './storage.js';
 
@@ -15,7 +18,12 @@ const leaseSeconds = 120;
 type Job = { id: string; kind: DocumentKind; mimeType?: string | null; objectKey: string; sha256: string; attempts: number;
   requestedProvider: OcrProvider | null; externalConsentAt: Date | null };
 type Adapter = { label: string; extract: (job: Job, image: Buffer) => Promise<OcrResult> };
-const manualResult: OcrResult = { rows: [], notes: ['MANUAL_REVIEW_REQUIRED'] };
+const manualResult = (kind: DocumentKind): OcrResult => ({
+  detectedType: kind,
+  schemaVersion: EXTRACTION_SCHEMA_VERSION,
+  rows: [],
+  notes: ['MANUAL_REVIEW_REQUIRED'],
+});
 
 export function workerDatabase() {
   return new PrismaClient({ adapter: new PrismaPg({
@@ -39,32 +47,37 @@ function localEndpoint() {
 }
 
 function extractionConfiguration() {
-  const providers = new Map<OcrProvider, Adapter>([['manual', { label: 'manual', extract: async () => manualResult }]]);
+  const providers = new Map<OcrProvider, Adapter>([['manual', { label: 'manual', extract: async (job) => manualResult(job.kind) }]]);
   if (syntheticOcrEnabled()) {
     providers.set('mock', { label: 'mock', extract: async (job) => {
-      if (job.sha256 !== process.env.OCR_MOCK_FIXTURE_SHA256) return manualResult;
-      return { rows: job.kind === 'LAB_REPORT'
-        ? [{ title: 'فحص تجريبي', details: { value: '12.5', unit: 'g/dL', range: null } }]
-        : [{ title: 'دواء تجريبي', details: { dose: null, frequency: 'مرة يوميًا' } }], notes: ['SYNTHETIC_FIXTURE'] };
+      if (job.sha256 !== process.env.OCR_MOCK_FIXTURE_SHA256) return manualResult(job.kind);
+      return {
+        detectedType: job.kind,
+        schemaVersion: EXTRACTION_SCHEMA_VERSION,
+        rows: job.kind === 'LAB_REPORT'
+          ? [{ title: 'فحص تجريبي', details: { value: '12.5', unit: 'g/dL', range: null, flag: null } }]
+          : [{ title: 'دواء تجريبي', details: { dose: null, frequency: 'مرة يوميًا' } }],
+        notes: ['SYNTHETIC_FIXTURE'],
+      };
     } });
   }
   for (const provider of availableOcrProviders()) {
     if (provider === 'openai') {
       const model = required('OPENAI_OCR_MODEL');
       const apiKey = required('OPENAI_API_KEY');
-      providers.set(provider, { label: `openai:${model}`, extract: (job, image) => openAiExtraction(model, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg') });
+      providers.set(provider, { label: `openai:${model}`, extract: (job, image) => openAiExtraction(model, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) });
     } else if (provider === 'claude') {
       const model = required('CLAUDE_OCR_MODEL');
       const apiKey = required('ANTHROPIC_API_KEY');
-      providers.set(provider, { label: `claude:${model}`, extract: (job, image) => claudeExtraction(model, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg') });
+      providers.set(provider, { label: `claude:${model}`, extract: (job, image) => claudeExtraction(model, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) });
     } else if (provider === 'gemini') {
       const model = process.env.GEMINI_OCR_MODEL?.trim() || 'gemini-3.5-flash';
       const apiKey = required('GEMINI_API_KEY');
-      providers.set(provider, { label: `gemini:${model}`, extract: (job, image) => geminiExtraction(model, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg') });
+      providers.set(provider, { label: `gemini:${model}`, extract: (job, image) => geminiExtraction(model, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) });
     } else if (provider === 'local') {
       const endpoint = localEndpoint();
       const model = required('OLLAMA_OCR_MODEL');
-      providers.set(provider, { label: `local:${model}`, extract: (job, image) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult) : localExtraction(endpoint, model, job.kind, image) });
+      providers.set(provider, { label: `local:${model}`, extract: (job, image) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult(job.kind)) : localExtraction(endpoint, model, job.kind, image, true) });
     }
   }
   return providers;
@@ -73,20 +86,47 @@ function extractionConfiguration() {
 export async function openAiExtraction(
   model: string,
   apiKey: string,
-  kind: DocumentKind,
+  kind: DocumentKind | DetectedDocumentType,
   image: Buffer,
   mimeType: 'image/jpeg' | 'application/pdf' = 'image/jpeg',
+  autoClassify = false,
 ): Promise<OcrResult> {
   const mediaPart = mimeType === 'application/pdf'
     ? { type: 'input_file', filename: 'report.pdf', file_data: `data:application/pdf;base64,${image.toString('base64')}` }
     : { type: 'input_image', image_url: `data:image/jpeg;base64,${image.toString('base64')}`, detail: 'high' };
+
+  let targetType: DocumentKind | DetectedDocumentType = kind;
+  if (autoClassify) {
+    try {
+      const clsRes = await fetch('https://api.openai.com/v1/responses', {
+        method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+        redirect: 'error', signal: AbortSignal.timeout(30_000), body: JSON.stringify({
+          model, store: false, max_output_tokens: 128,
+          instructions: classificationInstructions,
+          input: [{ role: 'user', content: [{ type: 'input_text', text: 'Classify document type' }, mediaPart] }],
+          text: { format: { type: 'json_schema', name: 'classify_document', strict: true, schema: classificationOutputShape() } },
+        }),
+      });
+      if (clsRes.ok && clsRes.body) {
+        const clsBody = await readBoundedBytes(clsRes.body, maxProviderResponseBytes, 'Provider response exceeds size limit');
+        const clsPayload = JSON.parse(clsBody.toString('utf8')) as { output?: { content?: { type: string; text?: string }[] }[] };
+        const clsText = clsPayload.output?.flatMap((item) => item.content ?? []).find((item) => item.type === 'output_text')?.text;
+        if (clsText) targetType = parseClassificationOutput(clsText) ?? kind;
+      } else {
+        await clsRes.body?.cancel().catch(() => undefined);
+      }
+    } catch {
+      targetType = kind;
+    }
+  }
+
   const response = await fetch('https://api.openai.com/v1/responses', {
     method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
     redirect: 'error', signal: AbortSignal.timeout(60_000), body: JSON.stringify({
       model, store: false, max_output_tokens: 2500,
       instructions: ocrInstructions,
-      input: [{ role: 'user', content: [{ type: 'input_text', text: kind }, mediaPart] }],
-      text: { format: { type: 'json_schema', name: 'transcribed_document', strict: true, schema: ocrOutputShape(kind) } },
+      input: [{ role: 'user', content: [{ type: 'input_text', text: targetType }, mediaPart] }],
+      text: { format: { type: 'json_schema', name: 'transcribed_document', strict: true, schema: ocrOutputShape(targetType) } },
     }),
   });
   if (!response.ok || !response.body) {
@@ -97,7 +137,7 @@ export async function openAiExtraction(
   const payload = JSON.parse(body.toString('utf8')) as { status?: string; output?: { content?: { type: string; text?: string }[] }[] };
   const output = payload.output?.flatMap((item) => item.content ?? []).filter((item) => item.type === 'output_text');
   if (payload.status !== 'completed' || output?.length !== 1 || !output[0].text) throw new Error('Provider output unavailable');
-  return parseOcrOutput(kind, output[0].text);
+  return parseOcrOutput(targetType, output[0].text);
 }
 
 export class ExtractionWorker {
@@ -116,13 +156,13 @@ export class ExtractionWorker {
       const storedKey = dbModel.apiKeyEncrypted ? decryptModelApiKey(dbModel.apiKeyEncrypted) : null;
       if (requested === 'openai') {
         const apiKey = storedKey || process.env.OPENAI_API_KEY?.trim();
-        if (apiKey) return { label: `openai:${dbModel.modelId}`, extract: (job, image) => openAiExtraction(dbModel.modelId, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg') };
+        if (apiKey) return { label: `openai:${dbModel.modelId}`, extract: (job, image) => openAiExtraction(dbModel.modelId, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) };
       } else if (requested === 'claude') {
         const apiKey = storedKey || process.env.ANTHROPIC_API_KEY?.trim();
-        if (apiKey) return { label: `claude:${dbModel.modelId}`, extract: (job, image) => claudeExtraction(dbModel.modelId, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg') };
+        if (apiKey) return { label: `claude:${dbModel.modelId}`, extract: (job, image) => claudeExtraction(dbModel.modelId, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) };
       } else if (requested === 'gemini') {
         const apiKey = storedKey || process.env.GEMINI_API_KEY?.trim();
-        if (apiKey) return { label: `gemini:${dbModel.modelId}`, extract: (job, image) => geminiExtraction(dbModel.modelId, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg') };
+        if (apiKey) return { label: `gemini:${dbModel.modelId}`, extract: (job, image) => geminiExtraction(dbModel.modelId, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) };
       } else if (requested === 'local') {
         const rawUrl = dbModel.endpointUrl?.trim() || process.env.OLLAMA_OCR_URL?.trim();
         if (rawUrl) {
@@ -136,7 +176,7 @@ export class ExtractionWorker {
               endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
             throw new Error('OLLAMA_OCR_URL must be a private Ollama endpoint ending in /api/chat');
           }
-          return { label: `local:${dbModel.modelId}`, extract: (job, image) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult) : localExtraction(endpoint, dbModel.modelId, job.kind, image) };
+          return { label: `local:${dbModel.modelId}`, extract: (job, image) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult(job.kind)) : localExtraction(endpoint, dbModel.modelId, job.kind, image, true) };
         }
       }
     }

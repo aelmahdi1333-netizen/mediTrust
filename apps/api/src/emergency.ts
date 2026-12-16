@@ -41,10 +41,29 @@ export class Emergency {
 
   current(userId: string) {
     return this.patients.scoped(userId, async (tx, patientId) => {
-      const row = await tx.emergencyProfile.findUnique({ where: { patientId } });
-      if (!row?.tokenEncrypted) return { active: false };
+      const [row, lastScan, openedCount] = await Promise.all([
+        tx.emergencyProfile.findUnique({ where: { patientId } }),
+        tx.auditEvent.findFirst({
+          where: { resourceId: patientId, action: 'medical.emergency.scanned' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: { createdAt: true },
+        }),
+        tx.auditEvent.count({
+          where: { resourceId: patientId, action: 'medical.emergency.scanned' },
+        }),
+      ]);
+      if (!row?.tokenEncrypted) {
+        return { active: false, lastOpenedAt: lastScan?.createdAt ?? null, openedCount };
+      }
       await patientAudit(tx, userId, patientId, 'medical.emergency.card.read');
-      return { active: true, url: publicLink(decode(row.tokenEncrypted, patientId)), summary: row.summary, publishedAt: row.publishedAt };
+      return {
+        active: true,
+        url: publicLink(decode(row.tokenEncrypted, patientId)),
+        summary: row.summary,
+        publishedAt: row.publishedAt,
+        lastOpenedAt: lastScan?.createdAt ?? null,
+        openedCount,
+      };
     });
   }
 

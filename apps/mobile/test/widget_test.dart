@@ -189,8 +189,12 @@ void main() {
     await tester.tap(find.text('حساسية تجريبية'));
     await tester.pump();
     expect(tester.widget<FilledButton>(action).onPressed, isNull);
-    await tester.ensureVisible(find.text('أوافق على مشاركة البنود المحددة'));
-    await tester.tap(find.text('أوافق على مشاركة البنود المحددة'));
+    await tester.ensureVisible(
+      find.text('أوافق على إتاحة البيانات المذكورة أعلاه علنًا عبر رابط البطاقة'),
+    );
+    await tester.tap(
+      find.text('أوافق على إتاحة البيانات المذكورة أعلاه علنًا عبر رابط البطاقة'),
+    );
     await tester.pump();
     expect(tester.widget<FilledButton>(action).onPressed, isNotNull);
   });

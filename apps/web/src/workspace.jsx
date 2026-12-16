@@ -1,16 +1,27 @@
 import React, { useState } from "react";
 
-const number = new Intl.NumberFormat("ar-EG");
-const minute = new Intl.DateTimeFormat("ar-EG", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-const fullDate = new Intl.DateTimeFormat("ar-EG", {
-  weekday: "long",
-  month: "long",
-  day: "numeric",
-});
-const actionNames = {
+const number = new Intl.NumberFormat("ar-EG-u-nu-latn");
+const minute = {
+  format(d) {
+    if (!d || Number.isNaN(d.getTime())) return "—";
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const yyyy = d.getFullYear();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const min = String(d.getMinutes()).padStart(2, "0");
+    return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+  },
+};
+const fullDate = {
+  format(d) {
+    if (!d || Number.isNaN(d.getTime())) return "—";
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const yyyy = d.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  },
+};
+export const actionNames = {
   "medical.entry.created": "إضافة بند للسجل الطبي",
   "medical.entry.edited": "تعديل بند في السجل الطبي",
   "medical.entry.archived": "أرشفة بند من السجل الطبي",
@@ -126,9 +137,13 @@ export function WorkspaceShell({
   topRight,
   children,
 }) {
+  const [moreOpen, setMoreOpen] = useState(false);
   const company = mode === "individual" ? user.membership?.company : undefined;
+  const navItems = navigation[mode] ?? navigation.individual;
+  const primaryNav = navItems.slice(0, 4);
+  const overflowNav = navItems.slice(4);
   const title =
-    navigation[mode].find(([id]) => id === page)?.[2] ?? navigation[mode][0][2];
+    navItems.find(([id]) => id === page)?.[2] ?? navItems[0][2];
   const space = {
     individual: "مساحة الفرد",
     company: "مساحة الشركة",
@@ -136,6 +151,10 @@ export function WorkspaceShell({
     operations: "إدارة المنصة",
     doctor: "بوابة الطبيب والمستشفى",
   }[mode];
+  const goTo = (id) => {
+    setMoreOpen(false);
+    navigate(id);
+  };
   return (
     <div className="portal-frame">
       <aside className="portal-sidebar">
@@ -168,13 +187,16 @@ export function WorkspaceShell({
             {user.platformRole === "OPERATOR" && mode !== "operations" && (
               <a className="quiet" href="/?workspace=operations" style={{ display: "block" }}>فتح لوحة الأدمن</a>
             )}
+            {user.callCenterMemberships?.some((m) => m.role === "ADMIN") && mode !== "company" && (
+              <a className="quiet" href="/?workspace=company" style={{ display: "block" }}>فتح مساحة الشركة</a>
+            )}
             {(user.callCenterMemberships?.length > 0 || user.platformRole === "OPERATOR") && mode !== "callcenter" && (
               <a className="quiet" href="/?workspace=callcenter" style={{ display: "block" }}>فتح بوابة الكول سنتر</a>
             )}
             {user.doctorMemberships?.length > 0 && mode !== "doctor" && (
               <a className="quiet" href="/?workspace=doctor" style={{ display: "block" }}>فتح بوابة الطبيب</a>
             )}
-            {(mode === "operations" || mode === "doctor" || mode === "callcenter") && (
+            {mode !== "individual" && (
               <a className="quiet" href="/?workspace=individual" style={{ display: "block" }}>العودة لمساحة الفرد</a>
             )}
           </div>
@@ -251,6 +273,85 @@ export function WorkspaceShell({
         </header>
         <main className="portal-workspace">{children}</main>
       </div>
+
+      <nav className="mobile-bottom-nav" aria-label="التنقل السريع">
+        {primaryNav.map(([id, icon, name]) => (
+          <button
+            key={id}
+            type="button"
+            className={page === id ? "is-active" : ""}
+            aria-current={page === id ? "page" : undefined}
+            onClick={() => goTo(id)}
+          >
+            <span className="mobile-nav-icon" aria-hidden="true">{icon}</span>
+            <span className="mobile-nav-label">{name}</span>
+          </button>
+        ))}
+        {overflowNav.length > 0 && (
+          <button
+            type="button"
+            className={moreOpen || overflowNav.some(([id]) => id === page) ? "is-active" : ""}
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <span className="mobile-nav-icon" aria-hidden="true">☰</span>
+            <span className="mobile-nav-label">المزيد</span>
+          </button>
+        )}
+      </nav>
+
+      {moreOpen && (
+        <div
+          className="mobile-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="المزيد من الأقسام"
+          onClick={() => setMoreOpen(false)}
+        >
+          <div className="mobile-sheet" onClick={(e) => e.stopPropagation()}>
+            <header className="section-head" style={{ marginBottom: "0.65rem" }}>
+              <h3 style={{ margin: 0 }}>باقي الأقسام</h3>
+              <button
+                type="button"
+                className="ghost"
+                style={{ minWidth: "44px", minHeight: "44px" }}
+                onClick={() => setMoreOpen(false)}
+                aria-label="إغلاق القائمة"
+              >
+                ×
+              </button>
+            </header>
+            <div className="mobile-sheet-list">
+              {overflowNav.map(([id, icon, name]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={page === id ? "is-active" : ""}
+                  onClick={() => goTo(id)}
+                >
+                  <span aria-hidden="true">{icon}</span>
+                  <span>{name}</span>
+                </button>
+              ))}
+              {user.platformRole === "OPERATOR" && mode !== "operations" && (
+                <a className="button secondary" href="/?workspace=operations">فتح لوحة الأدمن</a>
+              )}
+              {user.callCenterMemberships?.some((m) => m.role === "ADMIN") && mode !== "company" && (
+                <a className="button secondary" href="/?workspace=company">فتح مساحة الشركة</a>
+              )}
+              {(user.callCenterMemberships?.length > 0 || user.platformRole === "OPERATOR") && mode !== "callcenter" && (
+                <a className="button secondary" href="/?workspace=callcenter">فتح بوابة الكول سنتر</a>
+              )}
+              {user.doctorMemberships?.length > 0 && mode !== "doctor" && (
+                <a className="button secondary" href="/?workspace=doctor">فتح بوابة الطبيب</a>
+              )}
+              {mode !== "individual" && (
+                <a className="button secondary" href="/?workspace=individual">العودة لمساحة الفرد</a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -301,14 +402,27 @@ export function Activity({ items, title = "آخر النشاط", references = fa
               <div>
                 <strong>{actionNames[item.action] || "نشاط مسجل"}</strong>
                 <small>{minute.format(new Date(item.createdAt))}</small>
-                {references && <small>الحساب <bdi>{item.actorId}</bdi> · المرجع <bdi>{item.resourceId}</bdi></small>}
+                {references && (
+                  <small>
+                    المنفّذ:{" "}
+                    {item.actorName || item.actorEmail ? (
+                      <>
+                        {item.actorName ? <bdi>{item.actorName}</bdi> : null}
+                        {item.actorName && item.actorEmail ? " · " : null}
+                        {item.actorEmail ? <bdi dir="ltr">{item.actorEmail}</bdi> : null}
+                      </>
+                    ) : (
+                      <bdi>{item.actorId}</bdi>
+                    )}
+                  </small>
+                )}
               </div>
             </li>
           ))}
         </ol>
       ) : (
         <p className="empty">
-          عمليات الحساب هتظهر هنا لما تبدأ استخدام البوابة.
+          ستظهر عمليات الحساب هنا عند بدء استخدام البوابة.
         </p>
       )}
     </section>
@@ -433,7 +547,7 @@ export function PersonalOverview({
               </div>
             ))
           ) : (
-            <p className="empty">ضيف موعد أو متابعة علشان تظهر هنا.</p>
+            <p className="empty">أضف موعدًا أو متابعة لتظهر هنا.</p>
           )}
         </section>
       </div>
@@ -441,19 +555,23 @@ export function PersonalOverview({
   );
 }
 
-export function TaskCenter({ tasks, create, change }) {
+export function TaskCenter({ tasks, create, change, createMedicationReminder, initialMedication }) {
   const [filter, setFilter] = useState("open");
+  const [medName, setMedName] = useState(initialMedication?.name || "");
+  const [medDose, setMedDose] = useState(initialMedication?.dose || "");
+  const [intervalHours, setIntervalHours] = useState("12");
+  const [days, setDays] = useState("3");
   const rows = filter === "open" ? tasks.open : tasks.completed;
   return (
     <>
       <SectionTitle
-        title="المواعيد والمتابعات"
-        detail="سجّل مواعيدك ومهامك الشخصية وتابع اللي خلص منها."
+        title="المواعيد وتنبيهات الأدوية"
+        detail="سجّل مواعيدك وجدول تنبيهات الأدوية ليظهر لك إشعار في الموعد المحدد."
       />
       <div className="two-col">
         <section className="panel portal-panel">
           <header className="section-head">
-            <h2>قائمة المتابعات</h2>
+            <h2>قائمة المواعيد والتنبيهات</h2>
           </header>
           <div className="segmented" aria-label="حالة المتابعة">
             <button
@@ -479,7 +597,7 @@ export function TaskCenter({ tasks, create, change }) {
                     {minute.format(new Date(task.dueAt))}
                   </small>
                   {!task.completedAt && Date.parse(task.dueAt) < Date.now() && (
-                    <span className="badge badge-warn">فات وقتها</span>
+                    <span className="badge badge-warn">حان الموعد</span>
                   )}
                 </div>
                 <button
@@ -491,48 +609,129 @@ export function TaskCenter({ tasks, create, change }) {
               </div>
             ))
           ) : (
-            <p className="empty">مفيش متابعات في الحالة دي.</p>
+            <p className="empty">لا توجد متابعات في هذه الحالة.</p>
           )}
         </section>
-        <section className="panel portal-panel">
-          <h2>إضافة متابعة</h2>
-          <form
-            className="form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const form = event.currentTarget;
-              const values = new FormData(form);
-              create(
-                {
-                  kind: values.get("kind"),
-                  title: values.get("title"),
-                  dueAt: new Date(values.get("dueAt")).toISOString(),
-                },
-                () => form.reset(),
-              );
-            }}
-          >
-            <label>
-              النوع
-              <select name="kind">
-                {Object.entries(taskNames).map(([id, title]) => (
-                  <option key={id} value={id}>
-                    {title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              عنوان المتابعة
-              <input name="title" required maxLength={180} />
-            </label>
-            <label>
-              اليوم والوقت
-              <input type="datetime-local" name="dueAt" required />
-            </label>
-            <button>حفظ المتابعة</button>
-          </form>
-        </section>
+        <div style={{ display: "grid", gap: "1rem", alignContent: "start" }}>
+          {createMedicationReminder && (
+            <section className="panel portal-panel">
+              <h2>💊 جدولة تنبيه دواء</h2>
+              <form
+                className="form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = event.currentTarget;
+                  const values = new FormData(form);
+                  createMedicationReminder(
+                    {
+                      medicationName: medName.trim(),
+                      ...(medDose.trim() ? { dose: medDose.trim() } : {}),
+                      startAt: new Date(values.get("startAt")).toISOString(),
+                      intervalHours: Number(intervalHours),
+                      days: Number(days),
+                    },
+                    () => {
+                      form.reset();
+                      setMedName("");
+                      setMedDose("");
+                    },
+                  );
+                }}
+              >
+                <div className="two-col">
+                  <label>
+                    اسم الدواء
+                    <input
+                      value={medName}
+                      onChange={(e) => setMedName(e.target.value)}
+                      required
+                      maxLength={120}
+                      placeholder="مثال: أوجمنتين 1 جم"
+                    />
+                  </label>
+                  <label>
+                    الجرعة (اختياري)
+                    <input
+                      value={medDose}
+                      onChange={(e) => setMedDose(e.target.value)}
+                      maxLength={80}
+                      placeholder="مثال: قرص واحد"
+                    />
+                  </label>
+                </div>
+                <label>
+                  موعد أول جرعة
+                  <input type="datetime-local" name="startAt" required />
+                </label>
+                <div className="two-col">
+                  <label>
+                    التكرار
+                    <select value={intervalHours} onChange={(e) => setIntervalHours(e.target.value)}>
+                      <option value="0">مرة واحدة فقط</option>
+                      <option value="6">كل 6 ساعات</option>
+                      <option value="8">كل 8 ساعات</option>
+                      <option value="12">كل 12 ساعة</option>
+                      <option value="24">مرة يوميًا</option>
+                    </select>
+                  </label>
+                  {intervalHours !== "0" && (
+                    <label>
+                      لمدة (أيام)
+                      <input
+                        type="number"
+                        min={1}
+                        max={14}
+                        value={days}
+                        onChange={(e) => setDays(e.target.value)}
+                        required
+                      />
+                    </label>
+                  )}
+                </div>
+                <button>تفعيل تنبيه الدواء</button>
+              </form>
+            </section>
+          )}
+          <section className="panel portal-panel">
+            <h2>إضافة موعد أو متابعة عامة</h2>
+            <form
+              className="form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = event.currentTarget;
+                const values = new FormData(form);
+                create(
+                  {
+                    kind: values.get("kind"),
+                    title: values.get("title"),
+                    dueAt: new Date(values.get("dueAt")).toISOString(),
+                  },
+                  () => form.reset(),
+                );
+              }}
+            >
+              <label>
+                النوع
+                <select name="kind">
+                  {Object.entries(taskNames).map(([id, title]) => (
+                    <option key={id} value={id}>
+                      {title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                عنوان المتابعة
+                <input name="title" required maxLength={180} />
+              </label>
+              <label>
+                اليوم والوقت
+                <input type="datetime-local" name="dueAt" required />
+              </label>
+              <button>حفظ المتابعة</button>
+            </form>
+          </section>
+        </div>
       </div>
     </>
   );

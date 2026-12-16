@@ -4,7 +4,7 @@ import {
   ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
-import { IsString, Length } from 'class-validator';
+import { IsOptional, IsString, Length, MaxLength, MinLength } from 'class-validator';
 import { validateCompanyCode } from './companies.js';
 import { Db, required } from './db.js';
 
@@ -13,6 +13,25 @@ class VerifyCompanyCodeDto {
   @IsString()
   @Length(4, 80)
   code!: string;
+}
+
+class PasswordLoginDto {
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(254)
+  username!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(256)
+  password!: string;
+
+  @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @MaxLength(16)
+  totp?: string;
 }
 
 export type WebRequest = {
@@ -130,6 +149,78 @@ export class BrowserAuth {
     return { valid: true, companyName: matched.company.name };
   }
 
+  @Post('password-login')
+  async passwordLogin(@Body() dto: PasswordLoginDto, @Res({ passthrough: true }) response: WebResponse) {
+    let provider: Awaited<ReturnType<typeof metadata>>;
+    try {
+      provider = await metadata();
+    } catch {
+      throw new ServiceUnavailableException('Identity provider unavailable');
+    }
+    const body = new URLSearchParams({
+      grant_type: 'password',
+      client_id: required('WEB_OIDC_CLIENT_ID'),
+      scope: 'openid email profile',
+      username: dto.username,
+      password: dto.password,
+    });
+    if (process.env.WEB_OIDC_CLIENT_SECRET) body.set('client_secret', process.env.WEB_OIDC_CLIENT_SECRET);
+    if (dto.totp) body.set('totp', dto.totp);
+
+    let exchange: Response;
+    try {
+      exchange = await fetch(provider.token, { method: 'POST', body, signal: AbortSignal.timeout(7000), redirect: 'error' });
+    } catch {
+      throw new ServiceUnavailableException('Identity provider unavailable');
+    }
+
+    let result: {
+      access_token?: unknown;
+      refresh_token?: unknown;
+      token_type?: string;
+      expires_in?: number;
+      error?: string;
+      error_description?: string;
+    } = {};
+    try {
+      result = await exchange.json() as typeof result;
+    } catch {
+      result = {};
+    }
+
+    if (!exchange.ok) {
+      const errCode = String(result.error || '').toLowerCase();
+      const errDesc = String(result.error_description || '').toLowerCase();
+      if (
+        errCode === 'unauthorized_client' ||
+        errCode === 'unsupported_grant_type' ||
+        errDesc.includes('not allowed for direct access') ||
+        errDesc.includes('not fully set up')
+      ) {
+        return {
+          signedIn: false,
+          fallbackUrl: `/v1/auth/login?login_hint=${encodeURIComponent(dto.username)}`,
+        };
+      }
+      if (errDesc.includes('disabled')) {
+        throw new ForbiddenException('Account is disabled');
+      }
+      throw new UnauthorizedException('Invalid username or password');
+    }
+
+    if (result.token_type?.toLowerCase() !== 'bearer' || typeof result.access_token !== 'string' || result.access_token.length > 2700) {
+      throw new ServiceUnavailableException('Invalid identity token response');
+    }
+    const maxSessionSeconds = Math.max(600, Number(process.env.SESSION_MAX_AGE_SECONDS || 86400));
+    const expires = typeof result.expires_in === 'number' && result.expires_in > 0 ? Math.min(maxSessionSeconds, Math.floor(result.expires_in)) : 3600;
+    const setCookies = [cookieHeader(transaction, '', 0), cookieHeader(session, seal(result.access_token, session), expires)];
+    if (typeof result.refresh_token === 'string' && result.refresh_token.length > 0 && result.refresh_token.length <= 2700) {
+      setCookies.push(cookieHeader(refreshCookie, seal(result.refresh_token, refreshCookie), refreshLifetime));
+    }
+    response.setHeader('Set-Cookie', setCookies);
+    return { signedIn: true };
+  }
+
   @Get('login')
   login(@Req() request: WebRequest, @Res() response: WebResponse) {
     return this.begin(request, response, 'login');
@@ -172,7 +263,12 @@ export class BrowserAuth {
 
   private async begin(request: WebRequest, response: WebResponse, intent: AuthIntent) {
     const mode = request.query.mode;
-    const workspace = (intent === 'login' || intent === 'password') && (mode === 'company' || mode === 'operations') ? mode : 'individual';
+    const explicitMode = mode === 'individual' || mode === 'company' || mode === 'operations' ? mode : undefined;
+    const workspace = intent === 'register'
+      ? 'individual'
+      : (intent === 'login' || intent === 'password') && explicitMode
+        ? explicitMode
+        : 'auto';
     const verifier = randomBytes(32).toString('base64url');
     const state = randomBytes(32).toString('base64url');
     let url: URL;
@@ -200,7 +296,7 @@ export class BrowserAuth {
       }
     } catch (err) {
       if (err instanceof ForbiddenException) throw err;
-      if (acceptsSignInPage(request)) return response.redirect(`/login?mode=${workspace}&error=unavailable`);
+      if (acceptsSignInPage(request)) return response.redirect('/login?error=unavailable');
       throw new ServiceUnavailableException('Identity provider unavailable');
     }
     for (const [name, value] of Object.entries({ response_type: 'code', client_id: required('WEB_OIDC_CLIENT_ID'),
@@ -209,8 +305,10 @@ export class BrowserAuth {
     })) url.searchParams.set(name, value);
     if (intent === 'google') url.searchParams.set('kc_idp_hint', 'google');
     if (intent === 'password') url.searchParams.set('kc_action', 'UPDATE_PASSWORD');
+    const loginHint = typeof request.query.login_hint === 'string' ? request.query.login_hint.trim().slice(0, 254) : '';
+    if (intent === 'login' && loginHint) url.searchParams.set('login_hint', loginHint);
     const stepUp = intent === 'password' || (intent === 'login' && request.query.stepup === '1');
-    if (workspace !== 'individual' || stepUp) {
+    if ((workspace !== 'individual' && workspace !== 'auto') || stepUp) {
       url.searchParams.set('acr_values', required('OIDC_MFA_ACR'));
       url.searchParams.set('max_age', '0');
     }
@@ -238,7 +336,7 @@ export class BrowserAuth {
       const { state, verifier, workspace, page, timeline, expiresAt } = JSON.parse(open(cookie(request, transaction) ?? '', transaction));
       const { code, state: returnedState, iss } = request.query;
       if (typeof expiresAt !== 'number' || Date.now() >= expiresAt || state !== returnedState || typeof code !== 'string' ||
-          (iss !== undefined && iss !== required('OIDC_ISSUER')) || !['individual', 'company', 'operations'].includes(workspace)) throw new Error();
+          (iss !== undefined && iss !== required('OIDC_ISSUER')) || !['auto', 'individual', 'company', 'operations'].includes(workspace)) throw new Error();
       const body = new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier,
         client_id: required('WEB_OIDC_CLIENT_ID'), redirect_uri: `${webOrigin()}/v1/auth/callback` });
       if (process.env.WEB_OIDC_CLIENT_SECRET) body.set('client_secret', process.env.WEB_OIDC_CLIENT_SECRET);
@@ -260,7 +358,11 @@ export class BrowserAuth {
         'platform-models', 'platform-accounts', 'platform-companies', 'platform-support', 'platform-analytics',
       ];
       const next = allowedReturnPages.includes(page) ? page : timeline === true ? 'timeline' : '';
-      response.redirect(`/?workspace=${workspace}${next ? `&page=${next}` : ''}`);
+      if (workspace === 'auto') {
+        response.redirect(next ? `/?page=${next}` : '/');
+      } else {
+        response.redirect(`/?workspace=${workspace}${next ? `&page=${next}` : ''}`);
+      }
     } catch {
       if (acceptsSignInPage(request)) return response.redirect('/login?error=callback');
       throw new UnauthorizedException('Sign-in could not be completed. Start a new sign-in.');

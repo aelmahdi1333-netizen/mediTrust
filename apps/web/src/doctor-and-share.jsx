@@ -37,12 +37,12 @@ const processingLabels = {
   gemini: "Google Gemini",
 };
 
-const formatDate = (v) =>
-  v
-    ? new Intl.DateTimeFormat("ar-EG", { dateStyle: "medium" }).format(
-        new Date(v),
-      )
-    : "—";
+const formatDate = (v) => {
+  if (!v) return "—";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+};
 
 export function ShareDocumentPanel({ api, doc, onClose, onSent }) {
   const [query, setQuery] = useState("");

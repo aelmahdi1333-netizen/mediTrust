@@ -29,8 +29,11 @@ const label = {
   CONDITION: "حالة مرضية",
   MEDICATION: "دواء",
   LAB_RESULT: "نتيجة تحليل",
-  PRESCRIPTION: "روشتة",
-  LAB_REPORT: "تحليل",
+  PRESCRIPTION: "روشتة طبية",
+  LAB_REPORT: "تقرير تحليل مخبري",
+  DISCHARGE_SUMMARY: "ملخص خروج من المستشفى",
+  IMAGING_REPORT: "تقرير أشعة / تصوير طبي",
+  OTHER: "مستند طبي آخر",
   QUEUED: "بانتظار المعالجة",
   PROCESSING: "قيد القراءة",
   REVIEW: "جاهز للمراجعة",
@@ -41,26 +44,70 @@ const label = {
   ACTIVE: "مفعّلة",
   dose: "الجرعة",
   strength: "التركيز",
+  form: "الشكل الدوائي",
   frequency: "التكرار",
   duration: "المدة",
-  value: "القيمة",
+  quantity: "الكمية",
+  prescriber: "الطبيب المعالج",
+  value: "النتيجة / القيمة",
   unit: "الوحدة",
   range: "المدى المرجعي",
+  flag: "المؤشر (طبيعي / مرتفع / منخفض)",
+  admissionDate: "تاريخ الدخول",
+  dischargeDate: "تاريخ الخروج",
+  procedures: "الإجراءات الطبية",
+  dischargeMedications: "أدوية الخروج",
+  modality: "نوع الفحص",
+  bodyPart: "موضع الفحص",
+  impression: "الخلاصة / التقرير",
   note: "ملاحظات",
 };
 const kinds = ["CONDITION", "ALLERGY", "MEDICATION", "LAB_RESULT"];
 const keys = {
-  MEDICATION: ["dose", "strength", "frequency", "duration", "note"],
-  LAB_RESULT: ["value", "unit", "range", "note"],
+  MEDICATION: ["strength", "form", "dose", "frequency", "duration", "quantity", "prescriber", "note"],
+  LAB_RESULT: ["value", "unit", "range", "flag", "note"],
 };
-const number = new Intl.NumberFormat("ar-EG");
-const day = (value, lang = "ar") =>
-  value
-    ? new Intl.DateTimeFormat(lang, {
-        dateStyle: "medium",
-        timeZone: "UTC",
-      }).format(new Date(value))
-    : "—";
+const reviewTypes = ["PRESCRIPTION", "LAB_REPORT", "DISCHARGE_SUMMARY", "IMAGING_REPORT", "OTHER"];
+const reviewFieldsByType = {
+  PRESCRIPTION: ["strength", "form", "dose", "frequency", "duration", "quantity", "prescriber", "note"],
+  LAB_REPORT: ["value", "unit", "range", "flag", "note"],
+  DISCHARGE_SUMMARY: ["admissionDate", "dischargeDate", "procedures", "dischargeMedications", "note"],
+  IMAGING_REPORT: ["modality", "bodyPart", "impression", "note"],
+  OTHER: ["note"],
+};
+const reviewTitleByType = {
+  PRESCRIPTION: "اسم الدواء",
+  LAB_REPORT: "اسم التحليل",
+  DISCHARGE_SUMMARY: "التشخيص",
+  IMAGING_REPORT: "عنوان الفحص / النتيجة",
+  OTHER: "الوصف",
+};
+const confidenceMeta = {
+  high: { text: "ثقة عالية", bg: "#e6f4ea", color: "#137333" },
+  medium: { text: "ثقة متوسطة", bg: "#fef7e0", color: "#8a5a00" },
+  low: { text: "تحتاج مراجعة", bg: "#fce8e6", color: "#a50e0e" },
+};
+const number = new Intl.NumberFormat("ar-EG-u-nu-latn");
+const day = (value) => {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const yyyy = d.getUTCFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+};
+const dateTime = (value) => {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+};
 
 let refreshInFlight = null;
 async function tryRefreshSession() {
@@ -81,6 +128,18 @@ async function tryRefreshSession() {
 function translateApiMessage(raw, status) {
   const joined = Array.isArray(raw) ? raw.join(" · ") : String(raw || "");
   if (!joined) return "تعذّر إتمام الطلب";
+  if (/doctor access requires an active/i.test(joined) || /not authorized as a doctor/i.test(joined)) {
+    return "بوابة الطبيب متاحة فقط للحسابات المرتبطة بعضوية طبيب مفعّلة في مستشفى أو عيادة.";
+  }
+  if (/invalid username or password/i.test(joined)) {
+    return "اسم المستخدم أو كلمة المرور غير صحيحة.";
+  }
+  if (/account is disabled/i.test(joined)) {
+    return "هذا الحساب موقوف حاليًا. تواصل مع الإدارة.";
+  }
+  if (/identity provider unavailable/i.test(joined)) {
+    return "خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.";
+  }
   if (/recent mfa required|mfa required/i.test(joined) || (status === 403 && /^forbidden$/i.test(joined))) {
     return "تحتاج هذه العملية إعادة التحقق من جلسة الأدمن (MFA). اضغط زر إعادة التحقق بالأسفل.";
   }
@@ -319,152 +378,73 @@ function EmergencyPage() {
   );
 }
 
-function SignIn({ error }) {
+function GoogleMark() {
   return (
-    <div className="portal-landing">
-      <header className="landing-header">
-        <Brand />
-        <nav aria-label="البوابة">
-          <a href="#personal">للأفراد</a>
-          <a href="#companies">للشركات</a>
-          <a className="landing-login" href="/login">
-            تسجيل الدخول
-          </a>
-        </nav>
-      </header>
-      <main className="landing-main">
-        <section className="landing-intro">
-          <div>
-            <h1>
-              سجلك الطبي،
-              <br />
-              من أول زيارة.
-            </h1>
-            <p>
-              رتّب الروشتات والتحاليل، تابع مواعيدك، وخلّي ملخص الطوارئ في متناولك
-              وقت الحاجة.
-            </p>
-            <div className="actions">
-              <a
-                className="button landing-primary"
-                href="/login?mode=individual"
-              >
-                دخول الأفراد
-              </a>
-              <a
-                className="button landing-login"
-                href="/login?mode=company"
-              >
-                دخول الشركات
-              </a>
-            </div>
-            <ErrorText error={error} />
-          </div>
-          <div
-            className="landing-index"
-            aria-label="الصفحات المتاحة في البوابة"
-          >
-            <span className="landing-index-heading">
-              <span aria-hidden="true">✚</span> جوّه mediTrust
-            </span>
-            <a href="#personal">
-              <span className="landing-icon" aria-hidden="true">
-                ▤
-              </span>
-              <span>
-                <strong>السجل والمستندات</strong>
-                <small>حالات وأدوية وتحاليل</small>
-              </span>
-            </a>
-            <a href="#personal">
-              <span className="landing-icon" aria-hidden="true">
-                ◷
-              </span>
-              <span>
-                <strong>المواعيد والمتابعات</strong>
-                <small>قائمة شخصية حسب الموعد</small>
-              </span>
-            </a>
-            <a href="#emergency-card">
-              <span className="landing-icon" aria-hidden="true">
-                ◇
-              </span>
-              <span>
-                <strong>بطاقة الطوارئ</strong>
-                <small>ملخص تختار بياناته بنفسك</small>
-              </span>
-            </a>
-          </div>
-        </section>
-        <section className="landing-detail" id="personal">
-          <div>
-            <h2>الملف الطبي للأفراد</h2>
-            <p>ابحث في تاريخك الطبي وراجع البيانات المقروءة من المستندات.</p>
-          </div>
-          <div className="landing-feature-grid">
-            <article>
-              <h3>السجل الطبي</h3>
-              <p>ابحث بالاسم وصفّي السجل حسب نوع البند.</p>
-            </article>
-            <article>
-              <h3>مركز المستندات</h3>
-              <p>ارفع صورة وراجع المسودة بجانب المستند.</p>
-            </article>
-            <article id="emergency-card">
-              <h3>بطاقة الطوارئ</h3>
-              <p>اختار الملخص، اطبع الكود، أو أوقف الرابط من حسابك.</p>
-            </article>
-          </div>
-        </section>
-        <section className="landing-detail landing-company" id="companies">
-          <div>
-            <h2>مساحة مستقلة لكل شركة</h2>
-            <p>
-              مديرو الشركة يديروا العضويات والدعوات، ويضبطوا اسم البوابة ولونها
-              وطريقة التواصل مع الدعم.
-            </p>
-          </div>
-          <a
-            className="button landing-login"
-            href="/login?mode=company"
-          >
-            دخول الشركات
-          </a>
-        </section>
-      </main>
-      <footer className="landing-footer">
-        <Brand />
-        <div className="actions">
-          <a href="/privacy">الخصوصية</a>
-          <a href="/support">الدعم</a>
-          <a href="/login?mode=operations">دخول إدارة المنصة</a>
-        </div>
-      </footer>
-    </div>
+    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
   );
 }
 
-const accessModes = {
-  individual: { title: "حساب فرد", icon: "◎", detail: "سجلك الصحي، المستندات وبطاقة الطوارئ", action: "الدخول بالإيميل وكلمة المرور" },
-  company: { title: "حساب شركة", icon: "▦", detail: "مساحة الشركة، العضويات والدعوات", action: "دخول الشركات" },
-  operations: { title: "إدارة المنصة", icon: "◇", detail: "مراجعة طلبات تفعيل الشركات", action: "دخول إدارة المنصة" },
-};
-
-function AccessPage() {
+function UnifiedLoginPage({ error: initialError, onSignedIn }) {
   const query = new URLSearchParams(location.search);
-  const requested = query.get("mode");
-  const [mode, setMode] = useState(Object.hasOwn(accessModes, requested) ? requested : "individual");
+  const message = query.get("error");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showTotp, setShowTotp] = useState(false);
+  const [totp, setTotp] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState(null);
   const [signInOptions, setSignInOptions] = useState(null);
-  const [showRegister, setShowRegister] = useState(query.get("error") === "company_code");
+  const [showRegister, setShowRegister] = useState(message === "company_code");
   const [companyCode, setCompanyCode] = useState("");
   const [checkingCode, setCheckingCode] = useState(false);
   const [codeError, setCodeError] = useState(null);
-  const message = query.get("error");
-  const returnTo = ["account", "support"].includes(query.get("page")) ? `&page=${query.get("page")}` : "";
-  const current = accessModes[mode];
+
   useEffect(() => {
     api("/auth/options").then(setSignInOptions).catch(() => {});
   }, []);
+
+  async function handlePasswordLogin(event) {
+    event.preventDefault();
+    const trimmedUser = username.trim();
+    if (!trimmedUser || !password) {
+      setFormError("أدخل البريد الإلكتروني أو اسم المستخدم وكلمة المرور.");
+      return;
+    }
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const payload = { username: trimmedUser, password };
+      if (totp.trim()) payload.totp = totp.trim();
+      const result = await api("/auth/password-login", { body: payload });
+      if (result?.fallbackUrl) {
+        location.assign(result.fallbackUrl);
+        return;
+      }
+      if (onSignedIn) {
+        onSignedIn();
+      } else {
+        location.assign("/");
+      }
+    } catch (err) {
+      setFormError(err?.message || "تعذّر تسجيل الدخول. تأكد من البيانات وحاول مرة أخرى.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function handleGoogleClick(event) {
+    if (signInOptions?.google === false) {
+      event.preventDefault();
+      setFormError("تسجيل الدخول بواسطة جوجل غير مفعّل حاليًا من إعدادات الخادم.");
+    }
+  }
+
   async function startRegistration(event) {
     event.preventDefault();
     const trimmed = companyCode.trim();
@@ -484,62 +464,118 @@ function AccessPage() {
       setCheckingCode(false);
     }
   }
+
   return (
-    <main className="access-layout">
-      <section className="access-aside">
-        <Brand />
-        <h1>ادخل على مساحة mediTrust</h1>
-        <p>اختار حسابك علشان تفتح سجلك الصحي أو تدير عضويات شركتك.</p>
-      </section>
-      <section className="access-panel" aria-labelledby="access-title">
-        <a className="quiet access-home" href="/">الصفحة الرئيسية</a>
-        <h2 id="access-title">تسجيل الدخول</h2>
-        <fieldset className="access-options">
-          <legend>نوع الحساب</legend>
-          {Object.entries(accessModes).filter(([value]) => value !== "operations" || requested === "operations").map(([value, option]) => (
-            <label className="access-option" key={value}>
-              <input type="radio" name="account-type" value={value} checked={mode === value} onChange={() => setMode(value)} />
-              <span className="access-icon" aria-hidden="true">{option.icon}</span>
-              <span><strong>{option.title}</strong><small>{option.detail}</small></span>
-            </label>
-          ))}
-        </fieldset>
-        {message === "unavailable" && <p className="error" role="alert">خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.</p>}
-        {message === "callback" && <p className="error" role="alert">تسجيل الدخول ما اكتملش. جرّب تبدأ الجلسة من جديد.</p>}
-        {message === "company_code" && <p className="error" role="alert">كود الشركة غير صحيح أو منتهي الصلاحية. يمكنك المتابعة كضيف أو إدخال كود صحيح.</p>}
-        {mode === "individual" && (
-          <p className="access-hint" style={{ marginBottom: "0.75rem" }}>
-            يمكنك التسجيل بحساب <strong>Google (Gmail)</strong> كضيف فورًا حتى يقوم الأدمن بتفعيل حسابك وربطك بشركتك.
+    <main className="simple-login-page">
+      <section className="simple-login-card" aria-labelledby="simple-login-title">
+        <a className="quiet simple-login-back" href="/">← العودة للصفحة الرئيسية</a>
+        <div className="simple-login-header">
+          <Brand />
+          <h1 id="simple-login-title">تسجيل الدخول</h1>
+          <p className="simple-login-subtitle">
+            سجّل دخولك بحسابك وسيتم توجيهك تلقائيًا إلى مساحتك.
           </p>
-        )}
-        {signInOptions?.google === true && mode === "individual" && (
-          <a className="button access-submit access-google" href="/v1/auth/google">
-            الدخول / التسجيل كضيف بحساب Google (Gmail)
-          </a>
-        )}
-        <a className={`button ${signInOptions?.google === true && mode === "individual" ? "secondary " : ""}access-submit`} href={`/v1/auth/login?mode=${mode}${returnTo}`}>
-          {current.action}
-        </a>
-        {mode !== "operations" && (
-          <div className="access-links" style={{ flexWrap: "wrap", gap: "0.6rem" }}>
-            {signInOptions?.selfService !== false && (
-              <>
-                <a className="quiet" href="/v1/auth/register">إنشاء حساب ضيف (Gmail)</a>
-                <button type="button" className="quiet" onClick={() => setShowRegister((v) => !v)}>
-                  {showRegister ? "إخفاء كود الشركة" : "لدي كود شركة (اختياري)"}
-                </button>
-                <a className="quiet" href="/v1/auth/recover">نسيت كلمة المرور؟</a>
-              </>
-            )}
-            <a className="quiet" href="https://accounts.google.com/signin/recovery" target="_blank" rel="noreferrer">
-              استعادة كلمة مرور Google (Gmail) ↗
-            </a>
-          </div>
-        )}
-        {showRegister && mode !== "operations" && signInOptions?.selfService !== false && (
-          <form className="form" onSubmit={startRegistration} style={{ marginTop: "1rem", borderTop: "1px solid var(--line)", paddingTop: "1rem" }}>
+        </div>
+
+        {message === "unavailable" && <p className="error" role="alert">خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.</p>}
+        {message === "callback" && <p className="error" role="alert">لم يكتمل تسجيل الدخول. حاول مرة أخرى.</p>}
+        {message === "company_code" && <p className="error" role="alert">كود الشركة غير صحيح أو منتهي الصلاحية.</p>}
+        {formError && <p className="error" role="alert">{formError}</p>}
+        <ErrorText error={initialError} />
+
+        <form className="form simple-login-form" onSubmit={handlePasswordLogin}>
+          <label>
+            البريد الإلكتروني أو اسم المستخدم
+            <input
+              type="text"
+              name="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              dir="ltr"
+              autoComplete="username"
+              placeholder="name@example.com"
+              required
+              autoFocus
+            />
+          </label>
+          <label>
+            كلمة المرور
+            <div className="simple-password-field">
+              <input
+                type={showPassword ? "text" : "password"}
+                name="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                dir="ltr"
+                autoComplete="current-password"
+                placeholder="••••••••"
+                required
+              />
+              <button
+                type="button"
+                className="simple-password-toggle"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
+              >
+                {showPassword ? "إخفاء" : "إظهار"}
+              </button>
+            </div>
+          </label>
+
+          {showTotp && (
             <label>
-              كود الشركة (اختياري — للربط المباشر فورًا)
+              رمز التحقق بخطوتين (2FA)
+              <input
+                type="text"
+                name="totp"
+                value={totp}
+                onChange={(e) => setTotp(e.target.value)}
+                dir="ltr"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="123456"
+                maxLength={16}
+              />
+            </label>
+          )}
+
+          <button className="simple-login-submit" disabled={submitting}>
+            {submitting ? "جاري تسجيل الدخول…" : "تسجيل الدخول"}
+          </button>
+        </form>
+
+        <div className="simple-login-divider" aria-hidden="true">
+          <span>أو</span>
+        </div>
+
+        <a
+          className="button simple-google-btn"
+          href="/v1/auth/google"
+          onClick={handleGoogleClick}
+        >
+          <GoogleMark />
+          <span>تسجيل الدخول بواسطة جوجل</span>
+        </a>
+
+        <div className="simple-login-links">
+          {signInOptions?.selfService !== false && (
+            <>
+              <a className="quiet" href="/v1/auth/register">إنشاء حساب جديد</a>
+              <a className="quiet" href="/v1/auth/recover">نسيت كلمة المرور؟</a>
+              <button type="button" className="quiet" onClick={() => setShowRegister((v) => !v)}>
+                {showRegister ? "إخفاء كود الشركة" : "لدي كود شركة"}
+              </button>
+            </>
+          )}
+          <button type="button" className="quiet" onClick={() => setShowTotp((v) => !v)}>
+            {showTotp ? "إخفاء رمز التحقق" : "لدي رمز تحقق (2FA)"}
+          </button>
+        </div>
+
+        {showRegister && signInOptions?.selfService !== false && (
+          <form className="form simple-company-code" onSubmit={startRegistration}>
+            <label>
+              كود الشركة (للربط المباشر عند التسجيل)
               <input
                 value={companyCode}
                 onChange={(e) => setCompanyCode(e.target.value)}
@@ -552,13 +588,284 @@ function AccessPage() {
               />
             </label>
             {codeError && <p className="error" role="alert">{codeError}</p>}
-            <button disabled={checkingCode}>{checkingCode ? "جاري التحقق من الكود…" : "التحقق والمتابعة بكود الشركة"}</button>
+            <button disabled={checkingCode}>{checkingCode ? "جاري التحقق…" : "التحقق والمتابعة بكود الشركة"}</button>
           </form>
         )}
+
         {(signInOptions?.selfService === false || message === "managed") && (
           <p className="access-hint">تواصل مع الإدارة لإنشاء حساب أو تفعيل الدخول بحساب Google.</p>
         )}
-        {mode !== "individual" && <p className="access-hint">جهّز رمز التحقق بخطوتين للدخول.</p>}
+      </section>
+      <footer className="simple-login-footer">
+        <a href="/privacy">الخصوصية</a>
+        <span aria-hidden="true">·</span>
+        <a href="/support">الدعم</a>
+      </footer>
+    </main>
+  );
+}
+
+const homeSlides = [
+  {
+    id: "records",
+    badge: "للأفراد والعائلة",
+    title: "سجلك الطبي كامل، من أول زيارة",
+    description:
+      "ارفع الروشتات والتحاليل، راجعها تلقائيًا بالذكاء الاصطناعي أو الكول سنتر، وتابع أدويتك ومواعيدك من مكان واحد.",
+    ctaLabel: "ابدأ الآن",
+    ctaHref: "/v1/auth/login",
+    tone: "warm",
+    symbol: "✚",
+    highlights: ["السجل الطبي والروشتات", "تحليل النتائج والتعارضات", "ملفات العائلة والمواعيد"],
+  },
+  {
+    id: "emergency",
+    badge: "بطاقة الطوارئ والعيادة",
+    title: "ملخصك الطبي جاهز في ثوانٍ وقت الحاجة",
+    description:
+      "اختر البيانات التي تريد مشاركتها، اطبع بطاقة QR الثابتة للعيادة والطوارئ، وتحكّم في تفعيلها أو إيقافها في أي وقت.",
+    ctaLabel: "جهّز بطاقتك",
+    ctaHref: "/v1/auth/login",
+    tone: "cool",
+    symbol: "◈",
+    highlights: ["فصيلة الدم والحساسية", "بطاقة QR ثابتة للعيادة", "رابط طوارئ آمن قابل للإيقاف"],
+  },
+  {
+    id: "teams",
+    badge: "للشركات والمستشفيات والكول سنتر",
+    title: "بوابة موحّدة للشركات والأطباء والكول سنتر",
+    description:
+      "سجّل دخولك من مكان واحد وسيتم توجيهك تلقائيًا إلى مساحتك لإدارة العضويات، مراجعة الروشتات، ومتابعة المرضى.",
+    ctaLabel: "دخول البوابة",
+    ctaHref: "/v1/auth/login",
+    tone: "indigo",
+    symbol: "▦",
+    highlights: ["إدارة عضويات الشركات", "بوابة الكول سنتر للمراجعة", "بوابة الطبيب والمستشفى"],
+  },
+];
+
+function SignIn({ error }) {
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [bannerOpen, setBannerOpen] = useState(true);
+  const activeSlide = homeSlides[slideIndex];
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setSlideIndex((prev) => (prev + 1) % homeSlides.length);
+    }, 6500);
+    return () => clearInterval(timer);
+  }, []);
+
+  const prevSlide = () => setSlideIndex((prev) => (prev - 1 + homeSlides.length) % homeSlides.length);
+  const nextSlide = () => setSlideIndex((prev) => (prev + 1) % homeSlides.length);
+
+  return (
+    <div className="home-portal">
+      {bannerOpen && (
+        <div className="home-promo-bar">
+          <span>
+            سجّل دخولك بالبريد الإلكتروني أو حساب <strong>Google</strong> وسيتم توجيهك تلقائيًا لمساحتك (فرد، شركة، كول سنتر، أو طبيب).
+          </span>
+          <a className="home-promo-cta" href="/v1/auth/login">
+            سجّل الآن
+          </a>
+          <button
+            type="button"
+            className="home-promo-close"
+            onClick={() => setBannerOpen(false)}
+            aria-label="إغلاق الشريط"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      <header className="home-navbar">
+        <div className="home-navbar-inner">
+          <div className="home-nav-start">
+            <Brand />
+            <nav className="home-nav-links" aria-label="التنقل الرئيسي">
+              <a href="#individuals">للأفراد</a>
+              <a href="#emergency-card">بطاقة الطوارئ</a>
+              <a href="#organizations">للشركات والمستشفيات</a>
+              <a href="/support">الدعم</a>
+            </nav>
+          </div>
+          <div className="home-nav-actions">
+            <a className="button home-btn-login" href="/v1/auth/login">
+              تسجيل الدخول
+            </a>
+            <a className="button home-btn-signup" href="/v1/auth/register">
+              إنشاء حساب
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <main className="home-main">
+        {error && (
+          <div className="home-container" style={{ marginTop: "1rem" }}>
+            <ErrorText error={error} />
+          </div>
+        )}
+
+        <section className="home-hero-section" aria-label="أبرز خدمات mediTrust">
+          <div className="home-carousel-wrap">
+            <button
+              type="button"
+              className="home-carousel-arrow prev"
+              onClick={prevSlide}
+              aria-label="الشريحة السابقة"
+            >
+              ‹
+            </button>
+
+            <article className={`home-hero-card tone-${activeSlide.tone}`} key={activeSlide.id}>
+              <div className="home-hero-copy">
+                <span className="home-hero-badge">{activeSlide.badge}</span>
+                <h1>{activeSlide.title}</h1>
+                <p>{activeSlide.description}</p>
+                <div className="actions">
+                  <a className="button home-hero-cta" href={activeSlide.ctaHref}>
+                    {activeSlide.ctaLabel}
+                  </a>
+                  <a className="button home-hero-secondary" href="/v1/auth/register">
+                    إنشاء حساب مجاني
+                  </a>
+                </div>
+              </div>
+              <div className="home-hero-art" aria-hidden="true">
+                <div className="home-hero-art-card">
+                  <span className="home-hero-art-symbol">{activeSlide.symbol}</span>
+                  <ul>
+                    {activeSlide.highlights.map((item) => (
+                      <li key={item}>✓ {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </article>
+
+            <button
+              type="button"
+              className="home-carousel-arrow next"
+              onClick={nextSlide}
+              aria-label="الشريحة التالية"
+            >
+              ›
+            </button>
+          </div>
+
+          <div className="home-carousel-dots" role="tablist" aria-label="اختر الشريحة">
+            {homeSlides.map((slide, idx) => (
+              <button
+                key={slide.id}
+                type="button"
+                role="tab"
+                aria-selected={idx === slideIndex}
+                aria-label={slide.title}
+                className={`home-dot ${idx === slideIndex ? "is-active" : ""}`}
+                onClick={() => setSlideIndex(idx)}
+              />
+            ))}
+          </div>
+        </section>
+
+        <section className="home-container home-section" id="individuals">
+          <div className="home-section-head">
+            <h2>كل ما تحتاجه لإدارة ملفك الصحي</h2>
+            <p>أدوات واضحة وسريعة للأفراد والعائلة لمتابعة التاريخ الطبي بدقة.</p>
+          </div>
+          <div className="home-cards-grid">
+            <article className="home-feature-card">
+              <span className="home-card-icon" aria-hidden="true">▤</span>
+              <h3>السجل الطبي والمستندات</h3>
+              <p>ارفع صور أو ملفات PDF للروشتات والتحاليل، واستخرج البيانات تلقائيًا مع إمكانية التعديل والاعتماد.</p>
+            </article>
+            <article className="home-feature-card" id="emergency-card">
+              <span className="home-card-icon" aria-hidden="true">✚</span>
+              <h3>بطاقة الطوارئ و QR العيادة</h3>
+              <p>أنشئ ملخصًا سريعًا للحساسية والأدوية وفصيلة الدم، واطبع كود QR للوصول الفوري عند الطبيب.</p>
+            </article>
+            <article className="home-feature-card">
+              <span className="home-card-icon" aria-hidden="true">◎</span>
+              <h3>ملفات العائلة والمواعيد</h3>
+              <p>أضف ملفات أفراد العائلة، تابع نتائج التحاليل والتعارضات الدوائية، واحتفظ بمواعيدك الطبية.</p>
+            </article>
+          </div>
+        </section>
+
+        <section className="home-container home-section" id="organizations">
+          <div className="home-org-banner">
+            <div>
+              <span className="home-hero-badge">دخول موحّد للجميع</span>
+              <h2>للشركات، المستشفيات، وفرق الكول سنتر</h2>
+              <p>
+                لا حاجة لاختيار نوع الحساب — سجّل دخولك من صفحة الدخول الموحّدة وسينقلك النظام تلقائيًا إلى لوحة شركتك، بوابة الطبيب، أو بوابة الكول سنتر.
+              </p>
+            </div>
+            <div className="actions">
+              <a className="button home-btn-signup" href="/v1/auth/login">
+                تسجيل الدخول الآن
+              </a>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="home-footer">
+        <div className="home-container home-footer-inner">
+          <Brand />
+          <div className="actions">
+            <a href="/privacy">الخصوصية</a>
+            <a href="/support">الدعم</a>
+            <a href="/v1/auth/login">تسجيل الدخول</a>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function AccessPage() {
+  const query = new URLSearchParams(location.search);
+  const message = query.get("error");
+  useEffect(() => {
+    if (!message) {
+      location.replace("/v1/auth/login");
+    }
+  }, [message]);
+
+  if (!message) {
+    return (
+      <main className="simple-login-page">
+        <section className="simple-login-card">
+          <div className="simple-login-header">
+            <Brand />
+            <h1>جاري التحويل لتسجيل الدخول…</h1>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="simple-login-page">
+      <section className="simple-login-card">
+        <a className="quiet simple-login-back" href="/">← العودة للصفحة الرئيسية</a>
+        <div className="simple-login-header">
+          <Brand />
+          <h1>تعذّر إتمام تسجيل الدخول</h1>
+        </div>
+        {message === "unavailable" && <p className="error" role="alert">خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.</p>}
+        {message === "callback" && <p className="error" role="alert">لم يكتمل تسجيل الدخول. حاول مرة أخرى.</p>}
+        {message === "managed" && <p className="error" role="alert">تواصل مع الإدارة لإنشاء حساب أو تفعيل الدخول.</p>}
+        {!["unavailable", "callback", "managed"].includes(message) && (
+          <p className="error" role="alert">حدث خطأ أثناء تسجيل الدخول. حاول مرة أخرى.</p>
+        )}
+        <a className="button simple-login-submit" href="/v1/auth/login" style={{ marginTop: "1rem" }}>
+          المحاولة مرة أخرى
+        </a>
       </section>
     </main>
   );
@@ -637,8 +944,40 @@ function EntryForm({
   );
 }
 
+function ConfidenceBadge({ level }) {
+  const meta = confidenceMeta[level];
+  if (!meta) return null;
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        marginInlineStart: "0.4rem",
+        padding: "0.05rem 0.45rem",
+        borderRadius: "999px",
+        fontSize: "0.75rem",
+        fontWeight: 600,
+        background: meta.bg,
+        color: meta.color,
+      }}
+    >
+      {meta.text}
+    </span>
+  );
+}
+
 function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
-  const kind = doc.kind === "PRESCRIPTION" ? "MEDICATION" : "LAB_RESULT";
+  const initialDetected = reviewTypes.includes(doc.draft?.detectedType)
+    ? doc.draft.detectedType
+    : doc.kind;
+  const [detectedType, setDetectedType] = useState(initialDetected);
+  const schemaVersion = doc.draft?.schemaVersion || "2.0";
+  const activeFields = reviewFieldsByType[detectedType] ?? reviewFieldsByType.OTHER;
+  const entryKind =
+    detectedType === "PRESCRIPTION"
+      ? "MEDICATION"
+      : detectedType === "LAB_REPORT"
+        ? "LAB_RESULT"
+        : "CONDITION";
   const [rows, setRows] = useState(
     doc.draft?.rows?.length ? doc.draft.rows : [{}],
   );
@@ -651,8 +990,10 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
     <section className="panel">
       <header className="section-head">
         <div>
-          <h2>راجع {label[doc.kind]}</h2>
-          <small className="muted">طريقة المراجعة الحالية: {methodLabel}</small>
+          <h2>مراجعة {label[detectedType] || label[doc.kind]}</h2>
+          <small className="muted">
+            طريقة المراجعة الحالية: {methodLabel} · إصدار المخطط: {schemaVersion}
+          </small>
         </div>
         <div className="actions">
           {onChangeMethod && (
@@ -704,8 +1045,7 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
         )}
         <div>
           <p className="muted">
-            راجع كل قيمة ووحدة على الصورة قبل الاعتماد. الحقول الفارغة تحتاج
-            مراجعة.
+            راجع كل قيمة ووحدة على المستند الأصلي قبل الاعتماد. يمكنك تغيير نوع المستند المكتشف لإظهار الحقول المناسبة فقط.
           </p>
           <form
             className="form"
@@ -713,11 +1053,11 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
               event.preventDefault();
               const data = new FormData(event.currentTarget);
               const corrected = rows.map((_, i) => ({
-                kind,
+                kind: entryKind,
                 title: data.get(`title-${i}`),
                 occurredOn: data.get(`date-${i}`) || undefined,
                 details: Object.fromEntries(
-                  keys[kind].map((key) => [
+                  activeFields.map((key) => [
                     key,
                     String(data.get(`${key}-${i}`) ?? "").trim() || null,
                   ]),
@@ -725,19 +1065,38 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
               }));
               run(async () => {
                 await api(`/me/extractions/${doc.id}/approve`, {
-                  body: { version: doc.version, rows: corrected },
+                  body: { version: doc.version, detectedType, rows: corrected },
                 });
                 onClose();
               });
             }}
           >
+            <label>
+              نوع المستند المكتشف
+              <select
+                value={detectedType}
+                onChange={(e) => {
+                  setDetectedType(e.target.value);
+                  setReviewed(false);
+                }}
+              >
+                {reviewTypes.map((type) => (
+                  <option key={type} value={type}>
+                    {label[type]}
+                  </option>
+                ))}
+              </select>
+            </label>
             {rows.map((row, i) => (
-              <fieldset key={i}>
+              <fieldset key={`${detectedType}-${i}`}>
                 <legend>
-                  {label[kind]} {i + 1}
+                  {label[detectedType]} · بند {i + 1}
                 </legend>
                 <label>
-                  الاسم
+                  <span>
+                    {reviewTitleByType[detectedType] || "الاسم"}
+                    <ConfidenceBadge level={row.fieldConfidence?.title} />
+                  </span>
                   <input
                     name={`title-${i}`}
                     required
@@ -746,9 +1105,12 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
                   />
                 </label>
                 <div className="fields">
-                  {keys[kind].map((key) => (
+                  {activeFields.map((key) => (
                     <label key={key}>
-                      {label[key]}
+                      <span>
+                        {label[key] || key}
+                        <ConfidenceBadge level={row.fieldConfidence?.[key]} />
+                      </span>
                       <input
                         name={`${key}-${i}`}
                         maxLength={500}
@@ -986,6 +1348,10 @@ function EmergencySettings({ card, run, userName }) {
   const [bloodType, setBloodType] = useState(card?.summary?.bloodType || "");
   const [emergencyContact, setEmergencyContact] = useState(card?.summary?.emergencyContact || "");
   const [emergencyNotes, setEmergencyNotes] = useState(card?.summary?.emergencyNotes || "");
+  const [shareName, setShareName] = useState(card?.active ? Boolean(card?.summary?.name) : Boolean(userName));
+  const [shareBloodType, setShareBloodType] = useState(Boolean(card?.summary?.bloodType));
+  const [shareEmergencyContact, setShareEmergencyContact] = useState(Boolean(card?.summary?.emergencyContact));
+  const [shareEmergencyNotes, setShareEmergencyNotes] = useState(Boolean(card?.summary?.emergencyNotes));
   const [consent, setConsent] = useState(false);
   const [preview, setPreview] = useState(false);
   const [qr, setQr] = useState("");
@@ -1026,7 +1392,18 @@ function EmergencySettings({ card, run, userName }) {
     setChosen((previous) => add ? [...previous, entry] : previous.filter((row) => row.id !== entry.id));
     setConsent(false);
   }
-  const hasContent = chosen.length > 0 || Boolean(name.trim() || bloodType.trim() || emergencyContact.trim() || emergencyNotes.trim());
+  const publishedName = shareName ? name.trim() : "";
+  const publishedBloodType = shareBloodType ? bloodType.trim() : "";
+  const publishedContact = shareEmergencyContact ? emergencyContact.trim() : "";
+  const publishedNotes = shareEmergencyNotes ? emergencyNotes.trim() : "";
+  const willPublishSummary = [
+    ...(publishedName ? [`الاسم: ${publishedName}`] : []),
+    ...(publishedBloodType ? [`فصيلة الدم: ${publishedBloodType}`] : []),
+    ...(publishedContact ? [`رقم تواصل الطوارئ: ${publishedContact}`] : []),
+    ...(publishedNotes ? [`ملاحظات الطوارئ: ${publishedNotes}`] : []),
+    ...(chosen.length > 0 ? [`البنود الطبية المحددة (${number.format(chosen.length)})`] : []),
+  ];
+  const hasContent = willPublishSummary.length > 0;
   function publish(rotate = false) {
     run(async () => {
       try {
@@ -1034,10 +1411,10 @@ function EmergencySettings({ card, run, userName }) {
           body: {
             ids: selected.map((row) => row.id),
             versions: selected.map((row) => row.version),
-            name,
-            ...(bloodType.trim() ? { bloodType: bloodType.trim() } : {}),
-            ...(emergencyContact.trim() ? { emergencyContact: emergencyContact.trim() } : {}),
-            ...(emergencyNotes.trim() ? { emergencyNotes: emergencyNotes.trim() } : {}),
+            name: publishedName,
+            ...(publishedBloodType ? { bloodType: publishedBloodType } : {}),
+            ...(publishedContact ? { emergencyContact: publishedContact } : {}),
+            ...(publishedNotes ? { emergencyNotes: publishedNotes } : {}),
             consent,
             rotate,
           },
@@ -1056,59 +1433,97 @@ function EmergencySettings({ card, run, userName }) {
       <section className="panel">
         <h2>بيانات المشاركة</h2>
         <p className="muted">
-          أي شخص معاه نسخة من الكود يقدر يفتح الملخص. اختار بس البنود اللي عاوز
-          تشاركها.
+          يمكن لأي شخص يمتلك نسخة من الرمز فتح الملخص المنشور. فعّل فقط الحقول والبنود التي ترغب في إتاحتها علنًا.
         </p>
         <div className="form">
-          <label>
-            اسم للعرض على البطاقة
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={120}
-              placeholder="الاسم الكامل"
-            />
-          </label>
-          <div className="two-col">
-            <label>
-              فصيلة الدم (اختياري)
-              <select value={bloodType} onChange={(e) => setBloodType(e.target.value)}>
-                <option value="">غير محدد</option>
+          <div style={{ display: "grid", gap: "0.5rem", padding: "0.75rem", borderRadius: "10px", border: "1px solid var(--line)", background: "#fafcff" }}>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={shareName}
+                onChange={(e) => { setShareName(e.target.checked); setConsent(false); }}
+              />{" "}
+              مشاركة الاسم على البطاقة
+            </label>
+            {shareName && (
+              <input
+                aria-label="اسم للعرض على البطاقة"
+                value={name}
+                onChange={(e) => { setName(e.target.value); setConsent(false); }}
+                maxLength={120}
+                placeholder="الاسم الكامل"
+              />
+            )}
+
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={shareBloodType}
+                onChange={(e) => { setShareBloodType(e.target.checked); setConsent(false); }}
+              />{" "}
+              مشاركة فصيلة الدم
+            </label>
+            {shareBloodType && (
+              <select
+                aria-label="فصيلة الدم"
+                value={bloodType}
+                onChange={(e) => { setBloodType(e.target.value); setConsent(false); }}
+              >
+                <option value="">اختر فصيلة الدم</option>
                 {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((bt) => (
                   <option key={bt} value={bt}>{bt}</option>
                 ))}
               </select>
-            </label>
-            <label>
-              رقم تواصل للطوارئ (اختياري)
+            )}
+
+            <label className="check">
               <input
+                type="checkbox"
+                checked={shareEmergencyContact}
+                onChange={(e) => { setShareEmergencyContact(e.target.checked); setConsent(false); }}
+              />{" "}
+              مشاركة رقم تواصل للطوارئ (غير مفعّل افتراضيًا)
+            </label>
+            {shareEmergencyContact && (
+              <input
+                aria-label="رقم تواصل للطوارئ"
                 value={emergencyContact}
-                onChange={(e) => setEmergencyContact(e.target.value)}
+                onChange={(e) => { setEmergencyContact(e.target.value); setConsent(false); }}
                 dir="ltr"
                 maxLength={120}
                 placeholder="+20 1X XXXX XXXX"
               />
+            )}
+
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={shareEmergencyNotes}
+                onChange={(e) => { setShareEmergencyNotes(e.target.checked); setConsent(false); }}
+              />{" "}
+              مشاركة ملاحظات طوارئ إضافية (غير مفعّل افتراضيًا)
             </label>
+            {shareEmergencyNotes && (
+              <input
+                aria-label="ملاحظات طوارئ إضافية"
+                value={emergencyNotes}
+                onChange={(e) => { setEmergencyNotes(e.target.value); setConsent(false); }}
+                maxLength={400}
+                placeholder="مثال: اسم قريب أو تنبيه هام للمسعف"
+              />
+            )}
           </div>
-          <label>
-            ملاحظات طوارئ إضافية (اختياري)
-            <input
-              value={emergencyNotes}
-              onChange={(e) => setEmergencyNotes(e.target.value)}
-              maxLength={400}
-              placeholder="مثال: رقم قريب أو تنبيه هام للمسعف"
-            />
-          </label>
+
           <form className="filter-form" onSubmit={(event) => {
             event.preventDefault();
             loadChoices(new FormData(event.currentTarget).get("q").trim());
           }}>
-            <label>ابحث عن بند للطوارئ <input type="search" name="q" maxLength={120} /></label>
+            <label>ابحث عن بند طبي للطوارئ <input type="search" name="q" maxLength={120} /></label>
             <button disabled={busy}>بحث</button>
           </form>
           {busy && <p role="status">جاري تحميل البنود…</p>}
-          {choiceError && <p className="error" role="alert">تعذّر تحميل البنود. جرّب البحث مرة تانية.</p>}
-          {!busy && !choiceError && !options.items.length && <Empty>مفيش بنود مطابقة. غيّر البحث أو أضف بندًا في السجل.</Empty>}
+          {choiceError && <p className="error" role="alert">تعذّر تحميل البنود. حاول البحث مرة أخرى.</p>}
+          {!busy && !choiceError && !options.items.length && <Empty>لا توجد بنود مطابقة. عدّل البحث أو أضف بندًا في السجل الطبي.</Empty>}
           {options.items.map((entry) => (
             <label key={entry.id} className="check">
               <input
@@ -1124,13 +1539,34 @@ function EmergencySettings({ card, run, userName }) {
           {chosen.length > 0 && <div className="actions" aria-label="البنود المحددة">
             {chosen.map((entry) => <button key={entry.id} className="ghost" onClick={() => choose(entry, false)} aria-label={`إزالة ${entry.title} من الملخص`}>{entry.title} ×</button>)}
           </div>}
+
+          <div
+            style={{
+              padding: "0.75rem 0.9rem",
+              borderRadius: "10px",
+              background: "#edf3fc",
+              border: "1px solid #c3d6f2",
+            }}
+          >
+            <strong style={{ display: "block", marginBottom: "0.35rem" }}>
+              ما سيظهر علنًا عبر رابط بطاقة الطوارئ:
+            </strong>
+            {willPublishSummary.length ? (
+              <ul style={{ margin: 0, paddingInlineStart: "1.2rem", display: "grid", gap: "0.2rem" }}>
+                {willPublishSummary.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            ) : (
+              <small className="muted">لم تختر أي بيانات للمشاركة بعد.</small>
+            )}
+          </div>
+
           <label className="check">
             <input
               type="checkbox"
               checked={consent}
               onChange={(e) => setConsent(e.target.checked)}
             />{" "}
-            أوافق على إتاحة البنود المحددة عبر رابط البطاقة
+            أوافق على إتاحة البيانات المذكورة أعلاه علنًا عبر رابط بطاقة الطوارئ
           </label>
           <div className="actions">
             <button
@@ -1150,10 +1586,10 @@ function EmergencySettings({ card, run, userName }) {
           {preview && (
             <CardSummary
               data={{
-                name,
-                bloodType: bloodType || undefined,
-                emergencyContact: emergencyContact || undefined,
-                emergencyNotes: emergencyNotes || undefined,
+                name: publishedName || undefined,
+                bloodType: publishedBloodType || undefined,
+                emergencyContact: publishedContact || undefined,
+                emergencyNotes: publishedNotes || undefined,
                 entries: selected.map((entry) => ({
                   ...entry,
                   dose: entry.details?.dose,
@@ -1182,9 +1618,14 @@ function EmergencySettings({ card, run, userName }) {
             <div className="print-card">
               <strong>mediTrust · بطاقة طوارئ</strong>
               <img src={qr} alt="رمز QR لملخص الطوارئ" />
-              <p>امسح الكود بكاميرا الموبايل</p>
+              <p>امسح الرمز بكاميرا الهاتف</p>
             </div>
             <p className="muted">آخر نشر · {day(card.publishedAt)}</p>
+            <p className="muted">
+              {card.lastOpenedAt
+                ? `آخر فتح للبطاقة · ${dateTime(card.lastOpenedAt)} (${number.format(card.openedCount || 1)} مرة)`
+                : "لم يتم فتح البطاقة عبر الرابط العام بعد."}
+            </p>
             <CardSummary data={card.summary} />
             <div className="actions">
               <button onClick={() => window.print()}>طباعة أو حفظ PDF</button>
@@ -1194,12 +1635,12 @@ function EmergencySettings({ card, run, userName }) {
                 disabled={!consent || !hasContent}
                 onClick={() => publish(true)}
               >
-                استبدال الكود
+                استبدال الرمز
               </button>
               <button
                 className="ghost danger"
                 onClick={() => {
-                  if (window.confirm("إيقاف الرابط لكل النسخ المطبوعة؟"))
+                  if (window.confirm("هل تريد إيقاف الرابط لجميع النسخ المطبوعة؟"))
                     run(() => api("/me/emergency/revoke", { body: {} }));
                 }}
               >
@@ -1208,7 +1649,7 @@ function EmergencySettings({ card, run, userName }) {
             </div>
           </>
         ) : (
-          <Empty>البطاقة تظهر هنا بعد نشر ملخص الطوارئ.</Empty>
+          <Empty>تظهر البطاقة هنا بعد نشر ملخص الطوارئ.</Empty>
         )}
       </section>
     </div>
@@ -1315,7 +1756,7 @@ function Company({
         </div>
         <section className="panel company-panel">
           <h2>قائمة الطلبات</h2>
-          {!queue.length && <Empty>مفيش طلبات معلّقة.</Empty>}
+          {!queue.length && <Empty>لا توجد طلبات معلّقة.</Empty>}
           {queue.map((item) => (
             <div className="record" key={item.id}>
               <div>
@@ -1348,7 +1789,7 @@ function Company({
         <div className="overview-columns">
           <section className="panel">
             <h2>الشركات اللي قدمت طلبات لها</h2>
-            {!requests.length && <Empty>مفيش طلبات تسجيل حتى الآن.</Empty>}
+            {!requests.length && <Empty>لا توجد طلبات تسجيل حتى الآن.</Empty>}
             {requests.map((item) => (
               <div className="record" key={item.id}>
                 <strong>{item.name}</strong>
@@ -1592,7 +2033,7 @@ function Company({
                   filter(item.user.email) &&
                   (state === "all" ||
                     (state === "ended") === Boolean(item.endedAt)),
-              ) && <Empty>مفيش أعضاء مطابقين للفلاتر.</Empty>}
+              ) && <Empty>لا يوجد أعضاء مطابقون للتصفية.</Empty>}
             </section>
           )}
           {page === "invitations" && (
@@ -1652,7 +2093,7 @@ function Company({
                   (item) =>
                     filter(item.email) &&
                     (state === "all" || state === inviteState(item)),
-                ) && <Empty>مفيش دعوات مطابقة للفلاتر.</Empty>}
+                ) && <Empty>لا توجد دعوات مطابقة للتصفية.</Empty>}
               </section>
               <section className="panel">
                 <h2>دعوة عضو</h2>
@@ -2260,7 +2701,7 @@ function ReprocessDocumentPanel({
   );
 }
 
-function DocumentUpload({ run, saving, onOptionsLoaded }) {
+function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false }) {
   const [available, setAvailable] = useState([]);
   const [defaultProvider, setDefaultProvider] = useState("manual");
   const [quota, setQuota] = useState(null);
@@ -2336,64 +2777,66 @@ function DocumentUpload({ run, saving, onOptionsLoaded }) {
             <option value="LAB_REPORT">تحليل</option>
           </select>
         </label>
-        <div
-          style={{
-            padding: "0.7rem 0.85rem",
-            borderRadius: "10px",
-            background: "var(--surface-soft, #f0f5fc)",
-            border: "1px solid var(--line)",
-            display: "grid",
-            gap: "0.4rem",
-          }}
-        >
-          <div className="section-head" style={{ margin: 0 }}>
-            <div>
-              <strong>
-                {provider === "manual"
-                  ? "طريقة المراجعة: مراجعة يدوية"
-                  : `المراجعة الافتراضية: الذكاء الاصطناعي (${processingNames[provider]})`}
-              </strong>
+        {canChooseModel && (
+          <div
+            style={{
+              padding: "0.7rem 0.85rem",
+              borderRadius: "10px",
+              background: "var(--surface-soft, #f0f5fc)",
+              border: "1px solid var(--line)",
+              display: "grid",
+              gap: "0.4rem",
+            }}
+          >
+            <div className="section-head" style={{ margin: 0 }}>
               <div>
-                <small className="muted">
+                <strong>
                   {provider === "manual"
-                    ? "ستقوم بإدخال ومراجعة بيانات الروشتة يدويًا بعد الرفع."
-                    : "تُراجع الروشتة تلقائيًا بالذكاء الاصطناعي، ويمكنك التغيير للمراجعة اليدوية أو الكول سنتر في أي وقت."}
-                </small>
+                    ? "طريقة المراجعة: مراجعة يدوية"
+                    : `المراجعة الافتراضية: الذكاء الاصطناعي (${processingNames[provider]})`}
+                </strong>
+                <div>
+                  <small className="muted">
+                    {provider === "manual"
+                      ? "ستقوم بإدخال ومراجعة بيانات الروشتة يدويًا بعد الرفع."
+                      : "تُراجع الروشتة تلقائيًا بالذكاء الاصطناعي، ويمكنك التغيير للمراجعة اليدوية أو الكول سنتر في أي وقت."}
+                  </small>
+                </div>
               </div>
-            </div>
-            <button
-              type="button"
-              className="secondary"
-              disabled={!available.length || saving}
-              onClick={() => setShowPicker((open) => !open)}
-            >
-              {showPicker ? "إخفاء الخيارات" : "تغيير طريقة المراجعة"}
-            </button>
-          </div>
-          {showPicker && (
-            <label style={{ marginTop: "0.3rem" }}>
-              اختر طريقة قراءة المستند
-              <select
-                value={provider}
+              <button
+                type="button"
+                className="secondary"
                 disabled={!available.length || saving}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  setProvider(next);
-                  setUserSelectedProvider(true);
-                  setConsent(isExternalProvider(next));
-                }}
+                onClick={() => setShowPicker((open) => !open)}
               >
-                {Object.entries(processingNames).map(([choice, name]) => (
-                  <option key={choice} value={choice} disabled={!available.includes(choice)}>
-                    {name}
-                    {choice === defaultProvider && choice !== "manual" ? " (افتراضي AI)" : ""}
-                    {available.length > 0 && !available.includes(choice) ? " · غير مفعّل" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
+                {showPicker ? "إخفاء الخيارات" : "تغيير طريقة المراجعة"}
+              </button>
+            </div>
+            {showPicker && (
+              <label style={{ marginTop: "0.3rem" }}>
+                اختر طريقة قراءة المستند
+                <select
+                  value={provider}
+                  disabled={!available.length || saving}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setProvider(next);
+                    setUserSelectedProvider(true);
+                    setConsent(isExternalProvider(next));
+                  }}
+                >
+                  {Object.entries(processingNames).map(([choice, name]) => (
+                    <option key={choice} value={choice} disabled={!available.includes(choice)}>
+                      {name}
+                      {choice === defaultProvider && choice !== "manual" ? " (افتراضي AI)" : ""}
+                      {available.length > 0 && !available.includes(choice) ? " · غير مفعّل" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        )}
         {provider === "local" && <small>الصورة تُقرأ على خادم البوابة من غير إرسالها لمزوّد خارجي.</small>}
         {external && (
           <label className="check">
@@ -2421,13 +2864,23 @@ function DocumentUpload({ run, saving, onOptionsLoaded }) {
   );
 }
 
+function resolveDefaultWorkspace(account) {
+  if (!account) return "individual";
+  if (account.platformRole === "OPERATOR") return "operations";
+  if (account.callCenterMemberships?.some((m) => m.role === "CALL_CENTER")) return "callcenter";
+  if (account.callCenterMemberships?.some((m) => m.role === "ADMIN")) return "company";
+  if (account.doctorMemberships?.length > 0) return "doctor";
+  return "individual";
+}
+
 function Portal() {
   const query = new URLSearchParams(location.search);
   const requested = query.get("workspace");
-  const mode =
-    requested === "company" || requested === "operations" || requested === "doctor" || requested === "callcenter"
+  const explicitMode =
+    requested === "individual" || requested === "company" || requested === "operations" || requested === "doctor" || requested === "callcenter"
       ? requested
-      : "individual";
+      : null;
+  const [mode, setMode] = useState(explicitMode ?? "individual");
   const target = query.get("page");
   const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && ["timeline", "emergency"].includes(target)) ? target : "overview");
   const [user, setUser] = useState(undefined);
@@ -2448,6 +2901,7 @@ function Portal() {
   const [reprocessingDoc, setReprocessingDoc] = useState(null);
   const [docProcessingMeta, setDocProcessingMeta] = useState({ available: [], defaultProvider: "manual" });
   const [reviewDocId, setReviewDocId] = useState("");
+  const [reminderMed, setReminderMed] = useState(null);
   const [showPrintReport, setShowPrintReport] = useState(false);
   const [showHealthQr, setShowHealthQr] = useState(false);
   const [card, setCard] = useState(null);
@@ -2487,15 +2941,24 @@ function Portal() {
       setSearchFocus(false);
     }
   }, [searchFocus, page]);
-  async function refresh() {
-    if (mode === "company") {
-      const [workspace, all] = await Promise.all([
-        api("/company-workspace"),
-        api("/company-requests"),
-      ]);
-      setCompanies(workspace);
-      setRequests(all);
-    } else if (mode === "operations") {
+  async function refresh(activeMode = mode) {
+    if (activeMode === "company") {
+      try {
+        const [workspace, all] = await Promise.all([
+          api("/company-workspace"),
+          api("/company-requests"),
+        ]);
+        setCompanies(workspace);
+        setRequests(all);
+      } catch (err) {
+        if (err?.status === 403) {
+          setCompanies([]);
+          setError(err);
+          return;
+        }
+        throw err;
+      }
+    } else if (activeMode === "operations") {
       try {
         setQueue(await api("/operations/company-requests"));
       } catch (err) {
@@ -2506,7 +2969,7 @@ function Portal() {
         }
         throw err;
       }
-    } else if (mode === "doctor" || mode === "callcenter") {
+    } else if (activeMode === "doctor" || activeMode === "callcenter") {
       return;
     } else {
       const [timeline, docs, emergency, overview, reminders, events, shared] =
@@ -2536,8 +2999,9 @@ function Portal() {
   const [guestJoinCode, setGuestJoinCode] = useState("");
   const [guestRequestText, setGuestRequestText] = useState("");
   const [activating, setActivating] = useState(false);
-  useEffect(() => {
-    api("/me")
+  function loadAccount() {
+    setError(null);
+    return api("/me")
       .catch(async (e) => {
         if (e.status !== 403) throw e;
         let storedCode = "";
@@ -2547,10 +3011,12 @@ function Portal() {
         return api("/me");
       })
       .then((account) => {
+        const resolvedMode = explicitMode ?? resolveDefaultWorkspace(account);
         setNeedsCompanyCode(false);
         setNeedsGmail(false);
+        setMode(resolvedMode);
         setUser(account);
-        return refresh();
+        return refresh(resolvedMode);
       })
       .catch((e) => {
         if (e.status === 401) setUser(null);
@@ -2567,6 +3033,9 @@ function Portal() {
           setError(e);
         }
       });
+  }
+  useEffect(() => {
+    loadAccount();
   }, []);
   const pending = documents.some(
     (doc) => doc.status === "QUEUED" || doc.status === "PROCESSING",
@@ -2705,7 +3174,10 @@ function Portal() {
         </section>
       </main>
     );
-  if (!user) return <SignIn error={error} />;
+  if (!user) return <SignIn error={error} onSignedIn={() => { setUser(undefined); loadAccount(); }} />;
+  const canManageModels =
+    user.platformRole === "OPERATOR" ||
+    (user.callCenterMemberships?.length ?? 0) > 0;
   const displayed = filtered?.items ?? entries;
   const timelineCursor = filtered ? filtered.next : next;
   const visibleDocuments = documents.filter(
@@ -2722,7 +3194,7 @@ function Portal() {
       navigate={navigate}
       user={user}
       alerts={stats.documents?.REVIEW ?? 0}
-      topRight={<NotificationsBell api={api} onNavigate={navigate} />}
+      topRight={<NotificationsBell api={api} onNavigate={navigate} onTaskChanged={refresh} />}
       onUpload={() => navigate("documents")}
       onSearch={startSearch}
       onLogout={() =>
@@ -2874,10 +3346,19 @@ function Portal() {
           )}
           {page === "tasks" && (
             <TaskCenter
+              key={reminderMed?.name || "tasks"}
               tasks={tasks}
+              initialMedication={reminderMed}
               create={(body, reset) =>
                 run(async () => {
                   await api("/me/tasks", { body });
+                  reset();
+                })
+              }
+              createMedicationReminder={(body, reset) =>
+                run(async () => {
+                  await api("/me/medication-reminders", { body });
+                  setReminderMed(null);
                   reset();
                 })
               }
@@ -2987,8 +3468,8 @@ function Portal() {
                   {!displayed.length && (
                     <Empty>
                       {filtered
-                        ? "مفيش نتائج مطابقة للبحث."
-                        : "لسه ما أضفتش أي بنود للسجل."}
+                        ? "لا توجد نتائج مطابقة للبحث."
+                        : "لم تُضف أي بنود إلى السجل الطبي بعد."}
                     </Empty>
                   )}
                   {displayed.map((entry) => (
@@ -3009,10 +3490,23 @@ function Portal() {
                       <div>
                         <time>{day(entry.occurredOn ?? entry.createdAt)}</time>
                         <div className="actions">
+                          {entry.kind === "MEDICATION" && !entry.archivedAt && (
+                            <button
+                              type="button"
+                              className="ghost"
+                              disabled={saving}
+                              onClick={() => {
+                                setReminderMed({ name: entry.title, dose: entry.details?.dose || "" });
+                                navigate("tasks");
+                              }}
+                            >
+                              ⏰ تذكير
+                            </button>
+                          )}
                           {!entry.archivedAt && <button className="secondary" disabled={saving} onClick={() => setEditingEntry(entry)}>تعديل</button>}
                           <button className="ghost" disabled={saving} onClick={() => {
                             const archived = !entry.archivedAt;
-                            if (archived && !window.confirm("أرشفة البند؟ لو هو منشور في بطاقة الطوارئ، الرابط الحالي هيتوقف.")) return;
+                            if (archived && !window.confirm("هل تريد أرشفة هذا البند؟ إذا كان منشورًا في بطاقة الطوارئ، فسيتوقف الرابط الحالي.")) return;
                             run(async () => {
                               await api(`/me/medical-entries/${entry.id}/archive`, { body: { version: entry.version, archived } });
                               setEditingEntry(null);
@@ -3070,10 +3564,14 @@ function Portal() {
                 doc={review}
                 run={run}
                 onClose={() => setReview(null)}
-                onChangeMethod={(docItem) => {
-                  setReview(null);
-                  setReprocessingDoc(docItem);
-                }}
+                onChangeMethod={
+                  canManageModels
+                    ? (docItem) => {
+                        setReview(null);
+                        setReprocessingDoc(docItem);
+                      }
+                    : undefined
+                }
                 onRequestHumanReview={(docItem) => {
                   setReview(null);
                   setReviewDocId(docItem.id);
@@ -3136,8 +3634,8 @@ function Portal() {
                     {!visibleDocuments.length && (
                       <Empty>
                         {documents.length
-                          ? "مفيش مستندات في الحالة دي."
-                          : "الروشتات والتحاليل المرفوعة هتظهر هنا."}
+                          ? "لا توجد مستندات في هذه الحالة."
+                          : "ستظهر الروشتات والتحاليل المرفوعة هنا."}
                       </Empty>
                     )}
                     {visibleDocuments.map((doc) => (
@@ -3146,11 +3644,13 @@ function Portal() {
                           <strong>{label[doc.kind]}</strong>
                           <small>
                             {day(doc.createdAt)}
-                            {doc.provider && !Object.hasOwn(processingNames, doc.provider) && !doc.provider.includes(":")
-                              ? ` · ${doc.provider}`
-                              : Object.hasOwn(processingNames, doc.requestedProvider)
-                                ? ` · ${processingNames[doc.requestedProvider]}`
-                                : ""}
+                            {canManageModels && (
+                              doc.provider && !Object.hasOwn(processingNames, doc.provider) && !doc.provider.includes(":")
+                                ? ` · ${doc.provider}`
+                                : Object.hasOwn(processingNames, doc.requestedProvider)
+                                  ? ` · ${processingNames[doc.requestedProvider]}`
+                                  : ""
+                            )}
                           </small>
                         </div>
                         <div className="actions">
@@ -3167,7 +3667,7 @@ function Portal() {
                               {doc.status === "FAILED" ? "إدخال يدوي" : "مراجعة"}
                             </button>
                           )}
-                          {doc.status !== "APPROVED" && doc.status !== "PROCESSING" && (
+                          {canManageModels && doc.status !== "APPROVED" && doc.status !== "PROCESSING" && (
                             <button
                               type="button"
                               className="ghost"
@@ -3226,6 +3726,7 @@ function Portal() {
                   <DocumentUpload
                     run={run}
                     saving={saving}
+                    canChooseModel={canManageModels}
                     onOptionsLoaded={setDocProcessingMeta}
                   />
                   <SharedDocumentsPanel
@@ -3235,7 +3736,9 @@ function Portal() {
                     saving={saving}
                     onChanged={refresh}
                   />
-                  <ReportAiAssistant documents={documents} saving={saving} />
+                  {canManageModels && (
+                    <ReportAiAssistant documents={documents} saving={saving} />
+                  )}
                 </div>
               </>
             ))}

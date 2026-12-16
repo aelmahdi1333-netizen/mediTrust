@@ -11,10 +11,21 @@ import type { OcrSelection } from './ocr-policy.js';
 import { PrivateImages, safeDocument, sha256 } from './storage.js';
 import { createUserNotification } from './v2-helpers.js';
 
-export const detailKeys = ['strength', 'dose', 'frequency', 'duration', 'value', 'unit', 'range', 'note'] as const;
+export const detailKeys = [
+  'strength', 'form', 'dose', 'frequency', 'duration', 'quantity', 'prescriber',
+  'value', 'unit', 'range', 'flag',
+  'admissionDate', 'dischargeDate', 'procedures', 'dischargeMedications',
+  'modality', 'bodyPart', 'impression',
+  'note',
+] as const;
 type DetailKey = typeof detailKeys[number];
 export type Details = Partial<Record<DetailKey, string | null>>;
-export type ExtractedRow = { title: string | null; details: Details };
+export type ConfidenceLevel = 'high' | 'medium' | 'low';
+export type ExtractedRow = {
+  title: string | null;
+  details: Details;
+  fieldConfidence?: Partial<Record<string, ConfidenceLevel>>;
+};
 export type EntryInput = { kind: EntryKind; title: string; details?: unknown; occurredOn?: string };
 
 const entrySelect = { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true,
@@ -296,15 +307,35 @@ export class PatientData {
     return { bytes, mimeType: file.mimeType || (file.objectKey.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg') };
   }
 
-  review(userId: string, id: string, version: number, rows: EntryInput[] | null) {
+  review(
+    userId: string,
+    id: string,
+    version: number,
+    rows: EntryInput[] | null,
+    detectedType?: 'PRESCRIPTION' | 'LAB_REPORT' | 'DISCHARGE_SUMMARY' | 'IMAGING_REPORT' | 'OTHER',
+  ) {
     return this.scoped(userId, async (tx, patientId) => {
       const doc = await tx.document.findFirst({ where: { id, patientId }, select: docSelect });
       if (!doc) throw new NotFoundException();
-      const kind = doc.kind === 'PRESCRIPTION' ? 'MEDICATION' : 'LAB_RESULT';
+      const effectiveType = detectedType ?? doc.kind;
+      const kind: EntryKind =
+        effectiveType === 'PRESCRIPTION'
+          ? 'MEDICATION'
+          : effectiveType === 'LAB_REPORT'
+            ? 'LAB_RESULT'
+            : 'CONDITION';
       if (rows?.some((row) => row.kind !== kind)) throw new BadRequestException('Entry kind must match the document');
       const target = rows ? 'APPROVED' : 'REJECTED';
+      const existingDraft = doc.draft && typeof doc.draft === 'object' && !Array.isArray(doc.draft)
+        ? (doc.draft as Record<string, unknown>)
+        : {};
+      const nextDraft = detectedType
+        ? { ...existingDraft, detectedType, schemaVersion: String(existingDraft.schemaVersion || '2.0') }
+        : undefined;
       const updated = await tx.document.updateMany({ where: { id, patientId, status: { in: ['REVIEW', 'FAILED'] }, version }, data: {
-        status: target, version: { increment: 1 },
+        status: target,
+        version: { increment: 1 },
+        ...(nextDraft ? { draft: nextDraft as Prisma.InputJsonValue } : {}),
       } });
       if (!updated.count) {
         if (doc.status === target && doc.version === version + 1) return doc;

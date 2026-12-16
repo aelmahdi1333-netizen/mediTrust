@@ -108,6 +108,13 @@ class AccountFilter {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(120) q?: string;
 }
 
+class ActivityFilter {
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(80) action?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(120) actor?: string;
+  @IsOptional() @Transform(trim) @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
+  @IsOptional() @Transform(trim) @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
+}
+
 class AccountStateDto {
   @IsBoolean() disabled!: boolean;
 }
@@ -804,10 +811,58 @@ export class AccountController {
   }
 
   @Get('operations/activity')
-  async activity(@CurrentIdentity() identity: Identity) {
+  async activity(@CurrentIdentity() identity: Identity, @Query() filter: ActivityFilter) {
     await this.operator(identity);
-    return this.db.auditEvent.findMany({ where: { action: { in: platformActions } },
+    const where: Prisma.AuditEventWhereInput = {
+      action: filter.action && platformActions.includes(filter.action)
+        ? filter.action
+        : { in: platformActions },
+    };
+    if (filter.from || filter.to) {
+      where.createdAt = {
+        ...(filter.from ? { gte: new Date(`${filter.from}T00:00:00.000Z`) } : {}),
+        ...(filter.to ? { lte: new Date(`${filter.to}T23:59:59.999Z`) } : {}),
+      };
+    }
+    if (filter.actor) {
+      const matchedActors = await this.db.user.findMany({
+        where: {
+          OR: [
+            { email: { contains: filter.actor, mode: 'insensitive' } },
+            { displayName: { contains: filter.actor, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true },
+        take: 100,
+      });
+      if (!matchedActors.length) return [];
+      where.actorId = { in: matchedActors.map((u) => u.id) };
+    }
+    const rows = await this.db.auditEvent.findMany({
+      where,
       select: { id: true, action: true, actorId: true, resourceId: true, createdAt: true },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100 });
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 200,
+    });
+    const actorIds = [...new Set(rows.map((r) => r.actorId))];
+    const actors = actorIds.length
+      ? await this.db.user.findMany({
+          where: { id: { in: actorIds } },
+          select: { id: true, displayName: true, email: true },
+        })
+      : [];
+    const actorMap = new Map(actors.map((a) => [a.id, a]));
+    return rows.map((row) => {
+      const actor = actorMap.get(row.actorId);
+      return {
+        id: row.id,
+        action: row.action,
+        actorId: row.actorId,
+        actorName: actor?.displayName ?? null,
+        actorEmail: actor?.email ?? null,
+        resourceId: row.resourceId,
+        createdAt: row.createdAt,
+      };
+    });
   }
 }

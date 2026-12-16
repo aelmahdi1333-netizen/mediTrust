@@ -102,10 +102,27 @@ button.danger {
   color: #9e2929;
 }
 .quiet {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.2rem 0.35rem;
   color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 3px;
   font-weight: 650;
+}
+button.quiet {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.2rem 0.35rem;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+}
+button.quiet:hover {
+  background: transparent;
+  color: var(--navy);
 }
 .quiet:hover {
   color: var(--navy);

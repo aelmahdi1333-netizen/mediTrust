@@ -1,6 +1,9 @@
 import { readBoundedBytes } from './bounded-body.js';
 import type { DocumentKind } from './generated/prisma/client.js';
-import { maxProviderResponseBytes, ocrInstructions, ocrOutputShape, parseOcrOutput, type OcrResult } from './ocr-output.js';
+import {
+  classificationInstructions, classificationOutputShape, maxProviderResponseBytes, ocrInstructions,
+  ocrOutputShape, parseClassificationOutput, parseOcrOutput, type DetectedDocumentType, type OcrResult,
+} from './ocr-output.js';
 
 const providerTimeoutMs = 90_000;
 const maxOutputTokens = 4_096;
@@ -22,9 +25,10 @@ async function providerJson(response: Response): Promise<unknown> {
 export async function claudeExtraction(
   model: string,
   apiKey: string,
-  kind: DocumentKind,
+  kind: DocumentKind | DetectedDocumentType,
   image: Buffer,
   mimeType: 'image/jpeg' | 'application/pdf' = 'image/jpeg',
+  autoClassify = false,
 ): Promise<OcrResult> {
   if (4 * Math.ceil(image.length / 3) > maxClaudeBase64Bytes) throw new Error('Image exceeds the Claude provider limit');
   const headers = new Headers({
@@ -37,15 +41,36 @@ export async function claudeExtraction(
     ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: image.toString('base64') } }
     : { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.toString('base64') } };
 
+  let targetType: DocumentKind | DetectedDocumentType = kind;
+  if (autoClassify) {
+    try {
+      const clsRes = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(providerTimeoutMs),
+        body: JSON.stringify({
+          model, max_tokens: 128, system: classificationInstructions,
+          messages: [{ role: 'user', content: [mediaBlock, { type: 'text', text: 'Classify document type' }] }],
+          output_config: { format: { type: 'json_schema', schema: classificationOutputShape() } },
+        }),
+      });
+      const clsPayload = await providerJson(clsRes) as { content?: Array<{ type?: unknown; text?: unknown } | null> } | null;
+      const clsText = clsPayload?.content?.find((b) => b?.type === 'text')?.text;
+      if (typeof clsText === 'string') {
+        targetType = parseClassificationOutput(clsText) ?? kind;
+      }
+    } catch {
+      targetType = kind;
+    }
+  }
+
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(providerTimeoutMs),
     body: JSON.stringify({
       model, max_tokens: maxOutputTokens, system: ocrInstructions,
       messages: [{ role: 'user', content: [
         mediaBlock,
-        { type: 'text', text: kind },
+        { type: 'text', text: targetType },
       ] }],
-      output_config: { format: { type: 'json_schema', schema: ocrOutputShape(kind) } },
+      output_config: { format: { type: 'json_schema', schema: ocrOutputShape(targetType) } },
     }),
   });
   const payload = await providerJson(response) as { stop_reason?: unknown; content?: Array<{ type?: unknown; text?: unknown } | null> } | null;
@@ -53,22 +78,48 @@ export async function claudeExtraction(
   const blocks = payload.content.filter((block) => block?.type === 'text');
   const text = blocks[0]?.text;
   if (blocks.length !== 1 || typeof text !== 'string') throw new Error('Invalid Claude OCR result');
-  return parseOcrOutput(kind, text);
+  return parseOcrOutput(targetType, text);
 }
 
-export async function localExtraction(endpoint: URL, model: string, kind: DocumentKind, image: Buffer): Promise<OcrResult> {
+export async function localExtraction(
+  endpoint: URL,
+  model: string,
+  kind: DocumentKind | DetectedDocumentType,
+  image: Buffer,
+  autoClassify = false,
+): Promise<OcrResult> {
   // The worker validates the operator-configured origin. Check cloud settings before sending the image.
   const signal = AbortSignal.timeout(providerTimeoutMs);
   const statusResponse = await fetch(new URL('/api/status', endpoint), { redirect: 'error', signal });
   const status = await providerJson(statusResponse) as { cloud?: { disabled?: unknown } } | null;
   if (status?.cloud?.disabled !== true) throw new Error('Ollama cloud features must be disabled');
 
+  let targetType: DocumentKind | DetectedDocumentType = kind;
+  if (autoClassify) {
+    try {
+      const clsRes = await fetch(new URL('/api/chat', endpoint), {
+        method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error', signal,
+        body: JSON.stringify({
+          model, stream: false, think: false, format: classificationOutputShape(),
+          options: { temperature: 0, num_predict: 128 },
+          messages: [{ role: 'system', content: classificationInstructions }, { role: 'user', content: 'Classify document type', images: [image.toString('base64')] }],
+        }),
+      });
+      const clsPayload = await providerJson(clsRes) as { message?: { content?: unknown } } | null;
+      if (typeof clsPayload?.message?.content === 'string') {
+        targetType = parseClassificationOutput(clsPayload.message.content) ?? kind;
+      }
+    } catch {
+      targetType = kind;
+    }
+  }
+
   const response = await fetch(new URL('/api/chat', endpoint), {
     method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error', signal,
     body: JSON.stringify({
-      model, stream: false, think: false, format: ocrOutputShape(kind),
+      model, stream: false, think: false, format: ocrOutputShape(targetType),
       options: { temperature: 0, num_predict: maxOutputTokens },
-      messages: [{ role: 'system', content: ocrInstructions }, { role: 'user', content: kind, images: [image.toString('base64')] }],
+      messages: [{ role: 'system', content: ocrInstructions }, { role: 'user', content: targetType, images: [image.toString('base64')] }],
     }),
   });
   const payload = await providerJson(response) as {
@@ -78,7 +129,7 @@ export async function localExtraction(endpoint: URL, model: string, kind: Docume
       payload.message?.role !== 'assistant' || typeof payload.message.content !== 'string') {
     throw new Error('Invalid or incomplete Ollama OCR result');
   }
-  return parseOcrOutput(kind, payload.message.content);
+  return parseOcrOutput(targetType, payload.message.content);
 }
 
 function geminiModelCandidates(model: string): string[] {
@@ -125,16 +176,47 @@ async function callGemini(model: string, apiKey: string, payloadBody: object) {
 export async function geminiExtraction(
   model: string,
   apiKey: string,
-  kind: DocumentKind,
+  kind: DocumentKind | DetectedDocumentType,
   image: Buffer,
   mimeType: 'image/jpeg' | 'application/pdf' = 'image/jpeg',
+  autoClassify = false,
 ): Promise<OcrResult> {
+  let targetType: DocumentKind | DetectedDocumentType = kind;
+  if (autoClassify) {
+    try {
+      const clsPayload = await callGemini(model, apiKey, {
+        systemInstruction: { parts: [{ text: classificationInstructions }] },
+        contents: [{
+          role: 'user',
+          parts: [
+            { text: 'Classify document type' },
+            { inlineData: { mimeType, data: image.toString('base64') } },
+          ],
+        }],
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 128,
+          responseMimeType: 'application/json',
+          responseJsonSchema: classificationOutputShape(),
+        },
+      });
+      const clsParts = clsPayload?.candidates?.[0]?.content?.parts ?? [];
+      const clsText = clsParts.find((p) => p && !p.thought && typeof p.text === 'string')?.text
+        ?? clsParts.find((p) => typeof p?.text === 'string')?.text;
+      if (typeof clsText === 'string') {
+        targetType = parseClassificationOutput(clsText) ?? kind;
+      }
+    } catch {
+      targetType = kind;
+    }
+  }
+
   const payload = await callGemini(model, apiKey, {
     systemInstruction: { parts: [{ text: ocrInstructions }] },
     contents: [{
       role: 'user',
       parts: [
-        { text: kind },
+        { text: targetType },
         { inlineData: { mimeType, data: image.toString('base64') } },
       ],
     }],
@@ -142,7 +224,7 @@ export async function geminiExtraction(
       temperature: 0,
       maxOutputTokens,
       responseMimeType: 'application/json',
-      responseJsonSchema: ocrOutputShape(kind),
+      responseJsonSchema: ocrOutputShape(targetType),
     },
   });
   const candidate = payload?.candidates?.[0];
@@ -152,7 +234,7 @@ export async function geminiExtraction(
   if (!candidate || candidate.finishReason !== 'STOP' || typeof text !== 'string') {
     throw new Error(`Invalid or incomplete Gemini OCR result (finishReason=${String(candidate?.finishReason)})`);
   }
-  return parseOcrOutput(kind, text);
+  return parseOcrOutput(targetType, text);
 }
 
 const reportQaInstructions = 'You are a helpful medical-record assistant. Answer the patient\'s question based ONLY on the supplied medical reports and record entries below. Reply clearly in the same language as the question (Arabic or English). Do not invent lab values, diagnoses, or medication doses that are not in the supplied data. Remind the patient briefly to consult their doctor for medical decisions.';

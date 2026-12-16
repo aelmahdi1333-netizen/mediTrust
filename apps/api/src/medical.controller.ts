@@ -61,6 +61,9 @@ class TaskStateDto {
 }
 
 class ApprovalDto extends VersionDto {
+  @IsOptional()
+  @IsIn(['PRESCRIPTION', 'LAB_REPORT', 'DISCHARGE_SUMMARY', 'IMAGING_REPORT', 'OTHER'])
+  detectedType?: 'PRESCRIPTION' | 'LAB_REPORT' | 'DISCHARGE_SUMMARY' | 'IMAGING_REPORT' | 'OTHER';
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(16) @ValidateNested({ each: true }) @Type(() => EntryDto)
   rows!: EntryDto[];
 }
@@ -315,7 +318,7 @@ export class MedicalController {
 
   @Post('extractions/:id/approve')
   async approve(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ApprovalDto) {
-    return this.patients.review((await this.accounts.current(identity)).id, id, dto.version, dto.rows);
+    return this.patients.review((await this.accounts.current(identity)).id, id, dto.version, dto.rows, dto.detectedType);
   }
 
   @Post('extractions/:id/reject')

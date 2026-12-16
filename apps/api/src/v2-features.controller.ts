@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import {
-  IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength,
+  IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
 import { Db, required } from './db.js';
@@ -93,6 +93,32 @@ class DependentDto {
 
 class DependentEmergencyDto {
   @IsIn(['publish', 'rotate', 'revoke']) action!: 'publish' | 'rotate' | 'revoke';
+}
+
+class MedicationReminderDto {
+  @Transform(trim) @IsString() @MinLength(1) @MaxLength(120) medicationName!: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(80) dose?: string;
+  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/) startAt!: string;
+  @IsOptional() @IsIn([0, 6, 8, 12, 24]) intervalHours?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(14) days?: number;
+}
+
+function notificationTargetPage(kind: string, title: string, body: string): string {
+  switch (kind) {
+    case 'DOCTOR_REPORT':
+    case 'SHARED_DOCUMENT':
+      return 'documents';
+    case 'REVIEW_UPDATE':
+      return 'reviews';
+    case 'QUOTA_UPDATE':
+      return 'support';
+    case 'TASK_REMINDER':
+      return 'tasks';
+    case 'SYSTEM':
+      return /شركة|عضوية|تفعيل|دعوة/.test(`${title} ${body}`) ? 'membership' : 'overview';
+    default:
+      return 'overview';
+  }
 }
 
 @UseGuards(OidcGuard)
@@ -389,7 +415,8 @@ export class V2FeaturesController {
   @Get('me/notifications')
   async notifications(@CurrentIdentity() identity: Identity) {
     const user = await this.accounts.current(identity);
-    const [items, upcomingTasks] = await Promise.all([
+    const now = Date.now();
+    const [rawItems, upcomingTasks] = await Promise.all([
       this.db.notification.findMany({
         where: { userId: user.id },
         select: { id: true, kind: true, title: true, body: true, readAt: true, createdAt: true },
@@ -401,16 +428,65 @@ export class V2FeaturesController {
           where: {
             patientId,
             completedAt: null,
-            dueAt: { lte: new Date(Date.now() + 48 * 3_600_000) },
+            dueAt: { lte: new Date(now + 48 * 3_600_000) },
           },
           select: { id: true, kind: true, title: true, dueAt: true },
           orderBy: { dueAt: 'asc' },
-          take: 10,
+          take: 20,
         }),
       ),
     ]);
+    const items = rawItems.map((n) => ({
+      ...n,
+      targetPage: notificationTargetPage(n.kind, n.title, n.body),
+    }));
+    const dueNowTasks = upcomingTasks.filter((t) => t.dueAt.getTime() <= now + 5 * 60_000);
     const unreadCount = items.filter((n) => !n.readAt).length;
-    return { items, unreadCount, upcomingTasks };
+    return { items, unreadCount, upcomingTasks, dueNowTasks };
+  }
+
+  @Post('me/medication-reminders')
+  async createMedicationReminders(@CurrentIdentity() identity: Identity, @Body() dto: MedicationReminderDto) {
+    const user = await this.accounts.current(identity);
+    const start = new Date(dto.startAt);
+    if (Number.isNaN(start.getTime())) {
+      throw new BadRequestException('Invalid reminder start time');
+    }
+    const interval = dto.intervalHours ?? 0;
+    const days = dto.days ?? 1;
+    const title = dto.dose
+      ? `💊 دواء: ${dto.medicationName} (${dto.dose})`
+      : `💊 دواء: ${dto.medicationName}`;
+    const dueDates: Date[] = [];
+    if (interval === 0) {
+      dueDates.push(start);
+    } else {
+      const endMs = start.getTime() + days * 24 * 3_600_000;
+      for (let t = start.getTime(); t < endMs && dueDates.length < 30; t += interval * 3_600_000) {
+        dueDates.push(new Date(t));
+      }
+      if (!dueDates.length) dueDates.push(start);
+    }
+    return this.patients.scoped(user.id, async (tx, patientId) => {
+      const created = [];
+      for (const dueAt of dueDates) {
+        const row = await tx.personalTask.create({
+          data: { patientId, kind: 'FOLLOW_UP', title, dueAt },
+          select: { id: true, kind: true, title: true, dueAt: true, completedAt: true },
+        });
+        created.push(row);
+      }
+      await createUserNotification(
+        this.db,
+        user.id,
+        'TASK_REMINDER',
+        `تمت جدولة تنبيه الدواء: ${dto.medicationName}`,
+        dueDates.length === 1
+          ? `تم ضبط تنبيه جرعة واحدة في الموعد المحدد.`
+          : `تم ضبط ${dueDates.length} تنبيهات للجرعات على مدار ${days} يوم.`,
+      );
+      return { createdCount: created.length, items: created };
+    });
   }
 
   @Post('me/notifications/:id/read')

@@ -2,20 +2,56 @@ import React, { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { SectionTitle, Stat } from "./workspace.jsx";
 
-const numFmt = new Intl.NumberFormat("ar-EG");
-const dateFmt = (v) =>
-  v
-    ? new Intl.DateTimeFormat("ar-EG", { dateStyle: "medium" }).format(
-        new Date(v),
-      )
-    : "—";
-const dateTimeFmt = (v) =>
-  v
-    ? new Intl.DateTimeFormat("ar-EG", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(new Date(v))
-    : "—";
+const numFmt = new Intl.NumberFormat("ar-EG-u-nu-latn");
+const dateFmt = (v) => {
+  if (!v) return "—";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+};
+const dateTimeFmt = (v) => {
+  if (!v) return "—";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${dateFmt(d)} ${hh}:${min}`;
+};
+const docStatusLabels = {
+  QUEUED: "بانتظار المعالجة",
+  PROCESSING: "قيد القراءة",
+  REVIEW: "جاهز للمراجعة",
+  APPROVED: "معتمَد",
+  REJECTED: "مرفوض",
+  FAILED: "تعذّرت القراءة",
+};
+function formatIsoDay(isoDay) {
+  if (typeof isoDay !== "string") return "";
+  const parts = isoDay.slice(0, 10).split("-");
+  if (parts.length !== 3) return isoDay;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+function formatShortIsoDay(isoDay) {
+  if (typeof isoDay !== "string") return "";
+  const parts = isoDay.slice(0, 10).split("-");
+  if (parts.length !== 3) return isoDay;
+  return `${parts[2]}/${parts[1]}`;
+}
+function humanModelName(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "غير محدد";
+  if (value === "manual") return "مراجعة يدوية";
+  const [prefix, rest] = value.includes(":") ? value.split(/:(.+)/) : ["", value];
+  const name = (rest || value).trim();
+  if (prefix === "gemini" || /^gemini/i.test(name)) return `جوجل جيميني (${name.replace(/^gemini[- ]?/i, "") || "الافتراضي"})`;
+  if (prefix === "openai" || /^gpt/i.test(name)) return `أوبن إيه آي (${name})`;
+  if (prefix === "claude" || /^claude/i.test(name)) return `كلود (${name.replace(/^claude[- ]?/i, "")})`;
+  if (prefix === "local") return `نموذج محلي (${name})`;
+  return value;
+}
 
 const relationLabels = {
   SPOUSE: "الزوج / الزوجة",
@@ -68,26 +104,76 @@ const severityStyles = {
   },
 };
 
-export function NotificationsBell({ api, onNavigate }) {
+function defaultTargetPageForNotification(n) {
+  if (n?.targetPage) return n.targetPage;
+  switch (n?.kind) {
+    case "DOCTOR_REPORT":
+    case "SHARED_DOCUMENT":
+      return "documents";
+    case "REVIEW_UPDATE":
+      return "reviews";
+    case "QUOTA_UPDATE":
+      return "support";
+    case "TASK_REMINDER":
+      return "tasks";
+    default:
+      return "overview";
+  }
+}
+
+export function NotificationsBell({ api, onNavigate, onTaskChanged }) {
   const [open, setOpen] = useState(false);
+  const [dismissedIds, setDismissedIds] = useState({});
+  const [notifiedIds, setNotifiedIds] = useState({});
+  const [browserPerm, setBrowserPerm] = useState(
+    typeof window !== "undefined" && "Notification" in window ? window.Notification.permission : "unsupported",
+  );
   const [data, setData] = useState({
     items: [],
     unreadCount: 0,
     upcomingTasks: [],
+    dueNowTasks: [],
   });
 
   const load = () => {
     api("/me/notifications")
-      .then((res) => setData(res ?? { items: [], unreadCount: 0, upcomingTasks: [] }))
+      .then((res) => {
+        const next = res ?? { items: [], unreadCount: 0, upcomingTasks: [], dueNowTasks: [] };
+        setData(next);
+        if (
+          typeof window !== "undefined" &&
+          "Notification" in window &&
+          window.Notification.permission === "granted" &&
+          Array.isArray(next.dueNowTasks)
+        ) {
+          for (const task of next.dueNowTasks) {
+            setNotifiedIds((prev) => {
+              if (prev[task.id]) return prev;
+              try {
+                const notif = new window.Notification("تذكير من mediTrust", {
+                  body: `${task.title} · ${dateTimeFmt(task.dueAt)}`,
+                });
+                notif.onclick = () => {
+                  window.focus();
+                  onNavigate?.("tasks");
+                  notif.close();
+                };
+              } catch {}
+              return { ...prev, [task.id]: true };
+            });
+          }
+        }
+      })
       .catch(() => {});
   };
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 60_000);
+    const timer = setInterval(load, 30_000);
     return () => clearInterval(timer);
   }, []);
 
+  const dueNow = (data.dueNowTasks ?? []).filter((t) => !dismissedIds[t.id]);
   const totalBadge = (data.unreadCount || 0) + (data.upcomingTasks?.length || 0);
 
   return (
@@ -127,6 +213,72 @@ export function NotificationsBell({ api, onNavigate }) {
           </span>
         )}
       </button>
+
+      {dueNow.length > 0 && (
+        <div
+          role="alert"
+          style={{
+            position: "fixed",
+            bottom: "1.25rem",
+            insetInlineEnd: "1.25rem",
+            zIndex: 80,
+            width: "min(370px, calc(100vw - 2rem))",
+            display: "grid",
+            gap: "0.6rem",
+          }}
+        >
+          {dueNow.slice(0, 2).map((task) => (
+            <div
+              key={task.id}
+              className="panel"
+              style={{
+                margin: 0,
+                border: "2px solid #163569",
+                background: "#fff",
+                boxShadow: "0 14px 36px rgba(16, 38, 50, 0.22)",
+              }}
+            >
+              <small style={{ color: "#b42318", fontWeight: 700, display: "block" }}>
+                ⏰ حان الموعد الآن · {dateTimeFmt(task.dueAt)}
+              </small>
+              <strong style={{ display: "block", margin: "0.25rem 0 0.6rem" }}>
+                {task.title}
+              </strong>
+              <div className="actions" style={{ flexWrap: "wrap", gap: "0.4rem" }}>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api(`/me/tasks/${task.id}/state`, { body: { completed: true } }).catch(() => {});
+                    setDismissedIds((prev) => ({ ...prev, [task.id]: true }));
+                    load();
+                    onTaskChanged?.();
+                  }}
+                >
+                  تم الإنجاز ✓
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setDismissedIds((prev) => ({ ...prev, [task.id]: true }));
+                    onNavigate?.("tasks");
+                  }}
+                >
+                  فتح المواعيد
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => setDismissedIds((prev) => ({ ...prev, [task.id]: true }))}
+                >
+                  إغلاق
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {open && (
         <div
           className="panel"
@@ -134,8 +286,8 @@ export function NotificationsBell({ api, onNavigate }) {
             position: "absolute",
             top: "calc(100% + 8px)",
             left: 0,
-            width: "min(370px, 90vw)",
-            maxHeight: "70vh",
+            width: "min(380px, 90vw)",
+            maxHeight: "72vh",
             overflowY: "auto",
             zIndex: 60,
             boxShadow: "0 14px 36px rgba(15, 23, 42, 0.18)",
@@ -162,10 +314,28 @@ export function NotificationsBell({ api, onNavigate }) {
             </div>
           </header>
 
+          {browserPerm === "default" && (
+            <div style={{ marginBottom: "0.65rem", padding: "0.5rem 0.65rem", borderRadius: "8px", background: "#f4f7fc", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+              <small>فعّل إشعارات المتصفح لتنبيهك بمواعيد الأدوية.</small>
+              <button
+                type="button"
+                className="secondary"
+                onClick={async () => {
+                  try {
+                    const perm = await window.Notification.requestPermission();
+                    setBrowserPerm(perm);
+                  } catch {}
+                }}
+              >
+                تفعيل
+              </button>
+            </div>
+          )}
+
           {data.upcomingTasks?.length > 0 && (
             <div style={{ marginBottom: "0.75rem" }}>
               <small style={{ fontWeight: 700, color: "#163569" }}>
-                مواعيد خلال 48 ساعة القادمة
+                مواعيد وأدوية خلال 48 ساعة القادمة
               </small>
               {data.upcomingTasks.map((t) => (
                 <div
@@ -187,6 +357,7 @@ export function NotificationsBell({ api, onNavigate }) {
                     <strong>◷ {t.title}</strong>
                     <small>{dateTimeFmt(t.dueAt)}</small>
                   </div>
+                  <small style={{ color: "#163569", fontWeight: 600 }}>فتح ←</small>
                 </div>
               ))}
             </div>
@@ -196,38 +367,46 @@ export function NotificationsBell({ api, onNavigate }) {
             <p className="empty">لا توجد إشعارات جديدة حاليًا.</p>
           )}
 
-          {data.items?.map((n) => (
-            <div
-              key={n.id}
-              className="record"
-              style={{
-                background: n.readAt ? "transparent" : "#edf3fc",
-                padding: "0.55rem 0.65rem",
-                borderRadius: "8px",
-                marginBottom: "0.35rem",
-                cursor: n.readAt ? "default" : "pointer",
-              }}
-              onClick={async () => {
-                if (!n.readAt) {
-                  await api(`/me/notifications/${n.id}/read`, { body: {} }).catch(() => {});
-                  load();
-                }
-              }}
-            >
-              <div>
-                <small style={{ color: "#163569", fontWeight: 600 }}>
-                  {notifKindLabels[n.kind] || "إشعار"} · {dateTimeFmt(n.createdAt)}
-                </small>
-                <strong>{n.title}</strong>
-                <small>{n.body}</small>
+          {data.items?.map((n) => {
+            const target = defaultTargetPageForNotification(n);
+            return (
+              <div
+                key={n.id}
+                className="record"
+                style={{
+                  background: n.readAt ? "transparent" : "#edf3fc",
+                  padding: "0.55rem 0.65rem",
+                  borderRadius: "8px",
+                  marginBottom: "0.35rem",
+                  cursor: "pointer",
+                }}
+                onClick={async () => {
+                  if (!n.readAt) {
+                    await api(`/me/notifications/${n.id}/read`, { body: {} }).catch(() => {});
+                    load();
+                  }
+                  setOpen(false);
+                  onNavigate?.(target);
+                }}
+              >
+                <div>
+                  <small style={{ color: "#163569", fontWeight: 600 }}>
+                    {notifKindLabels[n.kind] || "إشعار"} · {dateTimeFmt(n.createdAt)}
+                  </small>
+                  <strong>{n.title}</strong>
+                  <small>{n.body}</small>
+                </div>
+                <div style={{ display: "grid", justifyItems: "end", gap: "0.25rem", alignSelf: "start" }}>
+                  {!n.readAt && (
+                    <span className="badge active">
+                      جديد
+                    </span>
+                  )}
+                  <small style={{ color: "#163569", fontWeight: 600 }}>فتح ←</small>
+                </div>
               </div>
-              {!n.readAt && (
-                <span className="badge active" style={{ alignSelf: "start" }}>
-                  جديد
-                </span>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -958,6 +1137,201 @@ export function ReviewsCenterPage({ api, run, saving, documents = [], initialDoc
   );
 }
 
+function InlineDocumentViewer({ url, mimeType, title = "معاينة المستند" }) {
+  const [zoom, setZoom] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [fullscreen, setFullscreen] = useState(false);
+  const dragRef = React.useRef(null);
+  const pinchRef = React.useRef(null);
+  const isPdf = mimeType === "application/pdf";
+
+  const clampZoom = (v) => Math.max(0.5, Math.min(4, Number(v.toFixed(2))));
+  const resetView = () => {
+    setZoom(1);
+    setOffset({ x: 0, y: 0 });
+  };
+
+  const handlePointerDown = (e) => {
+    if (isPdf) return;
+    if (zoom <= 1) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragRef.current = { startX: e.clientX - offset.x, startY: e.clientY - offset.y };
+  };
+  const handlePointerMove = (e) => {
+    if (!dragRef.current) return;
+    setOffset({ x: e.clientX - dragRef.current.startX, y: e.clientY - dragRef.current.startY });
+  };
+  const handlePointerUp = () => {
+    dragRef.current = null;
+  };
+  const handleTouchStart = (e) => {
+    if (isPdf) return;
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchRef.current = { dist: Math.hypot(dx, dy), startZoom: zoom };
+    }
+  };
+  const handleTouchMove = (e) => {
+    if (isPdf || !pinchRef.current || e.touches.length !== 2) return;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const nextDist = Math.hypot(dx, dy);
+    if (pinchRef.current.dist > 0) {
+      setZoom(clampZoom(pinchRef.current.startZoom * (nextDist / pinchRef.current.dist)));
+    }
+  };
+  const handleTouchEnd = () => {
+    pinchRef.current = null;
+  };
+
+  const renderViewport = (isFull) => (
+    <div
+      style={{
+        display: "grid",
+        gap: "0.5rem",
+        height: isFull ? "100%" : "auto",
+      }}
+    >
+      <div className="actions" style={{ flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
+        <div className="actions" style={{ flexWrap: "wrap", gap: "0.35rem" }}>
+          {!isPdf && (
+            <>
+              <button
+                type="button"
+                className="secondary"
+                style={{ minWidth: "44px", minHeight: "44px" }}
+                onClick={() => setZoom((z) => clampZoom(z + 0.35))}
+                aria-label="تكبير الصورة"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                style={{ minWidth: "44px", minHeight: "44px" }}
+                onClick={() => setZoom((z) => clampZoom(z - 0.35))}
+                aria-label="تصغير الصورة"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                style={{ minHeight: "44px" }}
+                onClick={resetView}
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="secondary"
+            style={{ minHeight: "44px" }}
+            onClick={() => setFullscreen((f) => !f)}
+          >
+            {isFull ? "إغلاق ملء الشاشة ×" : "ملء الشاشة ⛶"}
+          </button>
+        </div>
+        <a
+          className="quiet"
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          فتح في نافذة جديدة ↗
+        </a>
+      </div>
+
+      {isPdf ? (
+        <iframe
+          title={title}
+          src={url}
+          style={{
+            width: "100%",
+            height: isFull ? "calc(100vh - 110px)" : "380px",
+            border: "1px solid var(--line)",
+            borderRadius: "10px",
+            background: "#fff",
+          }}
+        />
+      ) : (
+        <div
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onWheel={(e) => {
+            if (e.ctrlKey || isFull) {
+              e.preventDefault();
+              setZoom((z) => clampZoom(z + (e.deltaY < 0 ? 0.2 : -0.2)));
+            }
+          }}
+          style={{
+            position: "relative",
+            overflow: "hidden",
+            width: "100%",
+            height: isFull ? "calc(100vh - 110px)" : "340px",
+            border: "1px solid var(--line)",
+            borderRadius: "10px",
+            background: "#0f172a",
+            display: "grid",
+            placeItems: "center",
+            touchAction: zoom > 1 ? "none" : "pinch-zoom",
+            cursor: zoom > 1 ? "grab" : "zoom-in",
+          }}
+          onDoubleClick={() => setZoom((z) => (z > 1 ? 1 : 2))}
+        >
+          <img
+            src={url}
+            alt={title}
+            draggable={false}
+            style={{
+              maxWidth: "100%",
+              maxHeight: "100%",
+              objectFit: "contain",
+              transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
+              transformOrigin: "center center",
+              transition: dragRef.current ? "none" : "transform 0.12s ease",
+              userSelect: "none",
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      {renderViewport(false)}
+      {fullscreen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100,
+            background: "rgba(15, 23, 42, 0.92)",
+            padding: "1rem",
+            display: "grid",
+            gridTemplateRows: "1fr",
+          }}
+        >
+          <div style={{ background: "#fff", borderRadius: "14px", padding: "0.85rem", overflow: "hidden" }}>
+            {renderViewport(true)}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function CallCenterWorkspace({ api, run, saving }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
@@ -1062,25 +1436,26 @@ export function CallCenterWorkspace({ api, run, saving }) {
                 )}
               </div>
               <div className="actions">
-                {item.documentId && (
-                  <a
-                    className="quiet"
-                    href={`/v1/call-center/reviews/${item.id}/document`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {item.document?.mimeType === "application/pdf"
-                      ? "فتح ملف PDF ↗"
-                      : "عرض صورة الروشتة ↗"}
-                  </a>
-                )}
                 <span className={`badge ${item.status === "VERIFIED" ? "active" : ""}`}>
                   {reviewStatusLabels[item.status] || item.status}
                 </span>
               </div>
             </div>
 
-            <AiDraftPreview doc={item.document} />
+            {item.documentId ? (
+              <div className="review-grid" style={{ marginTop: "0.75rem", alignItems: "start" }}>
+                <InlineDocumentViewer
+                  url={`/v1/call-center/reviews/${item.id}/document`}
+                  mimeType={item.document?.mimeType}
+                  title={`مستند المراجعة: ${item.title}`}
+                />
+                <div>
+                  <AiDraftPreview doc={item.document} />
+                </div>
+              </div>
+            ) : (
+              <AiDraftPreview doc={item.document} />
+            )}
 
             {item.reviewerNote && (
               <small style={{ display: "block", marginTop: "0.45rem", color: "#163569" }}>
@@ -1671,13 +2046,13 @@ export function AdminAnalyticsPage({ api }) {
               return (
                 <g key={d.day}>
                   <rect x={xBase} y={140 - docH} width="18" height={Math.max(2, docH)} rx="3" fill="#163569">
-                    <title>{`${d.day}: ${d.documents} مستند`}</title>
+                    <title>{`${formatIsoDay(d.day)}: ${d.documents} مستند`}</title>
                   </rect>
                   <rect x={xBase + 22} y={140 - aiH} width="18" height={Math.max(2, aiH)} rx="3" fill="#3b82f6">
-                    <title>{`${d.day}: ${d.aiQuestions} سؤال AI`}</title>
+                    <title>{`${formatIsoDay(d.day)}: ${d.aiQuestions} سؤال ذكاء اصطناعي`}</title>
                   </rect>
                   <text x={xBase + 20} y="160" textAnchor="middle" fontSize="10" fill="#475569">
-                    {d.day.slice(5)}
+                    {formatShortIsoDay(d.day)}
                   </text>
                 </g>
               );
@@ -1691,7 +2066,7 @@ export function AdminAnalyticsPage({ api }) {
           {data.aiByModel?.length ? (
             data.aiByModel.map((m) => (
               <div className="record" key={m.model}>
-                <strong dir="ltr">{m.model}</strong>
+                <strong>{humanModelName(m.model)}</strong>
                 <span className="badge active">{numFmt.format(m.count)}</span>
               </div>
             ))
@@ -1702,7 +2077,7 @@ export function AdminAnalyticsPage({ api }) {
           <div className="actions" style={{ flexWrap: "wrap" }}>
             {Object.entries(data.documentsByStatus ?? {}).map(([status, count]) => (
               <span key={status} className="badge">
-                {status}: {numFmt.format(count)}
+                {docStatusLabels[status] || status}: {numFmt.format(count)}
               </span>
             ))}
           </div>
