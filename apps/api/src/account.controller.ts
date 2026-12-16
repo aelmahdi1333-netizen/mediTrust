@@ -279,10 +279,14 @@ export class AccountController {
       );
       return req;
     });
+    const contactFooter = [
+      privacy.privacyContact ? `للتواصل بشأن الخصوصية: ${privacy.privacyContact}` : null,
+      privacy.dataController || null,
+    ].filter(Boolean).join('\n');
     await this.mail.sendTransactionalEmail(
       user.email,
       'mediTrust — تأكيد استلام طلب حذف الحساب',
-      `مرحبًا،\n\nتم استلام طلب حذف حسابك بنجاح. سيتم إتمام مراجعة الطلب ومحو بياناتك خلال ${privacy.deletionSlaDays} يوماً، وتُمحى النسخ الاحتياطية في دورة الـ 30 يوماً التالية.\nللتواصل بشأن الخصوصية: ${privacy.privacyContact}\n\n${privacy.dataController}`,
+      `مرحبًا،\n\nتم استلام طلبك وسيتم التنفيذ خلال ${privacy.deletionSlaDays} يومًا، وتُمحى النسخ الاحتياطية في دورة الـ 30 يومًا التالية.${contactFooter ? `\n${contactFooter}` : ''}`,
     );
     return {
       request: created,
@@ -873,28 +877,102 @@ export class AccountController {
       if (changed.count) {
         await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'support.status.changed' } });
         const statusAr = input.status === 'RESOLVED' ? 'تم الحل' : input.status === 'IN_PROGRESS' ? 'قيد المعالجة' : 'مفتوح';
-        const isDeletionDone = request.kind === 'DELETION' && input.status === 'RESOLVED';
         await createUserNotification(
           tx,
           request.userId,
           'SYSTEM',
-          isDeletionDone ? 'تم إتمام حذف الحساب بنجاح' : `تحديث حالة طلب الدعم: ${statusAr}`,
-          isDeletionDone
-            ? 'تمت معالجة طلب حذف حسابك وإتمامه وفق سياسة الاحتفاظ بالبيانات.'
-            : `تم تحديث حالة طلب الدعم الخاص بك إلى (${statusAr}).`,
+          `تحديث حالة طلب الدعم: ${statusAr}`,
+          `تم تحديث حالة طلب الدعم الخاص بك إلى (${statusAr}).`,
         );
-        if (isDeletionDone && request.user?.email) {
-          const privacy = getPrivacyConfig();
-          await this.mail.sendTransactionalEmail(
-            request.user.email,
-            'mediTrust — تأكيد إتمام حذف الحساب',
-            `مرحبًا،\n\nتم إتمام طلب حذف حسابك ومحو بياناتك النشطة. سيتم محو النسخ الاحتياطية تلقائياً في دورة الـ 30 يوماً التالية.\nللتواصل بشأن الخصوصية: ${privacy.privacyContact}\n\n${privacy.dataController}`,
-          );
-        }
       }
       const { userId: _uid, user: _u, ...safeRequest } = request;
       return safeRequest;
     });
+  }
+
+  @Post('operations/deletion-requests/:id/execute')
+  async executeDeletionPurge(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
+    const actor = await this.operator(identity, true);
+    const purged = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('medical.support_operator', 'yes', true)`;
+      const req = await tx.supportRequest.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          kind: true,
+          userId: true,
+          user: { select: { id: true, email: true, patientProfile: { select: { id: true } } } },
+        },
+      });
+      if (!req || req.kind !== 'DELETION') throw new NotFoundException('Deletion request not found');
+
+      const patientId = req.user.patientProfile?.id ?? null;
+      let deletedDocuments = 0;
+      let deletedEntries = 0;
+
+      if (patientId) {
+        await tx.$queryRaw`SELECT set_config('medical.patient_id', ${patientId}, true)`;
+        await tx.emergencyProfile.deleteMany({ where: { patientId } });
+        await tx.personalTask.deleteMany({ where: { patientId } });
+        await tx.aiQuestion.deleteMany({ where: { patientId } });
+        await tx.userAiConfig.deleteMany({ where: { patientId } });
+        await tx.familyDependent.deleteMany({ where: { patientId } });
+        await tx.clinicAccessPass.deleteMany({ where: { patientId } });
+        const entriesRes = await tx.medicalEntry.deleteMany({ where: { patientId } });
+        deletedEntries = entriesRes.count;
+        const docsRes = await tx.document.deleteMany({ where: { patientId } });
+        deletedDocuments = docsRes.count;
+      }
+
+      const pushRes = await tx.pushSubscription.deleteMany({ where: { userId: req.userId } });
+      const notifRes = await tx.notification.deleteMany({ where: { userId: req.userId } });
+
+      const now = new Date();
+      await tx.user.update({
+        where: { id: req.userId },
+        data: { disabledAt: now, displayName: null, sessionsValidAfter: now },
+      });
+
+      await tx.supportRequest.update({
+        where: { id: req.id },
+        data: { status: 'RESOLVED' },
+      });
+
+      await tx.auditEvent.create({
+        data: { actorId: actor.id, resourceId: req.id, action: 'account.deletion.purged' },
+      });
+
+      return {
+        requestId: req.id,
+        userId: req.userId,
+        email: req.user.email,
+        purged: {
+          documents: deletedDocuments,
+          entries: deletedEntries,
+          pushSubscriptions: pushRes.count,
+          notifications: notifRes.count,
+        },
+      };
+    });
+
+    if (purged.email) {
+      const privacy = getPrivacyConfig();
+      const contactFooter = [
+        privacy.privacyContact ? `للتواصل بشأن الخصوصية: ${privacy.privacyContact}` : null,
+        privacy.dataController || null,
+      ].filter(Boolean).join('\n');
+      await this.mail.sendTransactionalEmail(
+        purged.email,
+        'mediTrust — تأكيد إتمام حذف الحساب',
+        `مرحبًا،\n\nتم إتمام طلب حذف حسابك ومحو بياناتك النشطة (المستندات والسجل الطبي وبطاقة الطوارئ والإشعارات). سيتم محو النسخ الاحتياطية تلقائيًا في دورة الـ 30 يومًا التالية.${contactFooter ? `\n${contactFooter}` : ''}`,
+      );
+    }
+
+    return {
+      requestId: purged.requestId,
+      status: 'RESOLVED',
+      purged: purged.purged,
+    };
   }
 
   @Get('operations/activity')
