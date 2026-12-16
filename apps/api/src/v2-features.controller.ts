@@ -541,13 +541,30 @@ export class V2FeaturesController {
     }));
   }
 
-  private async streamReviewDocument(patientId: string, documentId: string) {
+  private async streamReviewDocument(
+    patientId: string,
+    documentId: string,
+    actorId: string,
+    accessPath: 'call_center' | 'doctor',
+    companyId?: string | null,
+  ) {
     const doc = await this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('medical.patient_id', ${patientId}, true)`;
-      return tx.document.findFirst({
+      const found = await tx.document.findFirst({
         where: { id: documentId, patientId },
         select: { objectKey: true, sha256: true, mimeType: true },
       });
+      if (found) {
+        await tx.auditEvent.create({
+          data: {
+            actorId,
+            ...(companyId ? { companyId } : {}),
+            resourceId: documentId,
+            action: accessPath === 'doctor' ? 'medical.document.read.doctor' : 'medical.document.read.call_center',
+          },
+        });
+      }
+      return found;
     });
     if (!doc) throw new NotFoundException('Attached document not found');
     const bytes = await this.images.read(doc.objectKey, doc.sha256);
@@ -797,7 +814,7 @@ export class V2FeaturesController {
       select: { patientId: true, documentId: true },
     });
     if (!req || !req.documentId) throw new NotFoundException('Document not available for this review');
-    return this.streamReviewDocument(req.patientId, req.documentId);
+    return this.streamReviewDocument(req.patientId, req.documentId, actor.id, 'call_center');
   }
 
   private async syncDocumentStatusFromReview(
@@ -968,7 +985,7 @@ export class V2FeaturesController {
       select: { patientId: true, documentId: true },
     });
     if (!req || !req.documentId) throw new NotFoundException('Document not available');
-    return this.streamReviewDocument(req.patientId, req.documentId);
+    return this.streamReviewDocument(req.patientId, req.documentId, doctor.id, 'doctor');
   }
 
   @Post('doctor/review-requests/:id/respond')
