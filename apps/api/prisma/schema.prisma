@@ -230,11 +230,28 @@ model EmergencyProfile {
   sourceEntryIds String[]     @default([]) @db.Uuid
 }
 
+enum PlanTier {
+  INDIVIDUAL
+  COMPANY
+  ENTERPRISE
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  VOID
+}
+
 model Company {
-  id            String        @id @default(uuid()) @db.Uuid
-  name          String
-  type          CompanyType   @default(COMPANY)
-  status        CompanyStatus @default(PENDING)
+  id                 String        @id @default(uuid()) @db.Uuid
+  name               String
+  type               CompanyType   @default(COMPANY)
+  status             CompanyStatus @default(PENDING)
+  planTier           PlanTier      @default(COMPANY)
+  seatLimit          Int?
+  billingPeriodStart DateTime?     @db.Timestamptz(3)
+  billingPeriodEnd   DateTime?     @db.Timestamptz(3)
   requesterId   String        @db.Uuid
   requester     User          @relation(fields: [requesterId], references: [id])
   createdAt     DateTime      @default(now())
@@ -248,9 +265,26 @@ model Company {
   memberships   Membership[]
   invitations   Invitation[]
   doctorSubmissions DoctorSubmission[]
-  reviewRequests PrescriptionReviewRequest[]
+  reviewRequests    PrescriptionReviewRequest[]
+  invoices          BillingInvoice[]
 
   @@index([requesterId, createdAt])
+}
+
+model BillingInvoice {
+  id          String        @id @default(uuid()) @db.Uuid
+  companyId   String        @db.Uuid
+  company     Company       @relation(fields: [companyId], references: [id], onDelete: NoAction)
+  planTier    PlanTier
+  seats       Int           @default(1)
+  amountLabel String
+  periodStart DateTime      @db.Timestamptz(3)
+  periodEnd   DateTime      @db.Timestamptz(3)
+  status      InvoiceStatus @default(ISSUED)
+  createdAt   DateTime      @default(now())
+  paidAt      DateTime?     @db.Timestamptz(3)
+
+  @@index([companyId, createdAt])
 }
 
 model Membership {
