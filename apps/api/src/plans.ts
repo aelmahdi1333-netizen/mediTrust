@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus } from '@nestjs/common';
+import { ForbiddenException, HttpException, HttpStatus } from '@nestjs/common';
 import type { PlanTier, Prisma } from './generated/prisma/client.js';
 
 export type PlanDefinition = {
@@ -110,5 +110,22 @@ export async function enforceMonthlyQuota(
       { statusCode: HttpStatus.TOO_MANY_REQUESTS, code: 'MONTHLY_QUOTA_EXCEEDED', message, limit, used: usedCount, plan: plan.tier },
       HttpStatus.TOO_MANY_REQUESTS,
     );
+  }
+}
+
+export async function enforceCompanySeatLimit(
+  db: Pick<Prisma.TransactionClient, 'membership'>,
+  company: { id: string; planTier: PlanTier; seatLimit: number | null },
+) {
+  if (company.planTier === 'ENTERPRISE' && company.seatLimit === null) return;
+  const catalog = getPlanCatalog();
+  const planSeats = catalog[company.planTier]?.seatsIncluded;
+  const effectiveLimit = company.seatLimit ?? (typeof planSeats === 'number' ? planSeats : null);
+  if (effectiveLimit === null) return;
+  const activeSeats = await db.membership.count({
+    where: { companyId: company.id, endedAt: null },
+  });
+  if (activeSeats >= effectiveLimit) {
+    throw new ForbiddenException(`تم بلوغ الحد الأقصى لمقاعد الشركة (${effectiveLimit} مقعد). يرجى ترقية الباقة أو إنهاء عضوية غير نشطة.`);
   }
 }

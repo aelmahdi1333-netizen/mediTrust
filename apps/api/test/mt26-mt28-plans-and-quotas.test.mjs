@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HttpException } from '@nestjs/common';
-import { enforceMonthlyQuota, getPlanCatalog, resolveEffectivePlan } from '../../../dist/plans.js';
+import { enforceCompanySeatLimit, enforceMonthlyQuota, getPlanCatalog, resolveEffectivePlan } from '../../../dist/plans.js';
 
 test('MT-26: getPlanCatalog exposes Individual, Company, and Enterprise from config', () => {
   const catalog = getPlanCatalog();
@@ -38,4 +38,16 @@ test('MT-28: resolveEffectivePlan picks highest active company plan or defaults 
     'u1',
   );
   assert.equal(compPlan.tier, 'COMPANY');
+});
+
+test('MT-28: enforceCompanySeatLimit blocks when active memberships reach seatLimit', async () => {
+  const fullDb = { membership: { count: async () => 5 } };
+  await assert.rejects(
+    () => enforceCompanySeatLimit(fullDb, { id: 'c1', planTier: 'COMPANY', seatLimit: 5 }),
+    /الحد الأقصى لمقاعد الشركة/,
+  );
+
+  const openDb = { membership: { count: async () => 4 } };
+  await assert.doesNotReject(() => enforceCompanySeatLimit(openDb, { id: 'c1', planTier: 'COMPANY', seatLimit: 5 }));
+  await assert.doesNotReject(() => enforceCompanySeatLimit(fullDb, { id: 'c2', planTier: 'ENTERPRISE', seatLimit: null }));
 });

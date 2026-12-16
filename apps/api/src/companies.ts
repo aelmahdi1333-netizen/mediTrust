@@ -5,6 +5,7 @@ import {
 import nodemailer, { type Transporter } from 'nodemailer';
 import { requireMfa, type Identity } from './auth.js';
 import { Db } from './db.js';
+import { enforceCompanySeatLimit } from './plans.js';
 import { Prisma, type MembershipRole, type User } from './generated/prisma/client.js';
 
 const companySummary = { id: true, name: true, type: true, status: true, joinCode: true, createdAt: true, activatedAt: true } as const;
@@ -339,6 +340,7 @@ export class Companies {
           throw new NotFoundException('Valid invitation required');
         }
         if (invitation.role === 'ADMIN') requireMfa(identity, true);
+        await enforceCompanySeatLimit(tx, invitation.company);
         const membership = await tx.membership.create({
           data: { companyId: invitation.companyId, userId: user.id, role: invitation.role }, select: membershipSummary,
         });
