@@ -109,12 +109,31 @@ export class Emergency {
       });
       const companyName = activeMembership?.company.portalLabel || activeMembership?.company.name || null;
 
+      const [allergyTotal, conditionTotal, medTotal] = await Promise.all([
+        tx.medicalEntry.count({ where: { patientId, archivedAt: null, kind: 'ALLERGY' } }),
+        tx.medicalEntry.count({ where: { patientId, archivedAt: null, kind: 'CONDITION' } }),
+        tx.medicalEntry.count({ where: { patientId, archivedAt: null, kind: 'MEDICATION' } }),
+      ]);
+      const totalsByKind: Record<string, number> = {
+        ALLERGY: allergyTotal,
+        CONDITION: conditionTotal,
+        MEDICATION: medTotal,
+      };
+      const sectionStates = Object.fromEntries(
+        (['ALLERGY', 'CONDITION', 'MEDICATION'] as const).map((k) => {
+          const sharedCount = entries.filter((e) => e.kind === k).length;
+          if (sharedCount > 0) return [k, 'SHARED'];
+          return [k, totalsByKind[k] > 0 ? 'WITHHELD' : 'NONE_RECORDED'];
+        }),
+      );
+
       const summary = {
         name: cleanName,
         ...(cleanBloodType ? { bloodType: cleanBloodType } : {}),
         ...(cleanContact ? { emergencyContact: cleanContact } : {}),
         ...(cleanNotes ? { emergencyNotes: cleanNotes } : {}),
         ...(companyName ? { companyName } : {}),
+        sectionStates,
         entries: entries.map((entry) => {
           const details = entry.details as Record<string, unknown>;
           return {

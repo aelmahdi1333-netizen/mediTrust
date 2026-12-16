@@ -314,7 +314,16 @@ function CardSummary({ data, lang = "ar" }) {
               </ul>
             ) : (
               <p>
-                {en ? "No information shared" : "لم تُشارك معلومات في هذا القسم"}
+                {(() => {
+                  const st = summary.sectionStates?.[kind];
+                  if (st === "WITHHELD") {
+                    return en ? "Withheld by patient" : "حجبه المريض عن المشاركة";
+                  }
+                  if (st === "NOT_APPLICABLE") {
+                    return en ? "Not applicable" : "لا ينطبق";
+                  }
+                  return en ? "Nothing recorded" : "لا توجد بيانات مسجلة";
+                })()}
               </p>
             )}
           </section>
