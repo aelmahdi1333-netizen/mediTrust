@@ -121,14 +121,14 @@ test('OIDC entry points share a request budget and the API denies framing', asyn
   const origin = await app.getUrl();
   const browserOptions = { redirect: 'manual', headers: { Accept: 'text/html' } };
   const first = await fetch(`${origin}/v1/auth/google`, browserOptions);
-  assert.equal(first.status, 302);
+  assert.equal(first.status, 410);
   assert.equal(first.headers.get('cache-control'), 'no-store');
   assert.equal(first.headers.get('x-frame-options'), 'DENY');
   assert.match(first.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   assert.match(first.headers.get('content-security-policy'), /connect-src 'self'/);
   for (let i = 1; i < 90; i += 1) {
     const response = await fetch(`${origin}/v1/auth/google`, browserOptions);
-    assert.equal(response.status, 302);
+    assert.equal(response.status, 410);
     await response.body?.cancel();
   }
   const throttled = await fetch(`${origin}/v1/auth/login`, browserOptions);
