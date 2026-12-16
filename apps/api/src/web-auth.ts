@@ -131,6 +131,27 @@ function acceptsSignInPage(request: WebRequest) {
   return request.headers.accept?.split(',').some((type) => type.split(';')[0].trim() === 'text/html');
 }
 
+export function assertPasswordFlowIdentity(accessToken: string, idToken?: unknown) {
+  const tokens = [accessToken, ...(typeof idToken === 'string' ? [idToken] : [])];
+  for (const token of tokens) {
+    const parts = token.split('.');
+    if (parts.length < 2) continue;
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as Record<string, unknown>;
+      const idp = typeof payload.identity_provider === 'string'
+        ? payload.identity_provider.trim().toLowerCase()
+        : typeof payload.idp === 'string'
+          ? payload.idp.trim().toLowerCase()
+          : '';
+      if (idp && idp !== 'password' && idp !== 'local') {
+        throw new ForbiddenException('Social identity providers are disabled; sign in with email and password');
+      }
+    } catch (err) {
+      if (err instanceof ForbiddenException) throw err;
+    }
+  }
+}
+
 @Controller('auth')
 export class BrowserAuth {
   constructor(@Optional() private readonly db?: Db) {}
@@ -344,8 +365,9 @@ export class BrowserAuth {
       if (provider.requireIssuer && iss !== required('OIDC_ISSUER')) throw new Error();
       const exchange = await fetch(provider.token, { method: 'POST', body, signal: AbortSignal.timeout(7000), redirect: 'error' });
       if (!exchange.ok) throw new Error();
-      const result = await exchange.json() as { access_token?: unknown; refresh_token?: unknown; token_type?: string; expires_in?: number };
+      const result = await exchange.json() as { access_token?: unknown; id_token?: unknown; refresh_token?: unknown; token_type?: string; expires_in?: number };
       if (result.token_type?.toLowerCase() !== 'bearer' || typeof result.access_token !== 'string' || result.access_token.length > 2700) throw new Error();
+      assertPasswordFlowIdentity(result.access_token, result.id_token);
       const maxSessionSeconds = Math.max(600, Number(process.env.SESSION_MAX_AGE_SECONDS || 86400));
       const expires = typeof result.expires_in === 'number' && result.expires_in > 0 ? Math.min(maxSessionSeconds, Math.floor(result.expires_in)) : 3600;
       const setCookies = [cookieHeader(transaction, '', 0), cookieHeader(session, seal(result.access_token, session), expires)];
@@ -390,8 +412,9 @@ export class BrowserAuth {
       if (process.env.WEB_OIDC_CLIENT_SECRET) body.set('client_secret', process.env.WEB_OIDC_CLIENT_SECRET);
       const exchange = await fetch(provider.token, { method: 'POST', body, signal: AbortSignal.timeout(7000), redirect: 'error' });
       if (!exchange.ok) throw new Error();
-      const result = await exchange.json() as { access_token?: unknown; refresh_token?: unknown; token_type?: string; expires_in?: number };
+      const result = await exchange.json() as { access_token?: unknown; id_token?: unknown; refresh_token?: unknown; token_type?: string; expires_in?: number };
       if (result.token_type?.toLowerCase() !== 'bearer' || typeof result.access_token !== 'string' || result.access_token.length > 2700) throw new Error();
+      assertPasswordFlowIdentity(result.access_token, result.id_token);
       const maxSessionSeconds = Math.max(600, Number(process.env.SESSION_MAX_AGE_SECONDS || 86400));
       const expires = typeof result.expires_in === 'number' && result.expires_in > 0 ? Math.min(maxSessionSeconds, Math.floor(result.expires_in)) : 3600;
       const setCookies = [cookieHeader(session, seal(result.access_token, session), expires)];
