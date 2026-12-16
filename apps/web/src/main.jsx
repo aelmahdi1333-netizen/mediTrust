@@ -37,6 +37,7 @@ const label = {
   QUEUED: "بانتظار المعالجة",
   PROCESSING: "قيد القراءة",
   REVIEW: "جاهز للمراجعة",
+  NEEDS_TYPE_CONFIRMATION: "يحتاج تأكيد نوع المستند",
   APPROVED: "معتمَد",
   REJECTED: "مرفوض",
   FAILED: "تعذّرت القراءة",
@@ -984,6 +985,32 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
   const [reviewed, setReviewed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [reviewError, setReviewError] = useState("");
+  const needsTypeConfirmation = doc.status === "NEEDS_TYPE_CONFIRMATION";
+  const readFailed = doc.status === "FAILED" || Boolean(doc.draft?.readFailed);
+  const droppedRowCount = Number(doc.draft?.droppedRowCount || 0);
+  const detectedEvidence = doc.draft?.detectedTypeEvidence || "";
+  const typeChangedFromDraft = detectedType !== initialDetected;
+
+  const confirmOrReextractType = async (reprocess) => {
+    if (submitting) return;
+    setReviewError("");
+    setSubmitting(true);
+    try {
+      await run(async () => {
+        try {
+          await api(`/me/documents/${doc.id}/confirm-type`, {
+            body: { version: doc.version, detectedType, reprocess },
+          });
+          onClose();
+        } catch (err) {
+          setReviewError(err?.message || "تعذّر تحديث نوع المستند.");
+          throw err;
+        }
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
   const methodLabel =
     doc.provider && !Object.hasOwn(processingNames, doc.provider) && !doc.provider.includes(":")
       ? doc.provider
@@ -1054,6 +1081,62 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
               {reviewError}
             </p>
           )}
+          {readFailed ? (
+            <div className="panel" role="alert">
+              <p className="error">فشلت القراءة، يرجى المحاولة بصورة أوضح.</p>
+              <p className="muted">
+                أكثر من نصف الصفوف المستخرجة كانت فارغة أو غير مقروءة. التقط صورة أوضح للمستند أو استخدم خيار تغيير طريقة المراجعة.
+              </p>
+              <div className="actions">
+                {onChangeMethod && (
+                  <button type="button" className="secondary" onClick={() => onChangeMethod(doc)}>
+                    إعادة المحاولة / تغيير الطريقة
+                  </button>
+                )}
+                <button type="button" className="ghost" onClick={onClose}>
+                  إغلاق
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {needsTypeConfirmation && (
+                <div className="panel" role="alert" style={{ borderColor: "var(--warn, #d97706)", marginBottom: "1rem" }}>
+                  <p>
+                    <strong>تنبيه عدم تطابق نوع المستند:</strong> تم رفع المستند كـ ({label[doc.kind] || doc.kind})، بينما تشير القراءة إلى أنه ({label[initialDetected] || initialDetected}).
+                  </p>
+                  {detectedEvidence && (
+                    <p className="muted">دليل من النص: «{detectedEvidence}»</p>
+                  )}
+                  <p className="muted">
+                    تم إيقاف الاعتماد حتى تؤكد النوع الصحيح أو تغيّره لإعادة القراءة.
+                  </p>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => confirmOrReextractType(typeChangedFromDraft)}
+                    >
+                      {typeChangedFromDraft ? "تغيير النوع وإعادة القراءة" : "تأكيد النوع والمتابعة للمراجعة"}
+                    </button>
+                    {!typeChangedFromDraft && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={submitting}
+                        onClick={() => confirmOrReextractType(true)}
+                      >
+                        إعادة القراءة بهذا النوع
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {droppedRowCount > 0 && (
+                <p className="muted">
+                  تم استبعاد {droppedRowCount} صف/صفوف فارغة أو عناوين نموذج تلقائياً.
+                </p>
+              )}
           <form
             className="form"
             onSubmit={async (event) => {
@@ -1106,6 +1189,18 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
                 ))}
               </select>
             </label>
+            {typeChangedFromDraft && !needsTypeConfirmation && (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={submitting}
+                  onClick={() => confirmOrReextractType(true)}
+                >
+                  إعادة القراءة كـ {label[detectedType]}
+                </button>
+              </div>
+            )}
             {rows.map((row, i) => (
               <fieldset key={`${detectedType}-${i}`}>
                 <legend>
@@ -1171,7 +1266,7 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
               راجعت البنود على المصدر
             </label>
             <div className="actions">
-              <button disabled={!reviewed || submitting}>
+              <button disabled={!reviewed || submitting || needsTypeConfirmation}>
                 {submitting ? "جارٍ الاعتماد..." : "اعتماد في السجل"}
               </button>
               <button
@@ -1203,6 +1298,8 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
               </button>
             </div>
           </form>
+            </>
+          )}
         </div>
       </div>
     </section>

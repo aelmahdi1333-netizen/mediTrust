@@ -16,8 +16,8 @@ import { PrivateImages } from './storage.js';
 const attemptLimit = 3;
 const leaseSeconds = 120;
 type Job = { id: string; kind: DocumentKind; mimeType?: string | null; objectKey: string; sha256: string; attempts: number;
-  requestedProvider: OcrProvider | null; externalConsentAt: Date | null };
-type Adapter = { label: string; extract: (job: Job, image: Buffer) => Promise<OcrResult> };
+  requestedProvider: OcrProvider | null; externalConsentAt: Date | null; draft?: unknown };
+type Adapter = { label: string; extract: (job: Job, image: Buffer, forcedType?: DetectedDocumentType) => Promise<OcrResult> };
 const manualResult = (kind: DocumentKind): OcrResult => ({
   detectedType: kind,
   schemaVersion: EXTRACTION_SCHEMA_VERSION,
@@ -65,19 +65,19 @@ function extractionConfiguration() {
     if (provider === 'openai') {
       const model = required('OPENAI_OCR_MODEL');
       const apiKey = required('OPENAI_API_KEY');
-      providers.set(provider, { label: `openai:${model}`, extract: (job, image) => openAiExtraction(model, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) });
+      providers.set(provider, { label: `openai:${model}`, extract: (job, image, forcedType) => openAiExtraction(model, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) });
     } else if (provider === 'claude') {
       const model = required('CLAUDE_OCR_MODEL');
       const apiKey = required('ANTHROPIC_API_KEY');
-      providers.set(provider, { label: `claude:${model}`, extract: (job, image) => claudeExtraction(model, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) });
+      providers.set(provider, { label: `claude:${model}`, extract: (job, image, forcedType) => claudeExtraction(model, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) });
     } else if (provider === 'gemini') {
       const model = process.env.GEMINI_OCR_MODEL?.trim() || 'gemini-3.5-flash';
       const apiKey = required('GEMINI_API_KEY');
-      providers.set(provider, { label: `gemini:${model}`, extract: (job, image) => geminiExtraction(model, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) });
+      providers.set(provider, { label: `gemini:${model}`, extract: (job, image, forcedType) => geminiExtraction(model, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) });
     } else if (provider === 'local') {
       const endpoint = localEndpoint();
       const model = required('OLLAMA_OCR_MODEL');
-      providers.set(provider, { label: `local:${model}`, extract: (job, image) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult(job.kind)) : localExtraction(endpoint, model, job.kind, image, true) });
+      providers.set(provider, { label: `local:${model}`, extract: (job, image, forcedType) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult(job.kind)) : localExtraction(endpoint, model, forcedType ?? job.kind, image, !forcedType) });
     }
   }
   return providers;
@@ -156,13 +156,13 @@ export class ExtractionWorker {
       const storedKey = dbModel.apiKeyEncrypted ? decryptModelApiKey(dbModel.apiKeyEncrypted) : null;
       if (requested === 'openai') {
         const apiKey = storedKey || process.env.OPENAI_API_KEY?.trim();
-        if (apiKey) return { label: `openai:${dbModel.modelId}`, extract: (job, image) => openAiExtraction(dbModel.modelId, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) };
+        if (apiKey) return { label: `openai:${dbModel.modelId}`, extract: (job, image, forcedType) => openAiExtraction(dbModel.modelId, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) };
       } else if (requested === 'claude') {
         const apiKey = storedKey || process.env.ANTHROPIC_API_KEY?.trim();
-        if (apiKey) return { label: `claude:${dbModel.modelId}`, extract: (job, image) => claudeExtraction(dbModel.modelId, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) };
+        if (apiKey) return { label: `claude:${dbModel.modelId}`, extract: (job, image, forcedType) => claudeExtraction(dbModel.modelId, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) };
       } else if (requested === 'gemini') {
         const apiKey = storedKey || process.env.GEMINI_API_KEY?.trim();
-        if (apiKey) return { label: `gemini:${dbModel.modelId}`, extract: (job, image) => geminiExtraction(dbModel.modelId, apiKey, job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', true) };
+        if (apiKey) return { label: `gemini:${dbModel.modelId}`, extract: (job, image, forcedType) => geminiExtraction(dbModel.modelId, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) };
       } else if (requested === 'local') {
         const rawUrl = dbModel.endpointUrl?.trim() || process.env.OLLAMA_OCR_URL?.trim();
         if (rawUrl) {
@@ -176,7 +176,7 @@ export class ExtractionWorker {
               endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
             throw new Error('OLLAMA_OCR_URL must be a private Ollama endpoint ending in /api/chat');
           }
-          return { label: `local:${dbModel.modelId}`, extract: (job, image) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult(job.kind)) : localExtraction(endpoint, dbModel.modelId, job.kind, image, true) };
+          return { label: `local:${dbModel.modelId}`, extract: (job, image, forcedType) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult(job.kind)) : localExtraction(endpoint, dbModel.modelId, forcedType ?? job.kind, image, !forcedType) };
         }
       }
     }
@@ -196,7 +196,7 @@ export class ExtractionWorker {
       UPDATE "Document" AS d SET status = 'PROCESSING', attempts = d.attempts + 1,
         "leaseId" = ${lease}::uuid, "leaseUntil" = now() + ${leaseSeconds} * interval '1 second'
       FROM candidate WHERE d.id = candidate.id
-      RETURNING d.id, d.kind::text, d."mimeType", d."objectKey", d.sha256, d.attempts, d."requestedProvider"::text, d."externalConsentAt"`;
+      RETURNING d.id, d.kind::text, d."mimeType", d."objectKey", d.sha256, d.attempts, d."requestedProvider"::text, d."externalConsentAt", d.draft`;
     if (!job) return false;
     const requested = job.requestedProvider ?? 'manual';
     const provider = await this.resolveProvider(requested);
@@ -212,9 +212,19 @@ export class ExtractionWorker {
       return true;
     }
     try {
-      const result = await provider.extract(job, await this.files.read(job.objectKey, job.sha256));
+      const draftObj = job.draft && typeof job.draft === 'object' && !Array.isArray(job.draft)
+        ? (job.draft as { requestedType?: DetectedDocumentType })
+        : undefined;
+      const forcedType = draftObj?.requestedType;
+      const result = await provider.extract(job, await this.files.read(job.objectKey, job.sha256), forcedType);
+      const nextStatus =
+        requested !== 'manual' && result.readFailed
+          ? 'FAILED'
+          : requested !== 'manual' && !forcedType && result.detectedType !== job.kind
+            ? 'NEEDS_TYPE_CONFIRMATION'
+            : 'REVIEW';
       await this.db.document.updateMany({ where, data: {
-        status: 'REVIEW', draft: JSON.parse(JSON.stringify(result)), provider: provider.label,
+        status: nextStatus, draft: JSON.parse(JSON.stringify(result)), provider: provider.label,
         version: { increment: 1 }, leaseId: null, leaseUntil: null,
       } });
     } catch (err) {

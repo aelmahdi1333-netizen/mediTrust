@@ -317,6 +317,9 @@ export class PatientData {
     return this.scoped(userId, async (tx, patientId) => {
       const doc = await tx.document.findFirst({ where: { id, patientId }, select: docSelect });
       if (!doc) throw new NotFoundException();
+      if (rows && doc.status === 'NEEDS_TYPE_CONFIRMATION') {
+        throw new ConflictException('Document type must be confirmed before approval');
+      }
       const effectiveType = detectedType ?? doc.kind;
       const kind: EntryKind =
         effectiveType === 'PRESCRIPTION'
@@ -369,7 +372,7 @@ export class PatientData {
           id,
           patientId,
           version: doc.version,
-          status: { in: ['QUEUED', 'REVIEW', 'FAILED', 'REJECTED'] },
+          status: { in: ['QUEUED', 'REVIEW', 'NEEDS_TYPE_CONFIRMATION', 'FAILED', 'REJECTED'] },
         },
         data: isManual
           ? {
@@ -397,6 +400,54 @@ export class PatientData {
         throw new ConflictException('Document status changed. Reload and try again.');
       }
       await patientAudit(tx, userId, id, 'medical.document.reprocessed');
+      return tx.document.findUniqueOrThrow({ where: { id }, select: docSelect });
+    });
+  }
+
+  confirmDocumentType(
+    userId: string,
+    id: string,
+    version: number,
+    confirmedType: 'PRESCRIPTION' | 'LAB_REPORT' | 'DISCHARGE_SUMMARY' | 'IMAGING_REPORT' | 'OTHER',
+    reprocess = false,
+  ) {
+    return this.scoped(userId, async (tx, patientId) => {
+      const doc = await tx.document.findFirst({ where: { id, patientId }, select: docSelect });
+      if (!doc) throw new NotFoundException();
+      if (doc.status === 'APPROVED') {
+        throw new ConflictException('Approved documents cannot change type');
+      }
+      const existingDraft = doc.draft && typeof doc.draft === 'object' && !Array.isArray(doc.draft)
+        ? (doc.draft as Record<string, unknown>)
+        : {};
+      const nextKind = confirmedType === 'PRESCRIPTION' || confirmedType === 'LAB_REPORT' ? confirmedType : doc.kind;
+      const updated = await tx.document.updateMany({
+        where: {
+          id,
+          patientId,
+          version,
+          status: { in: ['NEEDS_TYPE_CONFIRMATION', 'REVIEW', 'FAILED'] },
+        },
+        data: reprocess
+          ? {
+              kind: nextKind,
+              status: 'QUEUED',
+              attempts: 0,
+              availableAt: new Date(),
+              draft: { requestedType: confirmedType, previousDetectedType: existingDraft.detectedType ?? null } as Prisma.InputJsonValue,
+              version: { increment: 1 },
+            }
+          : {
+              kind: nextKind,
+              status: 'REVIEW',
+              draft: { ...existingDraft, detectedType: confirmedType, typeConfirmed: true } as Prisma.InputJsonValue,
+              version: { increment: 1 },
+            },
+      });
+      if (!updated.count) {
+        throw new ConflictException('Document version has changed');
+      }
+      await patientAudit(tx, userId, id, reprocess ? 'medical.document.reprocessed' : 'medical.document.type_confirmed');
       return tx.document.findUniqueOrThrow({ where: { id }, select: docSelect });
     });
   }

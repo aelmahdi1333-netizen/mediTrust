@@ -79,6 +79,12 @@ class ReprocessDocumentDto {
   @IsOptional() @IsBoolean() consent?: boolean;
 }
 
+class ConfirmDocumentTypeDto extends VersionDto {
+  @IsIn(['PRESCRIPTION', 'LAB_REPORT', 'DISCHARGE_SUMMARY', 'IMAGING_REPORT', 'OTHER'])
+  detectedType!: 'PRESCRIPTION' | 'LAB_REPORT' | 'DISCHARGE_SUMMARY' | 'IMAGING_REPORT' | 'OTHER';
+  @IsOptional() @IsBoolean() reprocess?: boolean;
+}
+
 class PublishDto {
   @IsOptional() @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsUUID('4', { each: true }) ids?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsInt({ each: true }) @Min(0, { each: true }) versions?: number[];
@@ -283,6 +289,21 @@ export class MedicalController {
       models.map((item) => item.provider!).filter(Boolean),
     );
     return this.patients.reprocessDocument(user.id, id, selection);
+  }
+
+  @Post('documents/:id/confirm-type')
+  async confirmDocumentType(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ConfirmDocumentTypeDto,
+  ) {
+    return this.patients.confirmDocumentType(
+      (await this.accounts.current(identity)).id,
+      id,
+      dto.version,
+      dto.detectedType,
+      dto.reprocess === true,
+    );
   }
 
   @Post('documents/:id/share')
