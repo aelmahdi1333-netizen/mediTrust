@@ -65,7 +65,10 @@ export class PublicController {
   @Get('health')
   async health() {
     await this.db.$queryRaw`SELECT 1`;
-    return { status: 'ok' };
+    return {
+      status: 'ok',
+      commitSha: process.env.COMMIT_SHA || process.env.GIT_SHA || 'dev',
+    };
   }
 
   @Get('openapi.json')
