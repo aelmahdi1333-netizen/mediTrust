@@ -1205,7 +1205,7 @@ export class V2FeaturesController {
     const sevenDaysAgo = new Date(startOfToday.getTime() - 6 * 86_400_000);
 
     const [
-      users, activeCompanies, hospitals, doctors, callCenterAgents, reviewsPending, reviewsVerified, openSupport,
+      users, activeCompanies, hospitals, doctors, callCenterAgents, reviewsPendingRequests, reviewsVerified, reviewsCompletedToday, openSupport,
       { totalDocuments, failedDocuments, aiQuestionsTotal, aiQuestionsToday, docsByStatus, aiByModel, recentDocs, recentAi },
     ] = await Promise.all([
       this.db.user.count(),
@@ -1215,6 +1215,7 @@ export class V2FeaturesController {
       this.db.membership.count({ where: { role: 'CALL_CENTER', endedAt: null } }),
       this.db.prescriptionReviewRequest.count({ where: { status: { in: ['SUBMITTED', 'IN_REVIEW', 'REFERRED_TO_DOCTOR'] } } }),
       this.db.prescriptionReviewRequest.count({ where: { status: 'VERIFIED' } }),
+      this.db.prescriptionReviewRequest.count({ where: { status: 'VERIFIED', reviewedAt: { gte: startOfToday } } }),
       this.db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT set_config('medical.support_operator', 'yes', true)`;
         return tx.supportRequest.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } });
@@ -1250,12 +1251,24 @@ export class V2FeaturesController {
       if (slot) slot.aiQuestions += 1;
     }
 
+    const documentsByStatus = Object.fromEntries(docsByStatus.map((r) => [r.status, r._count]));
+    const documentsAwaitingReview =
+      (documentsByStatus.REVIEW ?? 0) +
+      (documentsByStatus.NEEDS_TYPE_CONFIRMATION ?? 0) +
+      (documentsByStatus.NEEDS_INFO ?? 0);
+
     return {
       totals: {
         users, activeCompanies, hospitals, doctors, callCenterAgents, totalDocuments, failedDocuments,
-        aiQuestionsTotal, aiQuestionsToday, reviewsPending, reviewsVerified, openSupport,
+        aiQuestionsTotal, aiQuestionsToday,
+        documentsAwaitingReview,
+        reviewsPending: documentsAwaitingReview,
+        reviewRequestsPending: reviewsPendingRequests,
+        reviewsVerified: documentsByStatus.APPROVED ?? 0,
+        reviewsCompletedToday,
+        openSupport,
       },
-      documentsByStatus: Object.fromEntries(docsByStatus.map((r) => [r.status, r._count])),
+      documentsByStatus,
       aiByModel: aiByModel
         .map((r) => ({ model: r.model, count: r._count }))
         .sort((a, b) => b.count - a.count)

@@ -2024,7 +2024,7 @@ export function AdminAnalyticsPage({ api }) {
         <Stat icon="✚" tone="mint" label="الكول سنتر والأطباء" value={(t.callCenterAgents ?? 0) + (t.doctors ?? 0)} detail={`كول سنتر: ${numFmt.format(t.callCenterAgents ?? 0)} · أطباء: ${numFmt.format(t.doctors ?? 0)}`} />
         <Stat icon="▧" tone="blue" label="المستندات" value={t.totalDocuments ?? 0} detail={`فشل القراءة: ${numFmt.format(t.failedDocuments ?? 0)}`} />
         <Stat icon="✦" tone="amber" label="أسئلة الذكاء الاصطناعي" value={t.aiQuestionsTotal ?? 0} detail={`اليوم: ${numFmt.format(t.aiQuestionsToday ?? 0)}`} />
-        <Stat icon="🎧" tone="rose" label="مراجعات الكول سنتر والطبيب" value={t.reviewsPending ?? 0} detail={`معتمدة: ${numFmt.format(t.reviewsVerified ?? 0)} · الدعم المفتوح: ${numFmt.format(t.openSupport ?? 0)}`} />
+        <Stat icon="🎧" tone="rose" label="مستندات بانتظار المراجعة" value={t.documentsAwaitingReview ?? t.reviewsPending ?? 0} detail={`معتمدة: ${numFmt.format(t.reviewsVerified ?? 0)} · مراجعات مكتملة اليوم: ${numFmt.format(t.reviewsCompletedToday ?? 0)} · الدعم المفتوح: ${numFmt.format(t.openSupport ?? 0)}`} />
       </div>
 
       <div className="two-col">
