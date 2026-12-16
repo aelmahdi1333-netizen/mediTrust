@@ -1,8 +1,8 @@
 // Fallback privacy policy constants (MT-23 / MT-24); live values are loaded from /v1/privacy-config.
 // NOTE: Retention periods are pending legal review.
 export const DEFAULT_PRIVACY_CONFIG = {
-  dataController: '[LEGAL ENTITY NAME], [REGISTERED ADDRESS]',
-  privacyContact: 'privacy@[DOMAIN]',
+  dataController: null,
+  privacyContact: null,
   deletionSlaDays: 30,
   retention: {
     medicalRecordsAndDocuments: {

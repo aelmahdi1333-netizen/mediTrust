@@ -104,7 +104,7 @@ export function PublicInformation({ page, Brand }) {
     if (page !== '/privacy') return;
     fetch('/v1/privacy-config')
       .then((r) => (r.ok ? r.json() : null))
-      .then((data) => { if (data?.dataController) setPrivacyCfg(data); })
+      .then((data) => { if (data?.retention) setPrivacyCfg(data); })
       .catch(() => undefined);
   }, [page]);
   return <main className="emergency-page">
@@ -112,8 +112,12 @@ export function PublicInformation({ page, Brand }) {
     <article className="panel">
       {page === '/privacy' ? <div className="form">
         <h1>سياسة الخصوصية وحماية البيانات</h1>
-        <p><strong>متحكّم البيانات (Data Controller):</strong> <bdi>{privacyCfg.dataController}</bdi></p>
-        <p><strong>جهة التواصل للخصوصية:</strong> <a className="quiet" href={`mailto:${privacyCfg.privacyContact}`} dir="ltr">{privacyCfg.privacyContact}</a></p>
+        {privacyCfg.dataController && (
+          <p><strong>متحكّم البيانات (Data Controller):</strong> <bdi>{privacyCfg.dataController}</bdi></p>
+        )}
+        {privacyCfg.privacyContact && (
+          <p><strong>جهة التواصل للخصوصية:</strong> <a className="quiet" href={`mailto:${privacyCfg.privacyContact}`} dir="ltr">{privacyCfg.privacyContact}</a></p>
+        )}
         <h2>البيانات التي نعالجها</h2>
         <p>يحفظ mediTrust بيانات الحساب والعضوية والبنود والمستندات التي تضيفها إلى سجلك الصحي. وتستخدم إدارة الشركة بيانات العضوية لإدارة الأعضاء والدعوات دون الاطلاع على ملفك الطبي الشخصي.</p>
         <h2>مدد الاحتفاظ بالبيانات</h2>

@@ -3,8 +3,6 @@
  * NOTE: All retention periods below are pending legal review.
  */
 export const PRIVACY_DEFAULTS = {
-  dataController: '[LEGAL ENTITY NAME], [REGISTERED ADDRESS]',
-  privacyContact: 'privacy@[DOMAIN]',
   // Retention periods are pending legal review.
   retention: {
     medicalRecordsAndDocumentsYearsFromLastVisit: 5,
@@ -17,11 +15,17 @@ export const PRIVACY_DEFAULTS = {
   deletionSlaDays: 30,
 } as const;
 
+function cleanConfiguredValue(raw: string | undefined): string | null {
+  const value = raw?.trim();
+  if (!value || /\[[^\]]+\]/.test(value)) return null;
+  return value;
+}
+
 export function getPrivacyConfig() {
   // Retention periods are pending legal review.
   return {
-    dataController: process.env.PRIVACY_DATA_CONTROLLER?.trim() || PRIVACY_DEFAULTS.dataController,
-    privacyContact: process.env.PRIVACY_CONTACT_EMAIL?.trim() || PRIVACY_DEFAULTS.privacyContact,
+    dataController: cleanConfiguredValue(process.env.PRIVACY_DATA_CONTROLLER),
+    privacyContact: cleanConfiguredValue(process.env.PRIVACY_CONTACT_EMAIL),
     deletionSlaDays: PRIVACY_DEFAULTS.deletionSlaDays,
     retention: {
       medicalRecordsAndDocuments: {
