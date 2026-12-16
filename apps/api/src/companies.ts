@@ -133,6 +133,21 @@ export class InvitationsMail {
       text: `مرحبًا،\n\nتم تفعيل حسابك في بوابة mediTrust وربطه بـ ${companyName} بصلاحية (${roleLabel}).\nيمكنك الآن تسجيل الدخول بحساب Google (Gmail) الخاص بك واستخدام كامل مزايا البوابة.\n\nmediTrust Portal`,
     }).catch(() => undefined);
   }
+
+  async sendTransactionalEmail(email: string, subject: string, text: string): Promise<boolean> {
+    if (!this.mailer || !this.from) return false;
+    try {
+      await this.mailer.sendMail({
+        from: this.from,
+        to: { name: '', address: email },
+        subject,
+        text,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 @Injectable()

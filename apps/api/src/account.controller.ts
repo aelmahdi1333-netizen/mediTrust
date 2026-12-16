@@ -10,6 +10,7 @@ import {
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
 import { generateJoinCode, InvitationsMail } from './companies.js';
+import { getPrivacyConfig } from './privacy-config.js';
 import { Db } from './db.js';
 import { encryptModelApiKey } from './model-secrets.js';
 import { createUserNotification } from './v2-helpers.js';
@@ -252,6 +253,43 @@ export class AccountController {
     return this.supportScope('medical.support_user_id', user.id, (tx) => tx.supportRequest.create({
       data: { userId: user.id, kind: input.kind, message: input.message }, select: requestFields,
     }));
+  }
+
+  @Post('me/deletion-request')
+  async requestDeletion(@CurrentIdentity() identity: Identity, @Body() body?: { reason?: string }) {
+    const user = await this.accounts.current(identity);
+    const privacy = getPrivacyConfig();
+    const reason = typeof body?.reason === 'string' && body.reason.trim()
+      ? body.reason.trim().slice(0, 900)
+      : 'طلب حذف الحساب والبيانات الشخصية';
+    const created = await this.supportScope('medical.support_user_id', user.id, async (tx) => {
+      const req = await tx.supportRequest.create({
+        data: { userId: user.id, kind: 'DELETION', message: reason },
+        select: requestFields,
+      });
+      await tx.auditEvent.create({
+        data: { actorId: user.id, resourceId: req.id, action: 'account.deletion.requested' },
+      });
+      await createUserNotification(
+        tx,
+        user.id,
+        'SYSTEM',
+        'تم استلام طلب حذف حسابك',
+        `تم تسجيل طلب حذف حسابك. سيتم إتمام الحذف ومحو البيانات خلال ${privacy.deletionSlaDays} يوماً مع إرسال تأكيد عند الإتمام.`,
+      );
+      return req;
+    });
+    await this.mail.sendTransactionalEmail(
+      user.email,
+      'mediTrust — تأكيد استلام طلب حذف الحساب',
+      `مرحبًا،\n\nتم استلام طلب حذف حسابك بنجاح. سيتم إتمام مراجعة الطلب ومحو بياناتك خلال ${privacy.deletionSlaDays} يوماً، وتُمحى النسخ الاحتياطية في دورة الـ 30 يوماً التالية.\nللتواصل بشأن الخصوصية: ${privacy.privacyContact}\n\n${privacy.dataController}`,
+    );
+    return {
+      request: created,
+      slaDays: privacy.deletionSlaDays,
+      exportPath: '/v1/me/medical-entries/export',
+      privacyContact: privacy.privacyContact,
+    };
   }
 
   @Get('operations/accounts')
@@ -827,20 +865,34 @@ export class AccountController {
     const actor = await this.operator(identity, true);
     return this.supportScope('medical.support_operator', 'yes', async (tx) => {
       const changed = await tx.supportRequest.updateMany({ where: { id, status: { not: input.status } }, data: { status: input.status } });
-      const request = await tx.supportRequest.findUnique({ where: { id }, select: { ...requestFields, userId: true } });
+      const request = await tx.supportRequest.findUnique({
+        where: { id },
+        select: { ...requestFields, userId: true, user: { select: { email: true } } },
+      });
       if (!request) throw new NotFoundException();
       if (changed.count) {
         await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'support.status.changed' } });
         const statusAr = input.status === 'RESOLVED' ? 'تم الحل' : input.status === 'IN_PROGRESS' ? 'قيد المعالجة' : 'مفتوح';
+        const isDeletionDone = request.kind === 'DELETION' && input.status === 'RESOLVED';
         await createUserNotification(
           tx,
           request.userId,
           'SYSTEM',
-          `تحديث حالة طلب الدعم: ${statusAr}`,
-          `تم تحديث حالة طلب الدعم الخاص بك إلى (${statusAr}).`,
+          isDeletionDone ? 'تم إتمام حذف الحساب بنجاح' : `تحديث حالة طلب الدعم: ${statusAr}`,
+          isDeletionDone
+            ? 'تمت معالجة طلب حذف حسابك وإتمامه وفق سياسة الاحتفاظ بالبيانات.'
+            : `تم تحديث حالة طلب الدعم الخاص بك إلى (${statusAr}).`,
         );
+        if (isDeletionDone && request.user?.email) {
+          const privacy = getPrivacyConfig();
+          await this.mail.sendTransactionalEmail(
+            request.user.email,
+            'mediTrust — تأكيد إتمام حذف الحساب',
+            `مرحبًا،\n\nتم إتمام طلب حذف حسابك ومحو بياناتك النشطة. سيتم محو النسخ الاحتياطية تلقائياً في دورة الـ 30 يوماً التالية.\nللتواصل بشأن الخصوصية: ${privacy.privacyContact}\n\n${privacy.dataController}`,
+          );
+        }
       }
-      const { userId: _uid, ...safeRequest } = request;
+      const { userId: _uid, user: _u, ...safeRequest } = request;
       return safeRequest;
     });
   }

@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import {
-  Body, Controller, ForbiddenException, Get, NotFoundException, Optional, Post, Req, Res,
+  Body, Controller, ForbiddenException, Get, GoneException, NotFoundException, Optional, Post, Req, Res,
   ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
@@ -237,8 +237,8 @@ export class BrowserAuth {
   }
 
   @Get('google')
-  google(@Res() response: WebResponse) {
-    return response.status(410).json({ statusCode: 410, message: 'Google sign-in is disabled; use company invitation or join code' });
+  google() {
+    throw new GoneException('Google sign-in is disabled; use company invitation or join code');
   }
 
   @Get('password')
