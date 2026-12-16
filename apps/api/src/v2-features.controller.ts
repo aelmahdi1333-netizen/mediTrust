@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import {
-  BadRequestException, Body, Controller, ForbiddenException, Get, Header, NotFoundException,
+  BadRequestException, Body, Controller, ForbiddenException, Get, Header, NotFoundException, Optional,
   Param, ParseUUIDPipe, Post, ServiceUnavailableException, StreamableFile, UseGuards,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
@@ -8,7 +8,9 @@ import {
   IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
+import { InvitationsMail } from './companies.js';
 import { Db, required } from './db.js';
+import { ReminderDispatcher } from './reminders.js';
 import type { DependentRelation, NotificationKind, Prisma, ReviewRequestStatus, ReviewTarget } from './generated/prisma/client.js';
 import { decryptModelApiKey, encryptModelApiKey } from './model-secrets.js';
 import { geminiDrugInteractionCheck } from './ocr-adapters.js';
@@ -121,11 +123,27 @@ function notificationTargetPage(kind: string, title: string, body: string): stri
   }
 }
 
+class PushSubscriptionDto {
+  @Transform(trim) @IsString() @Length(10, 1000) endpoint!: string;
+  @Transform(trim) @IsString() @Length(10, 400) p256dh!: string;
+  @Transform(trim) @IsString() @Length(6, 200) auth!: string;
+}
+
+class PushUnsubscribeDto {
+  @Transform(trim) @IsString() @Length(10, 1000) endpoint!: string;
+}
+
 @UseGuards(OidcGuard)
 @Controller()
 export class V2FeaturesController {
   private readonly images = new PrivateImages();
-  constructor(private readonly db: Db, private readonly accounts: Accounts, private readonly patients: PatientData) {}
+  constructor(
+    private readonly db: Db,
+    private readonly accounts: Accounts,
+    private readonly patients: PatientData,
+    @Optional() private readonly mail?: InvitationsMail,
+    @Optional() private readonly reminders?: ReminderDispatcher,
+  ) {}
 
   private async resolveGeminiKeyAndModel() {
     const row = await this.db.aiModel.findFirst({
@@ -509,6 +527,40 @@ export class V2FeaturesController {
     return { readAll: true };
   }
 
+  @Get('me/push/vapid-public-key')
+  async pushVapidPublicKey(@CurrentIdentity() identity: Identity) {
+    await this.accounts.current(identity);
+    return { publicKey: this.reminders?.vapidPublicKey() ?? null };
+  }
+
+  @Post('me/push/subscribe')
+  async pushSubscribe(@CurrentIdentity() identity: Identity, @Body() dto: PushSubscriptionDto) {
+    const user = await this.accounts.current(identity);
+    let parsed: URL;
+    try {
+      parsed = new URL(dto.endpoint);
+    } catch {
+      throw new BadRequestException('رابط إشعارات الدفع غير صالح.');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new BadRequestException('يجب أن يستخدم رابط إشعارات الدفع بروتوكول HTTPS.');
+    }
+    const saved = await this.db.pushSubscription.upsert({
+      where: { userId_endpoint: { userId: user.id, endpoint: dto.endpoint } },
+      update: { p256dh: dto.p256dh, auth: dto.auth },
+      create: { userId: user.id, endpoint: dto.endpoint, p256dh: dto.p256dh, auth: dto.auth },
+      select: { id: true, endpoint: true, createdAt: true },
+    });
+    return { subscribed: true, id: saved.id };
+  }
+
+  @Post('me/push/unsubscribe')
+  async pushUnsubscribe(@CurrentIdentity() identity: Identity, @Body() dto: PushUnsubscribeDto) {
+    const user = await this.accounts.current(identity);
+    await this.db.pushSubscription.deleteMany({ where: { userId: user.id, endpoint: dto.endpoint } });
+    return { unsubscribed: true };
+  }
+
   // ==================== 5. COMPANY CALL CENTER & OPTIONAL DOCTOR REVIEW ====================
   private async attachDocumentsToReviews<T extends { patientId: string; documentId: string | null }>(rows: T[]) {
     const withDocs = rows.filter((r) => Boolean(r.documentId));
@@ -878,10 +930,10 @@ export class V2FeaturesController {
     const actor = await this.accounts.current(identity);
     const scope = await this.resolveCallCenterScope(actor.id);
 
-    return this.db.$transaction(async (tx) => {
+    const result = await this.db.$transaction(async (tx) => {
       const existing = await tx.prescriptionReviewRequest.findFirst({
         where: { id, companyId: { in: scope.companyIds } },
-        include: { patient: { select: { userId: true } } },
+        include: { patient: { select: { userId: true, user: { select: { email: true } } } } },
       });
       if (!existing) throw new NotFoundException();
 
@@ -934,8 +986,26 @@ export class V2FeaturesController {
           `${existing.title}${dto.reviewerNote?.trim() ? ` — ${dto.reviewerNote.trim()}` : ''}`,
         );
       }
-      return { ...updated, ...(documentStatus ? { documentStatus } : {}) };
+      return {
+        response: { ...updated, ...(documentStatus ? { documentStatus } : {}) },
+        patientEmail: existing.patient.user?.email ?? null,
+        title: existing.title,
+        statusLabel: arStatus[dto.status],
+        documentStatus,
+      };
     });
+
+    if (result.documentStatus && result.patientEmail && this.mail) {
+      void this.mail
+        .sendTransactionalEmail(
+          result.patientEmail,
+          `mediTrust — تحديث حالة المستند: ${result.statusLabel}`,
+          `تم تحديث حالة المستند "${result.title}" إلى: ${result.statusLabel}.${dto.reviewerNote?.trim() ? `\n\nملاحظة المراجع: ${dto.reviewerNote.trim()}` : ''}\n\nmediTrust`,
+        )
+        .catch(() => {});
+    }
+
+    return result.response;
   }
 
   private async resolveDoctorCompanyIds(doctorUserId: string) {

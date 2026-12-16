@@ -16,6 +16,7 @@ import { BrowserAuth } from './web-auth.js';
 import { openApi } from './openapi.js';
 import { getPlanCatalog } from './plans.js';
 import { getPrivacyConfig } from './privacy-config.js';
+import { ReminderDispatcher } from './reminders.js';
 import { AccountController } from './account.controller.js';
 import { V2FeaturesController } from './v2-features.controller.js';
 import { createUserNotification } from './v2-helpers.js';
@@ -389,5 +390,5 @@ export class PortalController {
 }
 
 @Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController, DoctorController, V2FeaturesController],
-  providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency] })
+  providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency, ReminderDispatcher] })
 export class AppModule {}

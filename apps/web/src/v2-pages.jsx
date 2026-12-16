@@ -318,7 +318,7 @@ export function NotificationsBell({ api, onNavigate, onTaskChanged }) {
 
           {browserPerm === "default" && (
             <div style={{ marginBottom: "0.65rem", padding: "0.5rem 0.65rem", borderRadius: "8px", background: "#f4f7fc", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
-              <small>فعّل إشعارات المتصفح لتنبيهك بمواعيد الأدوية.</small>
+              <small>فعّل إشعارات الدفع (Web Push) لتصلك تذكيرات الأدوية والمواعيد حتى عند إغلاق التبويب.</small>
               <button
                 type="button"
                 className="secondary"
@@ -326,11 +326,34 @@ export function NotificationsBell({ api, onNavigate, onTaskChanged }) {
                   try {
                     const perm = await window.Notification.requestPermission();
                     setBrowserPerm(perm);
+                    if (perm === "granted" && "serviceWorker" in navigator && "PushManager" in window) {
+                      const reg = await navigator.serviceWorker.register("/sw.js");
+                      const vapid = await api("/me/push/vapid-public-key").catch(() => null);
+                      if (vapid?.publicKey) {
+                        const padding = "=".repeat((4 - (vapid.publicKey.length % 4)) % 4);
+                        const base64 = (vapid.publicKey + padding).replace(/-/g, "+").replace(/_/g, "/");
+                        const raw = window.atob(base64);
+                        const applicationServerKey = new Uint8Array([...raw].map((c) => c.charCodeAt(0)));
+                        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+                        const json = sub.toJSON();
+                        if (json.endpoint && json.keys?.p256dh && json.keys?.auth) {
+                          await api("/me/push/subscribe", {
+                            body: { endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth },
+                          }).catch(() => {});
+                        }
+                      }
+                    }
                   } catch {}
                 }}
               >
                 تفعيل
               </button>
+            </div>
+          )}
+
+          {browserPerm === "denied" && (
+            <div style={{ marginBottom: "0.65rem", padding: "0.5rem 0.65rem", borderRadius: "8px", background: "#fff7ed", color: "#9a3412" }}>
+              <small>تم رفض إشعارات المتصفح — ستصلك تذكيرات الأدوية والمواعيد تلقائيًا عبر البريد الإلكتروني.</small>
             </div>
           )}
 

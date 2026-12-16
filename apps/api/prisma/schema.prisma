@@ -54,6 +54,7 @@ model User {
   usedClinicPasses ClinicAccessPass[] @relation("ClinicPassDoctor")
   reviewedRequests PrescriptionReviewRequest[] @relation("ReviewReviewer")
   assignedReviewRequests PrescriptionReviewRequest[] @relation("ReviewAssignedDoctor")
+  pushSubscriptions PushSubscription[]
 }
 
 enum SupportKind {
@@ -113,9 +114,24 @@ model PersonalTask {
   title       String
   dueAt       DateTime       @db.Timestamptz(3)
   completedAt DateTime?      @db.Timestamptz(3)
+  remindedAt  DateTime?      @db.Timestamptz(3)
   createdAt   DateTime       @default(now())
 
   @@index([patientId, dueAt, id])
+  @@index([dueAt, completedAt, remindedAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, endpoint])
+  @@index([userId, createdAt])
 }
 
 enum EntryKind {

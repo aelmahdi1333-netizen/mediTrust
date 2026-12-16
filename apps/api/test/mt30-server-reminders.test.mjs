@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ReminderDispatcher } from '../../../dist/reminders.js';
+
+test('MT-30: server-side ReminderDispatcher delivers via Web Push when subscribed and falls back to email when push is absent or fails', async () => {
+  const notifications = [];
+  const emails = [];
+  const pushes = [];
+  const claimed = new Set();
+
+  const dueTasks = [
+    {
+      id: 't1',
+      kind: 'FOLLOW_UP',
+      title: 'جرعة دواء الضغط',
+      dueAt: new Date(Date.now() - 60_000),
+      patient: {
+        userId: 'u1',
+        user: {
+          id: 'u1',
+          email: 'u1@example.com',
+          displayName: 'Ahmed',
+          pushSubscriptions: [{ id: 's1', endpoint: 'https://push.example.com/sub1', p256dh: 'k1', auth: 'a1' }],
+        },
+      },
+    },
+    {
+      id: 't2',
+      kind: 'OTHER',
+      title: 'متابعة تحليل',
+      dueAt: new Date(Date.now() - 60_000),
+      patient: {
+        userId: 'u2',
+        user: {
+          id: 'u2',
+          email: 'u2@example.com',
+          displayName: 'Sara',
+          pushSubscriptions: [], // denied/no push -> must fall back to email
+        },
+      },
+    },
+  ];
+
+  const db = {
+    personalTask: {
+      findMany: async () => dueTasks,
+      updateMany: async ({ where }) => {
+        if (claimed.has(where.id)) return { count: 0 };
+        claimed.add(where.id);
+        return { count: 1 };
+      },
+    },
+    notification: {
+      create: async ({ data }) => { notifications.push(data); return { id: `n-${notifications.length}` }; },
+    },
+  };
+  const mail = {
+    sendTransactionalEmail: async (to, subject, body) => {
+      emails.push({ to, subject, body });
+      return true;
+    },
+  };
+
+  const dispatcher = new ReminderDispatcher(db, mail);
+  const res = await dispatcher.dispatchDueReminders(new Date(), async (sub, payload) => {
+    pushes.push({ endpoint: sub.endpoint, title: payload.title });
+    return true;
+  });
+
+  assert.equal(res.dispatched, 2);
+  assert.equal(res.pushSent, 1);
+  assert.equal(res.emailSent, 2);
+  assert.equal(notifications.length, 2);
+  assert.equal(pushes.length, 1);
+  assert.equal(emails.some((e) => e.to === 'u2@example.com'), true, 'must fall back to email when push is denied');
+});
