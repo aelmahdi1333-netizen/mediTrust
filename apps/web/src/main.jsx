@@ -982,6 +982,8 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
     doc.draft?.rows?.length ? doc.draft.rows : [{}],
   );
   const [reviewed, setReviewed] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState("");
   const methodLabel =
     doc.provider && !Object.hasOwn(processingNames, doc.provider) && !doc.provider.includes(":")
       ? doc.provider
@@ -1047,14 +1049,20 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
           <p className="muted">
             راجع كل قيمة ووحدة على المستند الأصلي قبل الاعتماد. يمكنك تغيير نوع المستند المكتشف لإظهار الحقول المناسبة فقط.
           </p>
+          {reviewError && (
+            <p className="error" role="alert">
+              {reviewError}
+            </p>
+          )}
           <form
             className="form"
-            onSubmit={(event) => {
+            onSubmit={async (event) => {
               event.preventDefault();
+              if (submitting) return;
               const data = new FormData(event.currentTarget);
               const corrected = rows.map((_, i) => ({
                 kind: entryKind,
-                title: data.get(`title-${i}`),
+                title: String(data.get(`title-${i}`) ?? "").trim(),
                 occurredOn: data.get(`date-${i}`) || undefined,
                 details: Object.fromEntries(
                   activeFields.map((key) => [
@@ -1063,12 +1071,23 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
                   ]),
                 ),
               }));
-              run(async () => {
-                await api(`/me/extractions/${doc.id}/approve`, {
-                  body: { version: doc.version, detectedType, rows: corrected },
+              setReviewError("");
+              setSubmitting(true);
+              try {
+                await run(async () => {
+                  try {
+                    await api(`/me/extractions/${doc.id}/approve`, {
+                      body: { version: doc.version, detectedType, rows: corrected },
+                    });
+                    onClose();
+                  } catch (err) {
+                    setReviewError(err?.message || "تعذّر اعتماد المستند. يرجى المحاولة مرة أخرى.");
+                    throw err;
+                  }
                 });
-                onClose();
-              });
+              } finally {
+                setSubmitting(false);
+              }
             }}
           >
             <label>
@@ -1152,18 +1171,33 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
               راجعت البنود على المصدر
             </label>
             <div className="actions">
-              <button disabled={!reviewed}>اعتماد في السجل</button>
+              <button disabled={!reviewed || submitting}>
+                {submitting ? "جارٍ الاعتماد..." : "اعتماد في السجل"}
+              </button>
               <button
                 type="button"
                 className="ghost"
-                onClick={() =>
-                  run(async () => {
-                    await api(`/me/extractions/${doc.id}/reject`, {
-                      body: { version: doc.version },
+                disabled={submitting}
+                onClick={async () => {
+                  if (submitting) return;
+                  setReviewError("");
+                  setSubmitting(true);
+                  try {
+                    await run(async () => {
+                      try {
+                        await api(`/me/extractions/${doc.id}/reject`, {
+                          body: { version: doc.version },
+                        });
+                        onClose();
+                      } catch (err) {
+                        setReviewError(err?.message || "تعذّر رفض المسودة. يرجى المحاولة مرة أخرى.");
+                        throw err;
+                      }
                     });
-                    onClose();
-                  })
-                }
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
               >
                 رفض المسودة
               </button>

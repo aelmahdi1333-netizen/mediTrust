@@ -338,7 +338,6 @@ export class PatientData {
         ...(nextDraft ? { draft: nextDraft as Prisma.InputJsonValue } : {}),
       } });
       if (!updated.count) {
-        if (doc.status === target && doc.version === version + 1) return doc;
         throw new ConflictException('Review no longer matches the current document');
       }
       if (rows) await tx.medicalEntry.createMany({ data: rows.map((row) => ({
