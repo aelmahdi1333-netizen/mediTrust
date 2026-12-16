@@ -96,23 +96,48 @@ export class PatientData {
     return this.scoped(userId, async (tx, patientId) => {
       const anchor = after && await tx.medicalEntry.findFirst({ where: { id: after, patientId }, select: { id: true, createdAt: true } });
       if (after && !anchor) throw new NotFoundException();
-      const needle = query?.trim().toLowerCase() ?? '';
-      const rawTake = needle ? 500 : 51;
-      const fetched = await tx.medicalEntry.findMany({ where: { patientId, kind: emergencyOnly ? { not: 'LAB_RESULT' } : kind, archivedAt: archived ? { not: null } : null,
-        ...(anchor ? { OR: [
-        { createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } },
-      ] } : {}) }, select: entrySelect, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: rawTake });
-      const rows = needle
-        ? fetched.filter((row) => {
-            if (row.title.toLowerCase().includes(needle)) return true;
-            if (row.details && typeof row.details === 'object') {
-              return Object.values(row.details as Record<string, unknown>).some(
-                (v) => typeof v === 'string' && v.toLowerCase().includes(needle),
-              );
-            }
-            return false;
-          })
-        : fetched;
+      const needle = query?.trim() ?? '';
+      let rows: Prisma.MedicalEntryGetPayload<{ select: typeof entrySelect }>[];
+      if (needle) {
+        const escaped = needle.replace(/[\\%_]/g, '\\$&');
+        const pattern = `%${escaped}%`;
+        const archivedClause = archived
+          ? Prisma.sql`"archivedAt" IS NOT NULL`
+          : Prisma.sql`"archivedAt" IS NULL`;
+        const kindClause = emergencyOnly
+          ? Prisma.sql`AND "kind" <> 'LAB_RESULT'::"EntryKind"`
+          : kind
+            ? Prisma.sql`AND "kind" = ${kind}::"EntryKind"`
+            : Prisma.empty;
+        const anchorClause = anchor
+          ? Prisma.sql`AND ("createdAt" < ${anchor.createdAt} OR ("createdAt" = ${anchor.createdAt} AND "id" < ${anchor.id}::uuid))`
+          : Prisma.empty;
+        rows = await tx.$queryRaw<Prisma.MedicalEntryGetPayload<{ select: typeof entrySelect }>[]>`
+          SELECT "id", "kind", "title", "details", "occurredOn", "createdAt", "documentId", "editedAt", "archivedAt", "version"
+          FROM "MedicalEntry"
+          WHERE "patientId" = ${patientId}::uuid
+            AND ${archivedClause}
+            ${kindClause}
+            ${anchorClause}
+            AND ("title" ILIKE ${pattern} ESCAPE '\\' OR "details"::text ILIKE ${pattern} ESCAPE '\\')
+          ORDER BY "createdAt" DESC, "id" DESC
+          LIMIT 51
+        `;
+      } else {
+        rows = await tx.medicalEntry.findMany({
+          where: {
+            patientId,
+            kind: emergencyOnly ? { not: 'LAB_RESULT' } : kind,
+            archivedAt: archived ? { not: null } : null,
+            ...(anchor ? { OR: [
+              { createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } },
+            ] } : {}),
+          },
+          select: entrySelect,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 51,
+        });
+      }
       await patientAudit(tx, userId, patientId, 'medical.timeline.read');
       return { items: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null };
     });
