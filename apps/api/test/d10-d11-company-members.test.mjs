@@ -9,7 +9,7 @@ test('D10 & D11: company summary active count matches full member directory acro
     { id: 'm-cc', companyId: 'c1', role: 'CALL_CENTER', joinedAt: new Date(), endedAt: null, user: { email: 'cc@co.test', displayName: 'Agent' } },
   ];
   const tx = {
-    $queryRaw: async () => [],
+    $queryRaw: async () => [{ id: 'c1' }],
     membership: {
       findFirst: async () => ({ id: 'm-admin' }),
       count: async ({ where }) => rows.filter((r) =>
@@ -32,7 +32,7 @@ test('D10 & D11: company summary active count matches full member directory acro
   const identity = { subject: 's1', email: 'admin@co.test', mfa: true, authTime: Math.floor(Date.now() / 1000), issuedAt: Math.floor(Date.now() / 1000) };
   const user = { id: 'u-admin', email: 'admin@co.test', platformRole: 'USER' };
 
-  const summary = await svc.summary(user, identity, 'c1');
+  const summary = await svc.overview(user, identity, 'c1');
   const directory = await svc.members(user, identity, 'c1');
 
   assert.equal(directory.length, 3);
