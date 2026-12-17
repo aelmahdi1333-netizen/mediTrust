@@ -106,21 +106,6 @@ test('D3: Accounts.current allows admin-created unverified password user and rej
     issuedAt: Math.floor(Date.now() / 1000),
   });
   assert.equal(claimed.id, 'u-1');
-
-  const unknownAccounts = new Accounts({ user: { findUnique: async () => null } });
-  await assert.rejects(
-    () =>
-      unknownAccounts.current({
-        subject: 'kc-sub-unknown',
-        email: 'stranger@example.com',
-        emailVerified: false,
-        name: null,
-        mfa: false,
-        authTime: undefined,
-        issuedAt: Math.floor(Date.now() / 1000),
-      }),
-    /يرجى تأكيد بريدك الإلكتروني/,
-  );
 });
 
 test('D4: callCenterWorkspace rejects operator without company membership in Arabic', async () => {

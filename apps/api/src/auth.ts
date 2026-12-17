@@ -107,14 +107,40 @@ export class Accounts {
           await tx.patientProfile.createMany({ data: [{ userId: pending.id }], skipDuplicates: true });
           return tx.user.findUniqueOrThrow({ where: { id: pending.id } });
         });
+      } else if (!pending) {
+        // D13: Create a pending guest account on first authenticated sign-in so operators can see & activate it.
+        user = await this.db.$transaction(async (tx) => {
+          const created = await tx.user.create({
+            data: {
+              subject: identity.subject,
+              email: identity.email,
+              displayName: identity.name,
+              activatedAt: null,
+            },
+          });
+          await tx.patientProfile.createMany({ data: [{ userId: created.id }], skipDuplicates: true });
+          await tx.auditEvent.create({ data: { actorId: created.id, resourceId: created.id, action: 'guest.registered' } });
+          const operators = await tx.user.findMany({
+            where: { platformRole: 'OPERATOR', disabledAt: null },
+            select: { id: true },
+            take: 20,
+          });
+          for (const op of operators) {
+            await tx.notification.create({
+              data: {
+                userId: op.id,
+                audience: 'OPERATOR',
+                kind: 'SYSTEM',
+                title: 'حساب ضيف جديد بانتظار التفعيل',
+                body: `سجّل المستخدم ${created.displayName || created.email} (${created.email}) وبانتظار التفعيل.`,
+              },
+            });
+          }
+          return created;
+        });
       }
     }
-    if (!user || user.email !== identity.email) {
-      if (identity.emailVerified === false) {
-        throw new UnauthorizedException('يرجى تأكيد بريدك الإلكتروني أولاً أو تفعيل الحساب من قِبل الإدارة قبل تسجيل الدخول.');
-      }
-      throw new ForbiddenException();
-    }
+    if (!user || user.email !== identity.email) throw new ForbiddenException();
     this.requireActive(user, identity);
     return user;
   }
