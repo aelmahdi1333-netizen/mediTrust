@@ -144,7 +144,7 @@ export function WorkspaceShell({
   const [moreOpen, setMoreOpen] = useState(false);
   const company = mode === "individual" ? user.membership?.company : undefined;
   const navItems = (navigation[mode] ?? navigation.individual).filter(
-    ([id]) => id !== "platform-call-center" || user.callCenterMemberships?.length > 0,
+    ([id]) => (id !== "platform-call-center" && id !== "call-center") || user.callCenterMemberships?.length > 0,
   );
   const primaryNav = navItems.slice(0, 4);
   const overflowNav = navItems.slice(4);
@@ -208,9 +208,7 @@ export function WorkspaceShell({
           </div>
         </div>
         <nav className="portal-nav" aria-label={space}>
-          {navigation[mode]
-            .filter(([id]) => id !== "platform-call-center" || user.callCenterMemberships?.length > 0)
-            .map(([id, icon, name]) => (
+          {navItems.map(([id, icon, name]) => (
             <button
               key={id}
               type="button"

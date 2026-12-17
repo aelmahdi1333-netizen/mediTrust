@@ -1908,6 +1908,21 @@ function Company({
       </>
     );
 
+  if (page === "call-center" && !base)
+    return (
+      <>
+        <SectionTitle
+          title="بوابة الكول سنتر"
+          detail="الوصول مقتصر على أعضاء الكول سنتر أو مسؤولي الشركة."
+        />
+        <section className="panel">
+          <p className="error" role="alert">
+            يتطلب دخول بوابة الكول سنتر عضوية نشطة بدور كول سنتر أو مسؤول شركة.
+          </p>
+        </section>
+      </>
+    );
+
   if (page === "membership" || !base)
     return (
       <>
