@@ -311,6 +311,7 @@ export function DoctorWorkspace({ api, run, saving }) {
   const [provider, setProvider] = useState("manual");
   const [providerInitialized, setProviderInitialized] = useState(false);
   const [consent, setConsent] = useState(false);
+  const [uploadError, setUploadError] = useState("");
   const [entryKind, setEntryKind] = useState("MEDICATION");
   const [clinicCode, setClinicCode] = useState("");
   const [clinicLoading, setClinicLoading] = useState(false);
@@ -571,16 +572,28 @@ export function DoctorWorkspace({ api, run, saving }) {
               className="form"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (external && !consent) return;
+                setUploadError("");
+                if (!patient?.id) {
+                  setUploadError("يرجى اختيار المريض أولاً.");
+                  return;
+                }
                 const form = event.currentTarget;
                 const data = new FormData(form);
                 const file = data.get("image");
+                if (!file || typeof file === "string" || !file.size) {
+                  setUploadError("يرجى إرفاق صورة أو ملف PDF للتقرير أولاً.");
+                  return;
+                }
+                if (external && !consent) {
+                  setUploadError("يجب الموافقة على إرسال الصورة لمزوّد القراءة الذكية المختار قبل الإرسال.");
+                  return;
+                }
                 const params = new URLSearchParams({
                   companyId,
                   kind: uploadKind,
                   provider,
                 });
-                if (external) params.set("consent", "1");
+                if (external && consent) params.set("consent", "1");
                 if (String(data.get("title") || "").trim()) {
                   params.set("title", String(data.get("title")).trim());
                 }
@@ -593,12 +606,13 @@ export function DoctorWorkspace({ api, run, saving }) {
                     { body: file, type: file.type },
                   );
                   form.reset();
+                  setUploadError("");
                   const nextDefault =
                     workspace.defaultProvider && providers.includes(workspace.defaultProvider)
                       ? workspace.defaultProvider
                       : "manual";
                   setProvider(nextDefault);
-                  setConsent(nextDefault === "openai" || nextDefault === "claude" || nextDefault === "gemini");
+                  setConsent(false);
                   await reload();
                 });
               }}
@@ -643,7 +657,10 @@ export function DoctorWorkspace({ api, run, saving }) {
                   <input
                     type="checkbox"
                     checked={consent}
-                    onChange={(e) => setConsent(e.target.checked)}
+                    onChange={(e) => {
+                      setConsent(e.target.checked);
+                      if (e.target.checked) setUploadError("");
+                    }}
                   />{" "}
                   أوافق على إرسال الصورة لمزوّد القراءة الذكية المختار
                 </label>
@@ -662,7 +679,12 @@ export function DoctorWorkspace({ api, run, saving }) {
                 />
                 <small>JPG أو PNG أو PDF · لحد 10 ميجابايت</small>
               </label>
-              <button disabled={saving || (external && !consent)}>
+              {uploadError && (
+                <p className="error" role="alert" style={{ margin: 0 }}>
+                  {uploadError}
+                </p>
+              )}
+              <button disabled={saving}>
                 إرسال التقرير لحساب المريض
               </button>
             </form>
