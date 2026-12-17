@@ -167,10 +167,54 @@ export class PatientData {
   }
 
   activity(userId: string) {
-    return this.scoped(userId, (tx, patientId) => tx.auditEvent.findMany({
-      where: { OR: [{ actorId: userId, action: { in: activityActions } }, { resourceId: patientId, action: 'medical.emergency.scanned' }] },
-      select: { id: true, action: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50,
-    }));
+    return this.scoped(userId, async (tx, patientId) => {
+      const submissions = await tx.doctorSubmission?.findMany?.({
+        where: { patientUserId: userId },
+        select: {
+          id: true,
+          documentId: true,
+          entryId: true,
+          doctor: { select: { displayName: true, email: true } },
+          company: { select: { name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      }) ?? [];
+      const subByResource = new Map<string, { actorName: string; companyName: string }>();
+      for (const s of submissions) {
+        const meta = {
+          actorName: s.doctor?.displayName || s.doctor?.email || 'طبيب',
+          companyName: s.company?.name || '',
+        };
+        if (s.documentId) subByResource.set(s.documentId, meta);
+        if (s.entryId) subByResource.set(s.entryId, meta);
+        subByResource.set(s.id, meta);
+      }
+      const docResourceIds = [...subByResource.keys()];
+      const events = await tx.auditEvent.findMany({
+        where: {
+          OR: [
+            { actorId: userId, action: { in: activityActions } },
+            { resourceId: patientId, action: 'medical.emergency.scanned' },
+            ...(docResourceIds.length
+              ? [{ resourceId: { in: docResourceIds }, action: { in: ['doctor.document.added', 'doctor.entry.added'] } }]
+              : []),
+          ],
+        },
+        select: { id: true, action: true, resourceId: true, createdAt: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 50,
+      });
+      return events.map((ev) => {
+        const meta = ev.resourceId ? subByResource.get(ev.resourceId) : undefined;
+        return {
+          id: ev.id,
+          action: ev.action,
+          createdAt: ev.createdAt,
+          ...(meta ? { actorName: meta.actorName, companyName: meta.companyName } : {}),
+        };
+      });
+    });
   }
 
   tasks(userId: string) {
