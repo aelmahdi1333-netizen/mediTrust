@@ -352,9 +352,9 @@ export class AccountController {
     ) {
       throw new BadRequestException('User account email must be a Google (Gmail) address');
     }
-    return this.db.$transaction(async (tx) => {
+    const created = await this.db.$transaction(async (tx) => {
       if (await tx.user.findUnique({ where: { email: input.email }, select: { id: true } })) {
-        throw new ConflictException('An account with this email already exists');
+        throw new ConflictException('يوجد حساب مسجل بهذا البريد الإلكتروني بالفعل.');
       }
       const user = await tx.user.create({
         data: {
@@ -368,18 +368,40 @@ export class AccountController {
       });
       await tx.patientProfile.create({ data: { userId: user.id } });
       await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: user.id, action: 'platform.account.created' } });
+      let invitation: null | { id: string; email: string; role: MembershipRole; token: string; expiresAt: Date; companyName: string } = null;
       if (input.companyId) {
-        const company = await tx.company.findUnique({ where: { id: input.companyId }, select: { id: true, status: true } });
-        if (!company || company.status !== 'ACTIVE') throw new NotFoundException('Active company not found');
-        const membership = await tx.membership.create({
-          data: { companyId: company.id, userId: user.id, role: input.companyRole ?? 'MEMBER' },
+        const company = await tx.company.findUnique({ where: { id: input.companyId }, select: { id: true, name: true, status: true } });
+        if (!company || company.status !== 'ACTIVE') throw new NotFoundException('الشركة المحددة غير موجودة أو غير مفعّلة.');
+        const token = randomBytes(32).toString('base64url');
+        const invRole: MembershipRole = input.companyRole ?? 'MEMBER';
+        const inv = await tx.invitation.create({
+          data: {
+            companyId: company.id,
+            email: input.email,
+            role: invRole,
+            tokenHash: hashToken(token),
+            expiresAt: new Date(Date.now() + 86_400_000),
+          },
+          select: { id: true, email: true, role: true, expiresAt: true },
         });
         await tx.auditEvent.create({
-          data: { actorId: actor.id, companyId: company.id, resourceId: membership.id, action: 'membership.created' },
+          data: { actorId: actor.id, companyId: company.id, resourceId: inv.id, action: 'invitation.created' },
         });
+        invitation = { ...inv, token, companyName: company.name };
       }
-      return serializeAccount(await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: accountSelect }));
+      const account = serializeAccount(await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: accountSelect }));
+      return { account, invitation };
     });
+
+    if (created.invitation) {
+      await this.mail.sendTransactionalEmail(
+        created.invitation.email,
+        `mediTrust — دعوة للانضمام إلى ${created.invitation.companyName}`,
+        `مرحبًا،\n\nتمت دعوتك للانضمام إلى ${created.invitation.companyName} على بوابة mediTrust.\nبعد إنشاء حسابك أو تسجيل الدخول، أدخل كود الدعوة التالي (صالح لمدة 24 ساعة):\n${created.invitation.token}\n\nmediTrust`,
+      );
+      return { ...created.account, invitation: created.invitation };
+    }
+    return created.account;
   }
 
   @Post('operations/accounts/:id/activate')

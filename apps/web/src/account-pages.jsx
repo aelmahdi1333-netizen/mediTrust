@@ -470,7 +470,7 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
         <div>
           <strong><bdi>{row.displayName || row.email}</bdi></strong>
           <small>
-            <bdi>{row.email}</bdi> · {row.platformRole === 'OPERATOR' ? 'أدمن المنصة' : row.isGuest ? 'ضيف · بانتظار التفعيل' : 'مشترك مفعّل'} · {row.disabledAt ? 'موقوف' : row.pending ? 'بانتظار أول دخول' : 'نشط'} · ملفات: {row.dailyDocumentLimit !== null && row.dailyDocumentLimit !== undefined ? `${row.dailyDocumentLimit}/يوم (مخصص)` : `${policy?.defaultDailyDocumentLimit ?? 5}/يوم (افتراضي)`} · أسئلة: {row.dailyQuestionLimit !== null && row.dailyQuestionLimit !== undefined ? `${row.dailyQuestionLimit}/يوم (مخصص)` : `${policy?.defaultDailyQuestionLimit ?? 5}/يوم (افتراضي)`}
+            <bdi>{row.email}</bdi> · {row.platformRole === 'OPERATOR' ? 'أدمن المنصة' : row.pending ? 'بانتظار إنشاء الحساب' : row.isGuest ? 'ضيف · بانتظار التفعيل' : 'مشترك مفعّل'} · {row.disabledAt ? 'موقوف' : row.pending ? 'بانتظار قبول الدعوة' : 'نشط'} · ملفات: {row.dailyDocumentLimit !== null && row.dailyDocumentLimit !== undefined ? `${row.dailyDocumentLimit}/يوم (مخصص)` : `${policy?.defaultDailyDocumentLimit ?? 5}/يوم (افتراضي)`} · أسئلة: {row.dailyQuestionLimit !== null && row.dailyQuestionLimit !== undefined ? `${row.dailyQuestionLimit}/يوم (مخصص)` : `${policy?.defaultDailyQuestionLimit ?? 5}/يوم (افتراضي)`}
             {row.memberships?.length ? ` · ${row.memberships.map((m) => `${m.companyName} (${m.role === 'ADMIN' ? 'مسؤول' : m.role === 'CALL_CENTER' ? 'كول سنتر' : m.role === 'DOCTOR' ? 'طبيب' : 'عضو'})`).join('، ')}` : ''}
           </small>
         </div>
