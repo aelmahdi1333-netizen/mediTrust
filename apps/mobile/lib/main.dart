@@ -114,7 +114,7 @@ class MedicalPortal extends StatelessWidget {
 
 
 
-enum SignInMethod { password, registration, google }
+enum SignInMethod { password, registration }
 
 enum DocumentProcessing {
   manual('إدخال يدوي بعد الرفع'),
@@ -213,7 +213,6 @@ class PortalApi {
         ],
         additionalParameters: {
           if (fresh) ...{'acr_values': mfaAcr, 'max_age': '0'},
-          if (method == SignInMethod.google) 'kc_idp_hint': 'google',
         },
       ),
     );
@@ -1527,21 +1526,11 @@ class _HomeState extends State<Home> {
 
   Future<void> signIn(SignInMethod method) async {
     await run(() async {
-      if (method == SignInMethod.google ||
-          method == SignInMethod.registration) {
+      if (method == SignInMethod.registration) {
         final options = await api
             .json('/auth/options')
             .timeout(const Duration(seconds: 8));
-        if (method == SignInMethod.google &&
-            (options is! Map || options['google'] != true)) {
-          throw const RequestError(
-            503,
-            'الدخول بحساب Google لسه محتاج تفعيل على البوابة. ملف الجهاز متاح.',
-          );
-        }
-        if (method == SignInMethod.registration &&
-            options is Map &&
-            options['selfService'] == false) {
+        if (options is Map && options['selfService'] == false) {
           throw const RequestError(503, 'تواصل مع الإدارة لإنشاء حساب.');
         }
       }
@@ -1671,7 +1660,6 @@ class _HomeState extends State<Home> {
           onIndividual: busy ? null : () => signIn(SignInMethod.password),
           onRegister: busy ? null : () => signIn(SignInMethod.registration),
           onRecover: busy ? null : () => openPortal('/v1/auth/recover'),
-          onGoogle: busy ? null : () => signIn(SignInMethod.google),
           onCompany: busy ? null : () => openPortal('/login?mode=company'),
         ),
       ];
@@ -3217,14 +3205,12 @@ class SignInView extends StatelessWidget {
     required this.onIndividual,
     required this.onRegister,
     required this.onRecover,
-    required this.onGoogle,
     required this.onCompany,
   });
 
   final VoidCallback? onIndividual;
   final VoidCallback? onRegister;
   final VoidCallback? onRecover;
-  final VoidCallback? onGoogle;
   final VoidCallback? onCompany;
 
   @override
@@ -3271,15 +3257,10 @@ class SignInView extends StatelessWidget {
             Text('تسجيل الدخول', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             const Text(
-              'سجّل بحساب Google (Gmail) كضيف فورًا حتى يفعّل الأدمن حسابك ويربطك بشركتك.',
+              'سجّل الدخول بحسابك عبر البريد الإلكتروني وكلمة المرور أو باستخدام دعوة شركتك.',
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed: onGoogle,
-              icon: const Icon(Icons.g_mobiledata),
-              label: const Text('الدخول باستخدام Google'),
-            ),
-            OutlinedButton.icon(
               onPressed: onIndividual,
               icon: const Icon(Icons.person_outline),
               label: const Text('دخول الأفراد'),
