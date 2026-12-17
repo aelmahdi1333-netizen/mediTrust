@@ -130,7 +130,7 @@ class AccountLimitDto {
 }
 
 class ActivateGuestDto {
-  @IsUUID('4') companyId!: string;
+  @IsOptional() @IsUUID('4') companyId?: string;
   @IsOptional() @IsIn(['MEMBER', 'ADMIN', 'DOCTOR', 'CALL_CENTER']) role?: MembershipRole;
 }
 
@@ -389,35 +389,46 @@ export class AccountController {
   ) {
     const actor = await this.operator(identity, true);
     const role: MembershipRole = input.role ?? 'MEMBER';
+    const companyId = input.companyId?.trim() || null;
     const result = await this.db.$transaction(async (tx) => {
       const targetUser = await tx.user.findUnique({ where: { id }, select: { id: true, email: true, disabledAt: true } });
-      if (!targetUser) throw new NotFoundException('Account not found');
-      const company = await tx.company.findUnique({ where: { id: input.companyId }, select: { id: true, name: true, status: true } });
-      if (!company || company.status !== 'ACTIVE') throw new NotFoundException('Active company not found');
+      if (!targetUser) throw new NotFoundException('الحساب غير موجود.');
 
-      const duplicate = await tx.membership.findFirst({
-        where: role === 'MEMBER'
-          ? { userId: targetUser.id, role: 'MEMBER', endedAt: null }
-          : { companyId: company.id, userId: targetUser.id, role, endedAt: null },
-        select: { id: true, companyId: true },
-      });
-      if (duplicate) {
-        throw new ConflictException(
-          role === 'MEMBER' && duplicate.companyId !== company.id
-            ? 'User already has an active membership in another company'
-            : 'User already has an active membership with this role',
-        );
+      let company: { id: string; name: string; status: string } | null = null;
+      if (companyId) {
+        company = await tx.company.findUnique({ where: { id: companyId }, select: { id: true, name: true, status: true } });
+        if (!company || company.status !== 'ACTIVE') throw new NotFoundException('الشركة المحددة غير موجودة أو غير مفعّلة.');
+
+        const duplicate = await tx.membership.findFirst({
+          where: role === 'MEMBER'
+            ? { userId: targetUser.id, role: 'MEMBER', endedAt: null }
+            : { companyId: company.id, userId: targetUser.id, role, endedAt: null },
+          select: { id: true, companyId: true },
+        });
+        if (duplicate) {
+          throw new ConflictException(
+            role === 'MEMBER' && duplicate.companyId !== company.id
+              ? 'المستخدم لديه عضوية نشطة بالفعل في شركة أخرى.'
+              : 'المستخدم لديه عضوية نشطة بالفعل بهذا الدور.',
+          );
+        }
       }
 
       if (targetUser.disabledAt) {
         await tx.user.update({ where: { id: targetUser.id }, data: { disabledAt: null } });
       }
-      const membership = await tx.membership.create({
-        data: { companyId: company.id, userId: targetUser.id, role },
-        select: { id: true },
-      });
-      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: membership.id, action: 'membership.created' } });
-      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: targetUser.id, action: 'platform.account.activated' } });
+      await tx.patientProfile.createMany({ data: [{ userId: targetUser.id }], skipDuplicates: true });
+
+      if (company) {
+        const membership = await tx.membership.create({
+          data: { companyId: company.id, userId: targetUser.id, role },
+          select: { id: true },
+        });
+        await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: membership.id, action: 'membership.created' } });
+        await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: targetUser.id, action: 'platform.account.activated' } });
+      } else {
+        await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: targetUser.id, action: 'platform.account.activated' } });
+      }
 
       const roleAr = role === 'ADMIN' ? 'مسؤول شركة' : role === 'CALL_CENTER' ? 'موظف كول سنتر' : role === 'DOCTOR' ? 'طبيب' : 'عضو مشترك';
       await tx.notification.updateMany({
@@ -432,14 +443,24 @@ export class AccountController {
         tx,
         targetUser.id,
         'SYSTEM',
-        `تم تفعيل حسابك في ${company.name}`,
-        `تمت ترقية حسابك من ضيف إلى ${roleAr} في ${company.name}. يمكنك الآن استخدام كامل مزايا المنصة.`,
+        company ? `تم تفعيل حسابك في ${company.name}` : 'تم تفعيل حسابك الفردي',
+        company
+          ? `تمت ترقية حسابك من ضيف إلى ${roleAr} في ${company.name}. يمكنك الآن استخدام كامل مزايا المنصة.`
+          : 'تم تفعيل حسابك كفرد مستقل في بوابة mediTrust. يمكنك الآن تسجيل الدخول واستخدام كامل مزايا ملفك الصحي.',
       );
       const updated = await tx.user.findUniqueOrThrow({ where: { id: targetUser.id }, select: accountSelect });
-      return { account: serializeAccount(updated), email: targetUser.email, companyName: company.name, roleAr };
+      return { account: serializeAccount(updated), email: targetUser.email, companyName: company?.name ?? null, roleAr };
     });
 
-    await this.mail.sendActivationEmail(result.email, result.companyName, result.roleAr);
+    if (result.companyName) {
+      await this.mail.sendActivationEmail(result.email, result.companyName, result.roleAr);
+    } else {
+      await this.mail.sendTransactionalEmail(
+        result.email,
+        'mediTrust — تم تفعيل حسابك بنجاح',
+        'مرحبًا،\n\nتم تفعيل حسابك الفردي في بوابة mediTrust بنجاح. يمكنك الآن تسجيل الدخول واستخدام ملفك الصحي.\n\nmediTrust',
+      );
+    }
     return result.account;
   }
 
@@ -587,45 +608,65 @@ export class AccountController {
     const actor = await this.operator(identity, true);
     const delivery = input.delivery ?? 'direct';
     if (delivery === 'email') this.mail.configuration();
-    const result = await this.db.$transaction(async (tx) => {
-      const now = new Date();
-      const company = await tx.company.create({
-        data: {
-          name: input.name,
-          type: input.type ?? 'COMPANY',
-          status: 'ACTIVE',
-          activatedAt: now,
-          joinCode: generateJoinCode(),
-          requesterId: actor.id,
-          portalLabel: input.portalLabel || null,
-          supportEmail: input.supportEmail || null,
-          accentColor: input.accentColor || null,
-        },
-        select: { id: true, name: true, type: true, status: true, joinCode: true, createdAt: true, activatedAt: true, portalLabel: true, supportEmail: true, accentColor: true },
-      });
-      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: company.id, action: 'company.created' } });
-      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: company.id, action: 'company.activated' } });
+    let result: {
+      company: {
+        id: string; name: string; type: CompanyType; status: string; joinCode: string | null;
+        createdAt: Date; activatedAt: Date | null; portalLabel: string | null; supportEmail: string | null; accentColor: string | null;
+      };
+      invitation: null | { id: string; email: string; token: string; role: MembershipRole; expiresAt: Date };
+    };
+    try {
+      result = await this.db.$transaction(async (tx) => {
+        const now = new Date();
+        const company = await tx.company.create({
+          data: {
+            name: input.name,
+            type: input.type ?? 'COMPANY',
+            status: 'ACTIVE',
+            activatedAt: now,
+            joinCode: generateJoinCode(),
+            joinCodeExpiresAt: new Date(now.getTime() + 30 * 86_400_000),
+            requesterId: actor.id,
+            portalLabel: input.portalLabel || null,
+            supportEmail: input.supportEmail || null,
+            accentColor: input.accentColor || null,
+          },
+          select: { id: true, name: true, type: true, status: true, joinCode: true, createdAt: true, activatedAt: true, portalLabel: true, supportEmail: true, accentColor: true },
+        });
+        await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: company.id, action: 'company.created' } });
+        await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: company.id, action: 'company.activated' } });
 
-      if (delivery === 'direct') {
-        const adminUser = await this.ensureUserByEmail(tx, input.adminEmail);
-        const membership = await tx.membership.create({
-          data: { companyId: company.id, userId: adminUser.id, role: 'ADMIN' },
-          select: { id: true, role: true },
+        if (delivery === 'direct') {
+          const adminUser = await this.ensureUserByEmail(tx, input.adminEmail);
+          const membership = await tx.membership.create({
+            data: { companyId: company.id, userId: adminUser.id, role: 'ADMIN' },
+            select: { id: true, role: true },
+          });
+          await tx.auditEvent.create({
+            data: { actorId: actor.id, companyId: company.id, resourceId: membership.id, action: 'membership.created' },
+          });
+          return { company, invitation: null as null | { id: string; email: string; token: string; role: MembershipRole; expiresAt: Date } };
+        }
+
+        const token = randomBytes(32).toString('base64url');
+        const invitation = await tx.invitation.create({
+          data: { companyId: company.id, email: input.adminEmail, role: 'ADMIN', tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 86_400_000) },
+          select: { id: true, email: true, role: true, expiresAt: true },
         });
-        await tx.auditEvent.create({
-          data: { actorId: actor.id, companyId: company.id, resourceId: membership.id, action: 'membership.created' },
-        });
-        return { company, invitation: null as null | { id: string; email: string; token: string; role: MembershipRole; expiresAt: Date } };
+        await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: invitation.id, action: 'invitation.created' } });
+        return { company, invitation: { ...invitation, token } };
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2002') {
+          throw new ConflictException('يوجد سجل مطابق بالفعل (اسم الجهة أو البريد أو الكود مستخدم مسبقًا).');
+        }
+        if (error.code === 'P2003' || error.code === 'P2011' || error.code === 'P2025') {
+          throw new BadRequestException('بيانات إنشاء الشركة غير مكتملة أو تشير إلى سجل غير موجود.');
+        }
       }
-
-      const token = randomBytes(32).toString('base64url');
-      const invitation = await tx.invitation.create({
-        data: { companyId: company.id, email: input.adminEmail, role: 'ADMIN', tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 86_400_000) },
-        select: { id: true, email: true, role: true, expiresAt: true },
-      });
-      await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: invitation.id, action: 'invitation.created' } });
-      return { company, invitation: { ...invitation, token } };
-    });
+      throw error;
+    }
 
     if (delivery === 'email' && result.invitation) {
       await this.mail.send(result.invitation.email, result.invitation.token);

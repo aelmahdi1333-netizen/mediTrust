@@ -798,7 +798,7 @@ export class V2FeaturesController {
       take: 30,
     });
     if (!memberships.length) {
-      throw new ForbiddenException('Call center workspace requires an active company CALL_CENTER or ADMIN membership');
+      throw new ForbiddenException('يتطلب دخول بوابة الكول سنتر عضوية نشطة بدور كول سنتر أو مسؤول شركة.');
     }
     return { isOperator: false, memberships, companyIds: memberships.map((m) => m.companyId) };
   }

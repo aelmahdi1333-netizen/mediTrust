@@ -12,8 +12,12 @@ try {
   while (!stopping) {
     try {
       if (!await worker.tick()) await pause(1500);
-    } catch {
-      console.error('Extraction worker could not access its queue');
+    } catch (err) {
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : undefined;
+      console.error('Extraction worker could not access its queue', {
+        error: err instanceof Error ? err.name : 'UnknownError',
+        ...(code ? { code } : {}),
+      });
       await pause(5000);
     }
   }

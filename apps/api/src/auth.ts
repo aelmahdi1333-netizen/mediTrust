@@ -10,6 +10,7 @@ import { webAccessToken, type WebRequest } from './web-auth.js';
 export interface Identity {
   subject: string;
   email: string;
+  emailVerified?: boolean;
   name: string | null;
   mfa: boolean;
   authTime: number | undefined;
@@ -54,13 +55,14 @@ export class OidcGuard implements CanActivate {
       const { iat, auth_time: authTime } = payload;
       if (typeof iat !== 'number' || !Number.isFinite(iat) || iat <= 0 ||
           (authTime !== undefined && (typeof authTime !== 'number' || !Number.isFinite(authTime) || authTime <= 0 || authTime > iat + 5)) ||
-          typeof payload.sub !== 'string' || !payload.sub.trim() || payload.sub.length > 255 || payload.email_verified !== true ||
+          typeof payload.sub !== 'string' || !payload.sub.trim() || payload.sub.length > 255 ||
           !email || email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(email)) {
         throw new Error('Invalid identity');
       }
       request.identity = {
         subject: payload.sub,
         email,
+        emailVerified: payload.email_verified === true,
         name: typeof payload.name === 'string' ? payload.name.trim().slice(0, 160) || null : null,
         mfa: payload.acr === this.mfaAcr,
         authTime,
@@ -68,7 +70,7 @@ export class OidcGuard implements CanActivate {
       };
       return true;
     } catch {
-      throw new UnauthorizedException('A valid access token with a verified email is required');
+      throw new UnauthorizedException('يرجى تسجيل الدخول باستخدام جلسة صالحة.');
     }
   }
 }
@@ -107,7 +109,12 @@ export class Accounts {
         });
       }
     }
-    if (!user || user.email !== identity.email) throw new ForbiddenException();
+    if (!user || user.email !== identity.email) {
+      if (identity.emailVerified === false) {
+        throw new UnauthorizedException('يرجى تأكيد بريدك الإلكتروني أولاً أو تفعيل الحساب من قِبل الإدارة قبل تسجيل الدخول.');
+      }
+      throw new ForbiddenException();
+    }
     this.requireActive(user, identity);
     return user;
   }

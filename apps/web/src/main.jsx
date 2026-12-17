@@ -244,6 +244,7 @@ function ErrorText({ error, mfaUrl }) {
 }
 
 function CardSummary({ data, lang = "ar" }) {
+  if (!data) return null;
   const en = lang === "en";
   const titles = en
     ? {
@@ -315,7 +316,7 @@ function CardSummary({ data, lang = "ar" }) {
             ) : (
               <p>
                 {(() => {
-                  const st = summary.sectionStates?.[kind];
+                  const st = data.sectionStates?.[kind];
                   if (st === "WITHHELD") {
                     return en ? "Withheld by patient" : "حجبه المريض عن المشاركة";
                   }
@@ -1777,7 +1778,7 @@ function EmergencySettings({ card, run, userName }) {
             </div>
           </>
         ) : (
-          <Empty>تظهر البطاقة هنا بعد نشر ملخص الطوارئ.</Empty>
+          <Empty>لم تُنشئ بطاقة طوارئ بعد — اختر البيانات المطلوبة من القسم المجاور ثم اضغط «تفعيل البطاقة».</Empty>
         )}
       </section>
     </div>

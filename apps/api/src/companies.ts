@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException,
+  BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException,
 } from '@nestjs/common';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { requireMfa, type Identity } from './auth.js';
@@ -156,11 +156,23 @@ export class Companies {
   constructor(private readonly db: Db, private readonly mail: InvitationsMail) {}
 
   async register(user: User, name: string) {
-    return this.db.$transaction(async (tx) => {
-      const company = await tx.company.create({ data: { requesterId: user.id, name }, select: companySummary });
-      await audit(tx, user.id, company.id, company.id, 'company.requested');
-      return company;
-    });
+    try {
+      return await this.db.$transaction(async (tx) => {
+        const company = await tx.company.create({ data: { requesterId: user.id, name }, select: companySummary });
+        await audit(tx, user.id, company.id, company.id, 'company.requested');
+        return company;
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2002') {
+          throw new ConflictException('يوجد طلب تسجيل شركة مطابق بالفعل.');
+        }
+        if (error.code === 'P2003' || error.code === 'P2011' || error.code === 'P2025') {
+          throw new BadRequestException('تعذر إرسال طلب تسجيل الشركة؛ تأكد من صحة البيانات.');
+        }
+      }
+      throw error;
+    }
   }
 
   requests(user: User) {
@@ -193,7 +205,12 @@ export class Companies {
       if (company.status === 'PENDING') {
         await tx.company.update({
           where: { id: companyId },
-          data: { status: 'ACTIVE', activatedAt: new Date(), joinCode: company.joinCode ?? generateJoinCode() },
+          data: {
+            status: 'ACTIVE',
+            activatedAt: new Date(),
+            joinCode: company.joinCode ?? generateJoinCode(),
+            joinCodeExpiresAt: nextJoinCodeExpiry(),
+          },
         });
         await audit(tx, user.id, companyId, companyId, 'company.activated');
       }

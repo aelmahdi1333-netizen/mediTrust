@@ -364,9 +364,9 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
     {guestRows.length > 0 && (
       <section className="panel" style={{ border: '2px solid #163569', background: '#f5f9ff' }}>
         <h2>حسابات الضيوف بانتظار التفعيل ({guestRows.length})</h2>
-        <p className="muted">مستخدمون سجّلوا بحساب Gmail كضيوف. اختر الشركة واضغط «تفعيل وربط» ليصلهم إشعار وإيميل فوري.</p>
+        <p className="muted">اختر شركة لربط الحساب بها أو اختر «بدون شركة» لتفعيل الحساب كفرد مستقل فورًا.</p>
         {guestRows.map((guest) => {
-          const selectedCo = activateCompany[guest.id] ?? activeCompanies[0]?.id ?? '';
+          const selectedCo = activateCompany[guest.id] ?? '';
           const selectedRole = activateRole[guest.id] ?? 'MEMBER';
           return (
             <div className="record" key={guest.id} style={{ flexWrap: 'wrap', gap: '0.6rem' }}>
@@ -379,29 +379,32 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
                   value={selectedCo}
                   onChange={(e) => setActivateCompany((p) => ({ ...p, [guest.id]: e.target.value }))}
                 >
+                  <option value="">بدون شركة (تفعيل كفرد مستقل)</option>
                   {activeCompanies.map((c) => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
                 </select>
-                <select
-                  value={selectedRole}
-                  onChange={(e) => setActivateRole((p) => ({ ...p, [guest.id]: e.target.value }))}
-                >
-                  <option value="MEMBER">عضو مشترك</option>
-                  <option value="CALL_CENTER">موظف كول سنتر</option>
-                  <option value="DOCTOR">طبيب (خيار إضافي)</option>
-                  <option value="ADMIN">مسؤول شركة</option>
-                </select>
+                {selectedCo && (
+                  <select
+                    value={selectedRole}
+                    onChange={(e) => setActivateRole((p) => ({ ...p, [guest.id]: e.target.value }))}
+                  >
+                    <option value="MEMBER">عضو مشترك</option>
+                    <option value="CALL_CENTER">موظف كول سنتر</option>
+                    <option value="DOCTOR">طبيب (خيار إضافي)</option>
+                    <option value="ADMIN">مسؤول شركة</option>
+                  </select>
+                )}
                 <button
-                  disabled={saving || !selectedCo}
+                  disabled={saving}
                   onClick={() => run(async () => {
                     const updated = await api(`/operations/accounts/${guest.id}/activate`, {
-                      body: { companyId: selectedCo, role: selectedRole },
+                      body: selectedCo ? { companyId: selectedCo, role: selectedRole } : {},
                     });
                     setRows((prev) => prev?.map((item) => item.id === guest.id ? updated : item));
                   })}
                 >
-                  تفعيل وربط بالشركة ✓
+                  {selectedCo ? 'تفعيل وربط بالشركة ✓' : 'تفعيل كفرد مستقل ✓'}
                 </button>
               </div>
             </div>

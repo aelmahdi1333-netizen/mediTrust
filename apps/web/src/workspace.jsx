@@ -143,7 +143,9 @@ export function WorkspaceShell({
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const company = mode === "individual" ? user.membership?.company : undefined;
-  const navItems = navigation[mode] ?? navigation.individual;
+  const navItems = (navigation[mode] ?? navigation.individual).filter(
+    ([id]) => id !== "platform-call-center" || user.callCenterMemberships?.length > 0,
+  );
   const primaryNav = navItems.slice(0, 4);
   const overflowNav = navItems.slice(4);
   const title =
@@ -194,7 +196,7 @@ export function WorkspaceShell({
             {user.callCenterMemberships?.some((m) => m.role === "ADMIN") && mode !== "company" && (
               <a className="quiet" href="/?workspace=company" style={{ display: "block" }}>فتح مساحة الشركة</a>
             )}
-            {(user.callCenterMemberships?.length > 0 || user.platformRole === "OPERATOR") && mode !== "callcenter" && (
+            {user.callCenterMemberships?.length > 0 && mode !== "callcenter" && (
               <a className="quiet" href="/?workspace=callcenter" style={{ display: "block" }}>فتح بوابة الكول سنتر</a>
             )}
             {user.doctorMemberships?.length > 0 && mode !== "doctor" && (
@@ -206,7 +208,9 @@ export function WorkspaceShell({
           </div>
         </div>
         <nav className="portal-nav" aria-label={space}>
-          {navigation[mode].map(([id, icon, name]) => (
+          {navigation[mode]
+            .filter(([id]) => id !== "platform-call-center" || user.callCenterMemberships?.length > 0)
+            .map(([id, icon, name]) => (
             <button
               key={id}
               type="button"
@@ -343,7 +347,7 @@ export function WorkspaceShell({
               {user.callCenterMemberships?.some((m) => m.role === "ADMIN") && mode !== "company" && (
                 <a className="button secondary" href="/?workspace=company">فتح مساحة الشركة</a>
               )}
-              {(user.callCenterMemberships?.length > 0 || user.platformRole === "OPERATOR") && mode !== "callcenter" && (
+              {user.callCenterMemberships?.length > 0 && mode !== "callcenter" && (
                 <a className="button secondary" href="/?workspace=callcenter">فتح بوابة الكول سنتر</a>
               )}
               {user.doctorMemberships?.length > 0 && mode !== "doctor" && (
