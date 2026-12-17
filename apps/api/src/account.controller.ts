@@ -26,7 +26,7 @@ const lowerEmail = ({ value }: { value: unknown }) => typeof value === 'string' 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
 const accountSelect = {
-  id: true, subject: true, email: true, displayName: true, platformRole: true, dailyDocumentLimit: true, dailyQuestionLimit: true, disabledAt: true, createdAt: true,
+  id: true, subject: true, email: true, displayName: true, platformRole: true, dailyDocumentLimit: true, dailyQuestionLimit: true, activatedAt: true, disabledAt: true, createdAt: true,
   memberships: {
     where: { endedAt: null },
     select: { id: true, role: true, companyId: true, company: { select: { name: true } } },
@@ -55,10 +55,11 @@ function serializeAccount(row: Prisma.UserGetPayload<{ select: typeof accountSel
     platformRole: row.platformRole,
     dailyDocumentLimit: row.dailyDocumentLimit,
     dailyQuestionLimit: row.dailyQuestionLimit,
+    activatedAt: row.activatedAt,
     disabledAt: row.disabledAt,
     createdAt: row.createdAt,
     pending: row.subject.startsWith('pending:'),
-    isGuest: !row.disabledAt && row.platformRole === 'USER' && row.memberships.length === 0,
+    isGuest: !row.disabledAt && row.platformRole === 'USER' && !row.activatedAt && row.memberships.length === 0,
     memberships: row.memberships.map((m) => ({
       id: m.id, role: m.role, companyId: m.companyId, companyName: m.company.name,
     })),
@@ -414,9 +415,10 @@ export class AccountController {
         }
       }
 
-      if (targetUser.disabledAt) {
-        await tx.user.update({ where: { id: targetUser.id }, data: { disabledAt: null } });
-      }
+      await tx.user.update({
+        where: { id: targetUser.id },
+        data: { disabledAt: null, activatedAt: new Date() },
+      });
       await tx.patientProfile.createMany({ data: [{ userId: targetUser.id }], skipDuplicates: true });
 
       if (company) {

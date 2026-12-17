@@ -36,6 +36,7 @@ model User {
   subject        String         @unique
   email          String         @unique
   platformRole       PlatformRole   @default(USER)
+  activatedAt        DateTime?      @db.Timestamptz(3)
   disabledAt         DateTime?
   displayName        String?
   dailyDocumentLimit Int?

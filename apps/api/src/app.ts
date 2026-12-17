@@ -283,6 +283,7 @@ export class PortalController {
     ]);
     const isGuest =
       user.platformRole !== 'OPERATOR' &&
+      !user.activatedAt &&
       !membership &&
       doctorMemberships.length === 0 &&
       callCenterMemberships.length === 0;
@@ -293,6 +294,7 @@ export class PortalController {
       platformRole: user.platformRole,
       mfa: identity.mfa,
       patientId: profile.id,
+      activatedAt: user.activatedAt,
       isGuest,
       membership,
       doctorMemberships: doctorMemberships.map((m) => ({
