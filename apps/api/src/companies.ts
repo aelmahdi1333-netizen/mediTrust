@@ -235,9 +235,9 @@ export class Companies {
       const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: {
         id: true, name: true, type: true, joinCode: true, portalLabel: true, supportEmail: true, accentColor: true,
       } });
-      const active = await tx.membership.count({ where: { companyId, role: 'MEMBER', endedAt: null } });
-      const ended = await tx.membership.count({ where: { companyId, role: 'MEMBER', endedAt: { not: null } } });
-      const pending = await tx.invitation.count({ where: { companyId, role: 'MEMBER', consumedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } });
+      const active = await tx.membership.count({ where: { companyId, endedAt: null } });
+      const ended = await tx.membership.count({ where: { companyId, endedAt: { not: null } } });
+      const pending = await tx.invitation.count({ where: { companyId, consumedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } });
       const activity = await tx.auditEvent.findMany({ where: { companyId, action: { in: ['company.activated', 'company.settings.updated', 'company.join_code.rotated', 'invitation.created', 'invitation.accepted', 'invitation.revoked', 'membership.ended'] } },
         select: { id: true, action: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 30 });
       return { company, active, ended, pending, activity };
@@ -279,9 +279,9 @@ export class Companies {
       await lockCompany(tx, companyId);
       await requireAdmin(tx, user, companyId);
       return tx.membership.findMany({
-        where: { companyId, role: { in: ['MEMBER', 'DOCTOR'] } },
+        where: { companyId },
         select: { ...membershipSummary, user: { select: { email: true, displayName: true } } },
-        orderBy: { joinedAt: 'desc' }, take: 100,
+        orderBy: [{ endedAt: 'asc' }, { joinedAt: 'desc' }], take: 200,
       });
     });
   }
