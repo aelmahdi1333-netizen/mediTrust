@@ -110,5 +110,6 @@ test('MT-02(b)(c): approval is blocked in NEEDS_TYPE_CONFIRMATION until confirme
   assert.equal(requeued.status, 'QUEUED');
   assert.equal(requeued.version, 3);
   assert.equal(requeued.draft.requestedType, 'DISCHARGE_SUMMARY');
+  assert.equal(requeued.forcedDocumentType, 'DISCHARGE_SUMMARY');
   assert.equal(state.audits.at(-1)?.action, 'medical.document.reprocessed');
 });

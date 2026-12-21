@@ -361,11 +361,14 @@ export class AccountController {
           subject: `pending:${randomUUID()}`,
           email: input.email,
           displayName: input.displayName ?? null,
-          platformRole: input.platformRole ?? 'USER',
+          platformRole: 'USER',
           dailyDocumentLimit: input.dailyDocumentLimit ?? null,
           dailyQuestionLimit: input.dailyQuestionLimit ?? null,
         },
       });
+      if (input.platformRole === 'OPERATOR') {
+        await tx.$queryRaw`SELECT public.medical_set_platform_role(${actor.id}::uuid, ${user.id}::uuid, 'OPERATOR'::public."PlatformRole")`;
+      }
       await tx.patientProfile.create({ data: { userId: user.id } });
       await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: user.id, action: 'platform.account.created' } });
       let invitation: null | { id: string; email: string; role: MembershipRole; token: string; expiresAt: Date; companyName: string } = null;
@@ -514,13 +517,10 @@ export class AccountController {
     const actor = await this.operator(identity, true);
     if (id === actor.id) throw new ConflictException('Cannot change your own platform role');
     return this.db.$transaction(async (tx) => {
-      const changed = await tx.user.updateMany({
-        where: { id, platformRole: { not: input.platformRole } },
-        data: { platformRole: input.platformRole },
-      });
+      const [result] = await tx.$queryRaw<{ changed: boolean }[]>`SELECT public.medical_set_platform_role(${actor.id}::uuid, ${id}::uuid, ${input.platformRole}::public."PlatformRole") AS changed`;
       const account = await tx.user.findUnique({ where: { id }, select: accountSelect });
       if (!account) throw new NotFoundException();
-      if (changed.count) {
+      if (result?.changed) {
         await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'platform.account.role_changed' } });
       }
       return serializeAccount(account);

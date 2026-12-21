@@ -232,6 +232,7 @@ model Document {
   draft       Json?
   provider    String?
   requestedProvider OcrProvider?
+  forcedDocumentType String?
   externalConsentAt DateTime?    @db.Timestamptz(3)
   version     Int            @default(0)
   entries     MedicalEntry[]

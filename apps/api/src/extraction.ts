@@ -16,7 +16,7 @@ import { PrivateImages } from './storage.js';
 const attemptLimit = 3;
 const leaseSeconds = 120;
 type Job = { id: string; kind: DocumentKind; mimeType?: string | null; objectKey: string; sha256: string; attempts: number;
-  requestedProvider: OcrProvider | null; externalConsentAt: Date | null; draft?: unknown };
+  requestedProvider: OcrProvider | null; externalConsentAt: Date | null; forcedDocumentType?: DetectedDocumentType | null };
 type Adapter = { label: string; extract: (job: Job, image: Buffer, forcedType?: DetectedDocumentType) => Promise<OcrResult> };
 const manualResult = (kind: DocumentKind): OcrResult => ({
   detectedType: kind,
@@ -196,7 +196,7 @@ export class ExtractionWorker {
       UPDATE "Document" AS d SET status = 'PROCESSING', attempts = d.attempts + 1,
         "leaseId" = ${lease}::uuid, "leaseUntil" = now() + ${leaseSeconds} * interval '1 second'
       FROM candidate WHERE d.id = candidate.id
-      RETURNING d.id, d.kind::text, d."mimeType", d."objectKey", d.sha256, d.attempts, d."requestedProvider"::text, d."externalConsentAt", d.draft`;
+      RETURNING d.id, d.kind::text, d."mimeType", d."objectKey", d.sha256, d.attempts, d."requestedProvider"::text, d."externalConsentAt", d."forcedDocumentType"`;
     if (!job) return false;
     const requested = job.requestedProvider ?? 'manual';
     const provider = await this.resolveProvider(requested);
@@ -212,10 +212,7 @@ export class ExtractionWorker {
       return true;
     }
     try {
-      const draftObj = job.draft && typeof job.draft === 'object' && !Array.isArray(job.draft)
-        ? (job.draft as { requestedType?: DetectedDocumentType })
-        : undefined;
-      const forcedType = draftObj?.requestedType;
+      const forcedType = job.forcedDocumentType ?? undefined;
       const result = await provider.extract(job, await this.files.read(job.objectKey, job.sha256), forcedType);
       const nextStatus =
         requested !== 'manual' && result.readFailed
@@ -224,7 +221,7 @@ export class ExtractionWorker {
             ? 'NEEDS_TYPE_CONFIRMATION'
             : 'REVIEW';
       await this.db.document.updateMany({ where, data: {
-        status: nextStatus, draft: JSON.parse(JSON.stringify(result)), provider: provider.label,
+        status: nextStatus, forcedDocumentType: null, draft: JSON.parse(JSON.stringify(result)), provider: provider.label,
         version: { increment: 1 }, leaseId: null, leaseUntil: null,
       } });
     } catch (err) {

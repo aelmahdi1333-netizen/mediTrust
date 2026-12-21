@@ -7,7 +7,7 @@
   "internationalizationEnabled": true,
   "supportedLocales": ["ar", "en"],
   "defaultLocale": "ar",
-  "registrationAllowed": false,
+  "registrationAllowed": true,
   "identityProviders": [],
   "registrationEmailAsUsername": true,
   "verifyEmail": true,

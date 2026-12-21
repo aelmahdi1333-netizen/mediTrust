@@ -305,6 +305,12 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     await api('GET', `${routeA}/memberships`, adminA, 403);
     await assert.rejects(runtime.$executeRaw`UPDATE "AuditEvent" SET action = 'changed' WHERE false`);
     await assert.rejects(runtime.$executeRaw`UPDATE "User" SET "platformRole" = 'OPERATOR' WHERE false`);
+    await assert.rejects(runtime.$executeRaw`INSERT INTO "User" (id, subject, email, "platformRole")
+      VALUES (${randomUUID()}::uuid, ${'test-role-' + randomUUID()}, ${randomUUID() + '@example.test'}, 'OPERATOR')`);
+    const ordinary = await owner.user.findUniqueOrThrow({ where: { subject: member.subject } });
+    const target = await owner.user.findUniqueOrThrow({ where: { subject: stranger.subject } });
+    await assert.rejects(runtime.$queryRaw`SELECT public.medical_set_platform_role(${ordinary.id}::uuid, ${target.id}::uuid, 'OPERATOR'::public."PlatformRole")`);
+
   });
 
   await context.test('medical RLS, verified upload, worker review and immediate QR revocation', async () => {
@@ -363,7 +369,7 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     await api('POST', `/me/extractions/${document.id}/approve`, outsider, 404, approval);
     assert.equal((await api('GET', '/me/documents', person, 200))[0].status, 'REVIEW');
     await api('POST', `/me/extractions/${document.id}/approve`, person, 201, approval);
-    await api('POST', `/me/extractions/${document.id}/approve`, person, 201, approval);
+    await api('POST', `/me/extractions/${document.id}/approve`, person, 409, approval);
     const rows = (await api('GET', '/me/medical-entries', person, 200)).items;
     assert.equal(rows.length, 2);
     const approvedResult = rows.find((row) => row.kind === 'LAB_RESULT');
@@ -526,7 +532,7 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     const firstCard = await api('GET', '/me/emergency', firstToken, 200);
     const secondCard = await api('GET', '/me/emergency', secondToken, 200);
     assert.notEqual(firstCard.url, secondCard.url);
-    assert.deepEqual(await api('GET', '/me/emergency', managerToken, 200), { active: false });
+    assert.deepEqual(await api('GET', '/me/emergency', managerToken, 200), { active: false, lastOpenedAt: null, openedCount: 0 });
     await api('POST', '/me/emergency/revoke', firstToken, 201, {});
     await api('POST', '/emergency/lookup', null, 404, { token: new URL(firstCard.url).hash.slice(1) });
     await api('POST', '/emergency/lookup', null, 201, { token: new URL(secondCard.url).hash.slice(1) });
@@ -622,7 +628,11 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     process.env.OCR_EXTERNAL_APPROVED = 'false';
     const options = '/me/documents/processing-options';
     await api('GET', options, null, 401);
-    assert.deepEqual(await api('GET', options, person, 200), { providers: ['manual', 'local'] });
+    const restrictedOptions = await api('GET', options, person, 200);
+    assert.deepEqual(restrictedOptions.providers, ['manual', 'local']);
+    assert.ok(restrictedOptions.providers.includes(restrictedOptions.defaultProvider));
+    assert.ok(Array.isArray(restrictedOptions.models));
+    assert.ok(restrictedOptions.quota.remainingToday >= 0);
 
     const image = await sharp({ create: { width: 32, height: 24, channels: 3, background: '#343b52' } }).png().toBuffer();
     async function upload(query, status) {
@@ -634,7 +644,7 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     }
     await upload('provider=openai&consent=1', 400);
     process.env.OCR_EXTERNAL_APPROVED = 'true';
-    assert.deepEqual(await api('GET', options, person, 200), { providers: ['manual', 'local', 'openai', 'claude'] });
+    assert.deepEqual((await api('GET', options, person, 200)).providers, ['manual', 'local', 'openai', 'claude']);
     await upload('provider=claude', 400);
     await upload('provider=local&endpoint=http%3A%2F%2Follama', 400);
     const document = await upload('provider=claude&consent=1', 201);
