@@ -103,7 +103,7 @@ CREATE FUNCTION public.medical_set_directory_photo(actor uuid, target uuid, kind
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 BEGIN
  PERFORM public.medical_directory_operator(actor);
- IF object_key !~ ('^directory/'||target::text||'/[0-9a-f]{64}[.]jpg) THEN RAISE EXCEPTION 'Invalid directory photo' USING ERRCODE='22023'; END IF;
+ IF object_key !~ ('^directory/'||target::text||'/[0-9a-f]{64}[.]jpg$') THEN RAISE EXCEPTION 'Invalid directory photo' USING ERRCODE='22023'; END IF;
  IF kind='provider' THEN
   UPDATE public."Provider" SET "photoObjectKey"=object_key,"updatedAt"=clock_timestamp() WHERE id=target;
  ELSIF kind='doctor' THEN
