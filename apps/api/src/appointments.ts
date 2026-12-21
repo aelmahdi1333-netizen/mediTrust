@@ -85,7 +85,7 @@ async function lockAppointment(tx:Tx,patientId:string,id:string){
 }
 function appointmentCursor(raw?:string){
  if(!raw)return undefined;
- try{const v=JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));if(!Array.isArray(v)||v.length!==2||typeof v[1]!=='string'||!(/^[0-9a-f-]{36}$/i.test(v[1])))throw Error();const date=new Date(v[0]);if(!Number.isFinite(date.getTime())||date.toISOString()!==v[0])throw Error();return {date,id:v[1] as string};}catch{throw new BadRequestException('Invalid cursor');}
+ try{const v=JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));if(!Array.isArray(v)||v.length!==2||typeof v[1]!=='string'||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v[1])))throw Error();const date=new Date(v[0]);if(!Number.isFinite(date.getTime())||date.toISOString()!==v[0])throw Error();return {date,id:v[1] as string};}catch{throw new BadRequestException('Invalid cursor');}
 }
 @Injectable()
 export class AppointmentService {

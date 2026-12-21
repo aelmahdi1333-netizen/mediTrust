@@ -13,6 +13,7 @@ export async function bookingFixture(t){
  const ownerUrl=process.env.TEST_MIGRATION_DATABASE_URL,runtimeUrl=process.env.TEST_DATABASE_URL;
  assert.ok(ownerUrl&&runtimeUrl);assert.notEqual(ownerUrl,runtimeUrl);
  const owner=new PrismaClient({adapter:new PrismaPg({connectionString:ownerUrl})});
+ const runtime=new PrismaClient({adapter:new PrismaPg({connectionString:runtimeUrl})});
  const keys=await generateKeyPair('RS256'),jwk={...await exportJWK(keys.publicKey),kid:'booking-test',alg:'RS256',use:'sig'};
  const jwks=createServer((_req,res)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({keys:[jwk]}));});
  await new Promise(r=>jwks.listen(0,'127.0.0.1',r));
@@ -35,7 +36,7 @@ export async function bookingFixture(t){
   if(company){await owner.membership.deleteMany({where:{companyId:company.id}});await owner.company.deleteMany({where:{id:company.id}});}
   await owner.patientProfile.deleteMany({where:{id:{in:patientIds}}});
   await owner.supportRequest.deleteMany({where:{userId:{in:users}}});
-  await owner.user.deleteMany({where:{id:{in:users}}});await owner.$disconnect();
+  await owner.user.deleteMany({where:{id:{in:users}}});await owner.$disconnect();await runtime.$disconnect();
   await new Promise(r=>jwks.close(r));await rm(dir,{recursive:true,force:true});
  });
  async function actor(name,role='USER',activated=true){
@@ -60,5 +61,5 @@ export async function bookingFixture(t){
  const startBase=Math.ceil((Date.now()+4*86400000)/60000)*60000;
  function slotBody(minutes=0,duration=30){return {doctorUserId:doctor.id,providerId:provider.id,startsAt:new Date(startBase+minutes*60000).toISOString(),endsAt:new Date(startBase+(minutes+duration)*60000).toISOString()};}
  async function slot(minutes=0,duration=30){return (await api('POST','/operations/directory/slots',operator,201,slotBody(minutes,duration))).id;}
- return {owner,operator,alice,bob,doctor,guest,dependent,otherDependent,provider,doctorProfile,company,tag,api,request,slot,slotBody};
+ return {owner,runtime,operator,alice,bob,doctor,guest,dependent,otherDependent,provider,doctorProfile,company,tag,api,request,slot,slotBody};
 }

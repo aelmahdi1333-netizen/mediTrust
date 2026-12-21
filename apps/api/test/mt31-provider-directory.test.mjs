@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { generateKeyPair,exportJWK,SignJWT } from 'jose';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../../dist/generated/prisma/client.js';
+import sharp from 'sharp';
 import { createApp } from '../../../dist/http.js';
 
 test('MT31: signed directory reads, operator writes, membership and provider isolation, duplicate conflict', async t=>{
@@ -67,6 +68,11 @@ test('MT31: signed directory reads, operator writes, membership and provider iso
  const doctorDetail=(await api('GET','/me/doctors/'+doctor.u.id,patient.token,200)).doctor;
  assert.deepEqual(doctorDetail.providers,[{id:providerId,name:pData.name}]);assert.equal(doctorDetail.photoPath,null);
  const photo=await fetch(base+'/me/doctors/'+doctor.u.id+'/photo',{headers:{Authorization:'Bearer '+patient.token}});assert.equal(photo.status,404);
+ const tiny=await sharp({create:{width:2,height:2,channels:3,background:'#fff'}}).png().toBuffer();
+ const upload=await fetch(base+'/operations/directory/doctors/'+doctorProfileId+'/photo',{method:'POST',headers:{Authorization:'Bearer '+op.token,'Content-Type':'image/png'},body:tiny});
+ assert.equal(upload.status,201);
+ const image=await fetch(base+'/me/doctors/'+doctor.u.id+'/photo',{headers:{Authorization:'Bearer '+patient.token}});assert.equal(image.status,200);assert.equal(image.headers.get('content-type'),'image/jpeg');assert.equal(Buffer.from(await image.arrayBuffer()).subarray(0,3).toString('hex'),'ffd8ff');
+ assert.equal((await fetch(base+'/me/doctors/'+doctor.u.id+'/photo')).status,401);
  await owner.membership.update({where:{id:member.id},data:{endedAt:new Date()}});
  await api('GET','/me/doctors/'+doctor.u.id,patient.token,404);
  await owner.company.update({where:{id:company.id},data:{status:'PENDING'}});
