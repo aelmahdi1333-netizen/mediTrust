@@ -10,7 +10,7 @@ test('MT-14: submitting a CALL_CENTER review is rejected when the company has ze
       findMany: async () => [],
     },
   };
-  const accounts = { current: async () => ({ id: 'u-1', email: 'p@test.com', displayName: 'Patient' }) };
+  const accounts = { current: async () => ({ id: 'u-1', email: 'p@test.com', displayName: 'Patient', activatedAt: new Date() }) };
   const ctrl = new V2FeaturesController(db, accounts, {});
 
   await assert.rejects(

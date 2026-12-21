@@ -175,6 +175,10 @@ export class PortalController {
           data: { companyId: matched.company.id, userId: user.id, role },
           select: { id: true },
         });
+        await tx.user.update({
+          where: { id: user.id },
+          data: { activatedAt: user.activatedAt ?? new Date() },
+        });
         if (matched.kind === 'invitation') {
           await tx.invitation.update({ where: { id: matched.invitation.id }, data: { consumedAt: new Date() } });
           await tx.auditEvent.create({ data: { actorId: user.id, companyId: matched.company.id, resourceId: matched.invitation.id, action: 'invitation.accepted' } });
@@ -252,6 +256,10 @@ export class PortalController {
       const membership = await tx.membership.create({
         data: { companyId: matched.company.id, userId: user.id, role },
         select: { id: true, companyId: true, role: true, joinedAt: true },
+      });
+      await tx.user.update({
+        where: { id: user.id },
+        data: { activatedAt: user.activatedAt ?? new Date() },
       });
       if (matched.kind === 'invitation') {
         await tx.invitation.update({ where: { id: matched.invitation.id }, data: { consumedAt: new Date() } });

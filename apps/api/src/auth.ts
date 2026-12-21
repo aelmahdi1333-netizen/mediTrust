@@ -90,6 +90,16 @@ export function requireMfa(identity: Identity, recent = false) {
   }
 }
 
+export function requireActivated(user: Pick<User, 'activatedAt'>) {
+  if (!user.activatedAt) {
+    throw new ForbiddenException({
+      statusCode: 403,
+      error: 'ACCOUNT_NOT_ACTIVATED',
+      message: 'حسابك بانتظار التفعيل. لا يمكن رفع المستندات أو تعديل السجل الطبي قبل تفعيل الحساب.',
+    });
+  }
+}
+
 @Injectable()
 export class Accounts {
   constructor(private readonly db: Db) {}

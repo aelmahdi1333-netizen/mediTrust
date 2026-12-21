@@ -2850,7 +2850,7 @@ function ReprocessDocumentPanel({
   );
 }
 
-function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false }) {
+function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, activated = true }) {
   const [available, setAvailable] = useState([]);
   const [defaultProvider, setDefaultProvider] = useState("manual");
   const [quota, setQuota] = useState(null);
@@ -2886,10 +2886,15 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false }
     return () => { active = false; };
   }, [attempt]);
 
-  const canUpload = available.includes(provider) && (!external || consent) && (quota ? quota.remainingToday > 0 : true);
+  const canUpload = activated && available.includes(provider) && (!external || consent) && (quota ? quota.remainingToday > 0 : true);
   return (
     <section className="panel">
       <h2>رفع مستند</h2>
+      {!activated && (
+        <p className="notice" role="status">
+          حسابك بانتظار التفعيل. لا يمكن رفع المستندات أو تعديل السجل الطبي قبل تفعيل الحساب.
+        </p>
+      )}
       {quota && <small>المتبقي اليوم: {number.format(quota.remainingToday)} من {number.format(quota.dailyLimit)} ملفات</small>}
       <form className="form" onSubmit={(event) => {
         event.preventDefault();
@@ -3694,8 +3699,13 @@ function Portal() {
                     <p>تعديل بند منشور في بطاقة الطوارئ بيوقف الرابط الحالي لحد ما تنشر الملخص من جديد.</p>
                     <button type="button" className="ghost" onClick={() => setEditingEntry(null)}>إلغاء التعديل</button>
                   </>}
+                  {user.activatedAt === null && (
+                    <p className="notice" role="status">
+                      حسابك بانتظار التفعيل. لا يمكن رفع المستندات أو تعديل السجل الطبي قبل تفعيل الحساب.
+                    </p>
+                  )}
                   <EntryForm key={editingEntry?.id ?? "new"} initial={editingEntry ?? {}} onlyKind={editingEntry?.kind}
-                    disabled={saving} caption={editingEntry ? "حفظ التعديل" : "حفظ في السجل"}
+                    disabled={saving || user.activatedAt === null} caption={editingEntry ? "حفظ التعديل" : "حفظ في السجل"}
                     onSave={(row) => run(async () => {
                       if (editingEntry) {
                         await api(`/me/medical-entries/${editingEntry.id}/edit`, { body: { ...row, version: editingEntry.version } });
@@ -3876,6 +3886,7 @@ function Portal() {
                     run={run}
                     saving={saving}
                     canChooseModel={canManageModels}
+                    activated={user.activatedAt !== null}
                     onOptionsLoaded={setDocProcessingMeta}
                   />
                   <SharedDocumentsPanel

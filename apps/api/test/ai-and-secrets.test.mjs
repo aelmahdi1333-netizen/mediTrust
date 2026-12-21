@@ -339,7 +339,7 @@ test('V2FeaturesController issues permanent reusable Clinic QR codes and only ch
     },
   };
   const fakeAccounts = {
-    current: async (id) => ({ id: id.subject, email: id.email, displayName: id.name }),
+    current: async (id) => ({ id: id.subject, email: id.email, displayName: id.name, activatedAt: new Date() }),
   };
   const fakePatients = {
     scoped: async (_userId, fn) => fn(tx, 'patient-1'),

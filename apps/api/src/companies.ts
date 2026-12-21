@@ -361,6 +361,10 @@ export class Companies {
         const membership = await tx.membership.create({
           data: { companyId: invitation.companyId, userId: user.id, role: invitation.role }, select: membershipSummary,
         });
+        await tx.user.update({
+          where: { id: user.id },
+          data: { activatedAt: user.activatedAt ?? now },
+        });
         await tx.invitation.update({ where: { id: invitation.id }, data: { consumedAt: now } });
         await audit(tx, user.id, invitation.companyId, membership.id, 'invitation.accepted');
         return membership;

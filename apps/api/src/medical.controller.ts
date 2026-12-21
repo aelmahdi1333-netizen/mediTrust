@@ -7,7 +7,7 @@ import {
   ArrayMaxSize, ArrayMinSize, ArrayUnique, Equals, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsObject,
   IsOptional, IsString, IsUUID, Matches, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
-import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
+import { Accounts, CurrentIdentity, OidcGuard, requireActivated, requireMfa, type Identity } from './auth.js';
 import { Db } from './db.js';
 import { Emergency } from './emergency.js';
 import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from './ocr-policy.js';
@@ -160,27 +160,37 @@ export class MedicalController {
 
   @Post('tasks')
   async addTask(@CurrentIdentity() identity: Identity, @Body() dto: TaskDto) {
-    return this.patients.addTask((await this.accounts.current(identity)).id, dto);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.addTask(user.id, dto);
   }
 
   @Post('tasks/:id/state')
   async setTask(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TaskStateDto) {
-    return this.patients.setTask((await this.accounts.current(identity)).id, id, dto.completed);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.setTask(user.id, id, dto.completed);
   }
 
   @Post('medical-entries')
   async add(@CurrentIdentity() identity: Identity, @Body() dto: EntryDto) {
-    return this.patients.add((await this.accounts.current(identity)).id, dto);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.add(user.id, dto);
   }
 
   @Post('medical-entries/:id/edit')
   async edit(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EditEntryDto) {
-    return this.patients.edit((await this.accounts.current(identity)).id, id, dto.version, dto);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.edit(user.id, id, dto.version, dto);
   }
 
   @Post('medical-entries/:id/archive')
   async archive(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ArchiveEntryDto) {
-    return this.patients.archive((await this.accounts.current(identity)).id, id, dto.version, dto.archived);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.archive(user.id, id, dto.version, dto.archived);
   }
 
   @Get('documents')
@@ -295,8 +305,9 @@ export class MedicalController {
   @Post('documents')
   async upload(@CurrentIdentity() identity: Identity, @Headers('content-type') type: unknown,
     @Query() query: DocumentUploadQuery, @Body() body: unknown) {
-    if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
     const user = await this.accounts.current(identity);
+    requireActivated(user);
+    if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
     const plan = await resolveEffectivePlan(this.db, user.id);
     const { start, end } = currentMonthWindow();
     const docsUsed = await this.patients.scoped(user.id, (tx, patientId) =>
@@ -316,7 +327,9 @@ export class MedicalController {
 
   @Post('documents/:id/delete')
   async deleteDocument(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
-    return this.patients.deleteDocument((await this.accounts.current(identity)).id, id);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.deleteDocument(user.id, id);
   }
 
   @Post('documents/:id/reprocess')
@@ -326,6 +339,7 @@ export class MedicalController {
     @Body() dto: ReprocessDocumentDto,
   ) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     const models = await this.enabledServerModels();
     const selection = selectOcrProvider(
       dto.provider,
@@ -341,8 +355,10 @@ export class MedicalController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ConfirmDocumentTypeDto,
   ) {
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
     return this.patients.confirmDocumentType(
-      (await this.accounts.current(identity)).id,
+      user.id,
       id,
       dto.version,
       dto.detectedType,
@@ -352,7 +368,9 @@ export class MedicalController {
 
   @Post('documents/:id/share')
   async shareDocument(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ShareDocumentDto) {
-    return this.patients.shareDocument((await this.accounts.current(identity)).id, id, dto.recipientUserId, dto.note);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.shareDocument(user.id, id, dto.recipientUserId, dto.note);
   }
 
   @Get('users/search')
@@ -373,22 +391,30 @@ export class MedicalController {
 
   @Post('shared-documents/:id/accept')
   async acceptShared(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
-    return this.patients.acceptSharedDocument((await this.accounts.current(identity)).id, id);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.acceptSharedDocument(user.id, id);
   }
 
   @Post('shared-documents/:id/delete')
   async deleteShared(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
-    return this.patients.deleteSharedDocument((await this.accounts.current(identity)).id, id);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.deleteSharedDocument(user.id, id);
   }
 
   @Post('extractions/:id/approve')
   async approve(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ApprovalDto) {
-    return this.patients.review((await this.accounts.current(identity)).id, id, dto.version, dto.rows, dto.detectedType);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.review(user.id, id, dto.version, dto.rows, dto.detectedType);
   }
 
   @Post('extractions/:id/reject')
   async reject(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: VersionDto) {
-    return this.patients.review((await this.accounts.current(identity)).id, id, dto.version, null);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.review(user.id, id, dto.version, null);
   }
 
   @Get('emergency')
@@ -404,8 +430,10 @@ export class MedicalController {
   @Post('emergency')
   async publish(@CurrentIdentity() identity: Identity, @Body() dto: PublishDto) {
     requireMfa(identity, true);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
     return this.emergency.publish(
-      (await this.accounts.current(identity)).id,
+      user.id,
       dto.ids ?? [],
       dto.name,
       dto.rotate ?? false,
@@ -416,7 +444,9 @@ export class MedicalController {
 
   @Post('emergency/revoke')
   async revoke(@CurrentIdentity() identity: Identity) {
-    return this.emergency.revoke((await this.accounts.current(identity)).id);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.emergency.revoke(user.id);
   }
 }
 

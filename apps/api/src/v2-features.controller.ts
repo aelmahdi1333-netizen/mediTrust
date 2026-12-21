@@ -7,7 +7,7 @@ import { Transform } from 'class-transformer';
 import {
   IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
-import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
+import { Accounts, CurrentIdentity, OidcGuard, requireActivated, requireMfa, type Identity } from './auth.js';
 import { InvitationsMail } from './companies.js';
 import { Db, required } from './db.js';
 import { ReminderDispatcher } from './reminders.js';
@@ -301,6 +301,7 @@ export class V2FeaturesController {
     @Body() dto?: CreateClinicQrDto,
   ) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     const rotate = dto?.rotate === true;
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const now = new Date();
@@ -362,6 +363,7 @@ export class V2FeaturesController {
   @Post('me/clinic-qr/revoke')
   async revokeClinicQr(@CurrentIdentity() identity: Identity) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const now = new Date();
       await tx.clinicAccessPass.updateMany({
@@ -466,6 +468,7 @@ export class V2FeaturesController {
   @Post('me/medication-reminders')
   async createMedicationReminders(@CurrentIdentity() identity: Identity, @Body() dto: MedicationReminderDto) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     const start = new Date(dto.startAt);
     if (Number.isNaN(start.getTime())) {
       throw new BadRequestException('Invalid reminder start time');
@@ -678,6 +681,7 @@ export class V2FeaturesController {
   @Post('me/review-requests')
   async createReviewRequest(@CurrentIdentity() identity: Identity, @Body() dto: CreateReviewRequestDto) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     const target: ReviewTarget = dto.target ?? 'CALL_CENTER';
 
     let companyId: string | null = null;
@@ -1201,6 +1205,7 @@ export class V2FeaturesController {
   @Post('me/dependents')
   async createDependent(@CurrentIdentity() identity: Identity, @Body() dto: DependentDto) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const count = await tx.familyDependent.count({ where: { patientId } });
       if (count >= 15) throw new BadRequestException('Maximum of 15 family dependents reached');
@@ -1229,6 +1234,7 @@ export class V2FeaturesController {
     @Body() dto: DependentDto,
   ) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const existing = await tx.familyDependent.findFirst({ where: { id, patientId } });
       if (!existing) throw new NotFoundException();
@@ -1252,6 +1258,7 @@ export class V2FeaturesController {
   @Post('me/dependents/:id/delete')
   async deleteDependent(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const deleted = await tx.familyDependent.deleteMany({ where: { id, patientId } });
       if (!deleted.count) throw new NotFoundException();
@@ -1266,6 +1273,7 @@ export class V2FeaturesController {
     @Body() dto: DependentEmergencyDto,
   ) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const existing = await tx.familyDependent.findFirst({ where: { id, patientId } });
       if (!existing) throw new NotFoundException();
