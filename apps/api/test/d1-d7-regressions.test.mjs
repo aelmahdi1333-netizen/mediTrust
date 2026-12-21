@@ -78,7 +78,7 @@ test('D2: Companies.register creates pending request and maps P2002 to Arabic 40
   await assert.rejects(() => svc.register({ id: 'u1' }, 'TestCo'), /يوجد طلب تسجيل شركة مطابق بالفعل/);
 });
 
-test('D3: Accounts.current allows admin-created unverified password user and rejects unknown unverified user in Arabic', async () => {
+test('D3: pending account ownership requires a verified email', async () => {
   const knownDb = {
     user: {
       findUnique: async ({ where }) =>
@@ -96,7 +96,7 @@ test('D3: Accounts.current allows admin-created unverified password user and rej
       }),
   };
   const accounts = new Accounts(knownDb);
-  const claimed = await accounts.current({
+  const claimIdentity = {
     subject: 'kc-sub-1',
     email: 'test.ind01@example.com',
     emailVerified: false,
@@ -104,7 +104,9 @@ test('D3: Accounts.current allows admin-created unverified password user and rej
     mfa: false,
     authTime: undefined,
     issuedAt: Math.floor(Date.now() / 1000),
-  });
+  };
+  await assert.rejects(() => accounts.current(claimIdentity), { status: 401 });
+  const claimed = await accounts.current({ ...claimIdentity, emailVerified: true });
   assert.equal(claimed.id, 'u-1');
 });
 

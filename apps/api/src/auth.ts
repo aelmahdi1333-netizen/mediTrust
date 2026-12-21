@@ -98,6 +98,8 @@ export class Accounts {
     if (!user) {
       const pending = await this.db.user.findUnique({ where: { email: identity.email } });
       if (pending && pending.subject.startsWith('pending:')) {
+        // Pending accounts can already own medical records: prove control of the email before claiming.
+        if (identity.emailVerified !== true) throw new UnauthorizedException('Verified email required');
         user = await this.db.$transaction(async (tx) => {
           const claimed = await tx.user.updateMany({
             where: { id: pending.id, subject: pending.subject, email: identity.email },
