@@ -252,7 +252,9 @@ export class MedicalController {
 
   @Post('ai-config')
   async saveAiConfig(@CurrentIdentity() identity: Identity, @Body() dto: UserAiConfigDto) {
-    return this.patients.saveAiConfig((await this.accounts.current(identity)).id, dto);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    return this.patients.saveAiConfig(user.id, dto);
   }
 
   @Get('ai-questions')
@@ -293,6 +295,7 @@ export class MedicalController {
   @Post('ai-questions')
   async askAi(@CurrentIdentity() identity: Identity, @Body() dto: AiQuestionDto) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     const plan = await resolveEffectivePlan(this.db, user.id);
     const { start, end } = currentMonthWindow();
     const aiUsed = await this.patients.scoped(user.id, (tx, patientId) =>

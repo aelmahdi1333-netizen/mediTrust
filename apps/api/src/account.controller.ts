@@ -60,7 +60,7 @@ function serializeAccount(row: Prisma.UserGetPayload<{ select: typeof accountSel
     disabledAt: row.disabledAt,
     createdAt: row.createdAt,
     pending: row.subject.startsWith('pending:'),
-    isGuest: !row.disabledAt && row.platformRole === 'USER' && !row.activatedAt && row.memberships.length === 0,
+    isGuest: !row.disabledAt && !row.activatedAt,
     memberships: row.memberships.map((m) => ({
       id: m.id, role: m.role, companyId: m.companyId, companyName: m.company.name,
     })),
@@ -369,6 +369,7 @@ export class AccountController {
       });
       if (input.platformRole === 'OPERATOR') {
         await tx.$queryRaw`SELECT public.medical_set_platform_role(${actor.id}::uuid, ${user.id}::uuid, 'OPERATOR'::public."PlatformRole")`;
+        await tx.user.updateMany({where:{id:user.id,activatedAt:null},data:{activatedAt:new Date()}});
       }
       await tx.patientProfile.create({ data: { userId: user.id } });
       await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: user.id, action: 'platform.account.created' } });
@@ -519,6 +520,7 @@ export class AccountController {
     if (id === actor.id) throw new ConflictException('Cannot change your own platform role');
     return this.db.$transaction(async (tx) => {
       const [result] = await tx.$queryRaw<{ changed: boolean }[]>`SELECT public.medical_set_platform_role(${actor.id}::uuid, ${id}::uuid, ${input.platformRole}::public."PlatformRole") AS changed`;
+      if (input.platformRole === 'OPERATOR') await tx.user.updateMany({where:{id,activatedAt:null},data:{activatedAt:new Date()}});
       const account = await tx.user.findUnique({ where: { id }, select: accountSelect });
       if (!account) throw new NotFoundException();
       if (result?.changed) {
@@ -663,6 +665,7 @@ export class AccountController {
 
         if (delivery === 'direct') {
           const adminUser = await this.ensureUserByEmail(tx, input.adminEmail);
+          await tx.user.updateMany({where:{id:adminUser.id,activatedAt:null},data:{activatedAt:now}});
           const membership = await tx.membership.create({
             data: { companyId: company.id, userId: adminUser.id, role: 'ADMIN' },
             select: { id: true, role: true },
@@ -766,6 +769,7 @@ export class AccountController {
             data: { companyId, userId: user.id, role: input.role },
             select: { id: true, role: true, joinedAt: true, endedAt: true, user: { select: { id: true, email: true, displayName: true } } },
           });
+          await tx.user.updateMany({where:{id:user.id,activatedAt:null},data:{activatedAt:new Date()}});
           await tx.auditEvent.create({ data: { actorId: actor.id, companyId, resourceId: membership.id, action: 'membership.created' } });
           return { membership, invitation: null as null | { id: string; email: string; token: string; role: MembershipRole; expiresAt: Date } };
         } catch (error) {

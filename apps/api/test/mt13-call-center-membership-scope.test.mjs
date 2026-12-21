@@ -7,7 +7,7 @@ test('MT-13: platform operator with no call-center membership is forbidden from 
   const db = {
     membership: { findMany: async () => [] },
   };
-  const accounts = { current: async () => ({ id: 'op-1', platformRole: 'OPERATOR' }) };
+  const accounts = { current: async () => ({ id: 'op-1', platformRole: 'OPERATOR', activatedAt: new Date() }) };
   const ctrl = new V2FeaturesController(db, accounts);
 
   await assert.rejects(() => ctrl.callCenterWorkspace({ sub: 'op' }), (e) => e instanceof ForbiddenException);
@@ -33,7 +33,7 @@ test('MT-13: call-center agent of company A cannot touch company B review', asyn
         },
       }),
   };
-  const accounts = { current: async () => ({ id: 'agent-A', platformRole: 'USER' }) };
+  const accounts = { current: async () => ({ id: 'agent-A', platformRole: 'USER', activatedAt: new Date() }) };
   const ctrl = new V2FeaturesController(db, accounts);
 
   await assert.rejects(

@@ -513,6 +513,7 @@ export class V2FeaturesController {
   @Post('me/notifications/:id/read')
   async markNotificationRead(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     await this.db.notification.updateMany({
       where: { id, userId: user.id, readAt: null },
       data: { readAt: new Date() },
@@ -523,6 +524,7 @@ export class V2FeaturesController {
   @Post('me/notifications/read-all')
   async markAllNotificationsRead(@CurrentIdentity() identity: Identity) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     await this.db.notification.updateMany({
       where: { userId: user.id, readAt: null },
       data: { readAt: new Date() },
@@ -539,6 +541,7 @@ export class V2FeaturesController {
   @Post('me/push/subscribe')
   async pushSubscribe(@CurrentIdentity() identity: Identity, @Body() dto: PushSubscriptionDto) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     let parsed: URL;
     try {
       parsed = new URL(dto.endpoint);
@@ -560,6 +563,7 @@ export class V2FeaturesController {
   @Post('me/push/unsubscribe')
   async pushUnsubscribe(@CurrentIdentity() identity: Identity, @Body() dto: PushUnsubscribeDto) {
     const user = await this.accounts.current(identity);
+    requireActivated(user);
     await this.db.pushSubscription.deleteMany({ where: { userId: user.id, endpoint: dto.endpoint } });
     return { unsubscribed: true };
   }
@@ -976,6 +980,7 @@ export class V2FeaturesController {
     @Body() dto: CallCenterReviewDecisionDto,
   ) {
     const actor = await this.accounts.current(identity);
+    requireActivated(actor);
     const scope = await this.resolveCallCenterScope(actor.id);
 
     const result = await this.db.$transaction(async (tx) => {
@@ -1117,6 +1122,7 @@ export class V2FeaturesController {
     @Body() dto: DoctorReviewResponseDto,
   ) {
     const doctor = await this.accounts.current(identity);
+    requireActivated(doctor);
     const companyIds = await this.resolveDoctorCompanyIds(doctor.id);
     return this.db.$transaction(async (tx) => {
       const existing = await tx.prescriptionReviewRequest.findFirst({

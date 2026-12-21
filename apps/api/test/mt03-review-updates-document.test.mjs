@@ -88,7 +88,7 @@ function makeController(initialDocStatus = 'REVIEW') {
     $transaction: async (fn) => fn(tx),
   };
   const accounts = {
-    current: async () => ({ id: 'agent-1', platformRole: 'USER' }),
+    current: async () => ({ id: 'agent-1', platformRole: 'USER', activatedAt: new Date() }),
   };
 
   const controller = new V2FeaturesController(db, accounts);

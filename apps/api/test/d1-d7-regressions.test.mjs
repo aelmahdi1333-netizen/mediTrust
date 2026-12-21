@@ -28,6 +28,7 @@ test('D1: createCompany creates company + admin membership in one transaction an
     },
     user: {
       findUnique: async () => ({ id: 'u-admin', email: 'newadmin@example.com' }),
+      updateMany: async () => ({count:1}),
     },
     patientProfile: { createMany: async () => ({ count: 1 }) },
     membership: {

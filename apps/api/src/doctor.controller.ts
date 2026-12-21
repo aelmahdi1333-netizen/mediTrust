@@ -7,7 +7,7 @@ import { Transform } from 'class-transformer';
 import {
   Equals, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength,
 } from 'class-validator';
-import { Accounts, CurrentIdentity, OidcGuard, type Identity } from './auth.js';
+import { Accounts, CurrentIdentity, OidcGuard, requireActivated, type Identity } from './auth.js';
 import { Db } from './db.js';
 import type { DocumentKind, EntryKind } from './generated/prisma/client.js';
 import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from './ocr-policy.js';
@@ -150,6 +150,7 @@ export class DoctorController {
   ) {
     if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
     const { doctor, hospital } = await this.doctorContext(identity, query.companyId);
+    requireActivated(doctor);
     const { providers } = await this.enabledServerProviders();
     const selection = selectOcrProvider(query.provider, query.consent, providers);
     const { bytes: normalized, mimeType, ext } = await safeDocument(body, type.split(';', 1)[0]);
@@ -267,6 +268,7 @@ export class DoctorController {
     @Body() dto: DoctorEntryDto,
   ) {
     const { doctor, hospital } = await this.doctorContext(identity, dto.companyId);
+    requireActivated(doctor);
     const patient = await this.db.user.findUnique({
       where: { id: patientUserId },
       select: { id: true, disabledAt: true, displayName: true, email: true, patientProfile: { select: { id: true } } },

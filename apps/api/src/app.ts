@@ -293,12 +293,7 @@ export class PortalController {
         take: 20,
       }),
     ]);
-    const isGuest =
-      user.platformRole !== 'OPERATOR' &&
-      !user.activatedAt &&
-      !membership &&
-      doctorMemberships.length === 0 &&
-      callCenterMemberships.length === 0;
+    const isGuest = !user.activatedAt;
     return {
       id: user.id,
       email: user.email,
