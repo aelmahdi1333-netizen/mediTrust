@@ -18,6 +18,7 @@ const imageSignatures = {
   png: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
 };
 const pdfSignature = Buffer.from('%PDF-');
+const directoryKeyPattern = /^directory\/[a-f0-9-]{36}\/[a-f0-9]{64}\.jpg$/;
 const keyPattern = /^[a-f0-9-]{36}\/(?:PRESCRIPTION|LAB_REPORT)\/[a-f0-9]{64}\.(?:jpg|pdf)$/;
 
 export function sha256(input: string | Buffer): string {
@@ -76,7 +77,7 @@ export class PrivateImages {
   }
 
   async save(key: string, bytes: Buffer) {
-    if (!keyPattern.test(key)) throw new Error('Invalid storage key');
+    if (!keyPattern.test(key) && !directoryKeyPattern.test(key)) throw new Error('Invalid storage key');
     if (this.client) {
       try {
         await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: bytes,
@@ -101,7 +102,7 @@ export class PrivateImages {
   }
 
   async read(key: string, digest: string) {
-    if (!keyPattern.test(key)) throw new Error('Invalid storage key');
+    if (!keyPattern.test(key) && !directoryKeyPattern.test(key)) throw new Error('Invalid storage key');
     const signal = AbortSignal.timeout(15_000);
     let stream: Readable;
     if (this.client) {
@@ -118,7 +119,7 @@ export class PrivateImages {
   }
 
   async remove(key: string) {
-    if (!keyPattern.test(key)) return;
+    if (!keyPattern.test(key) && !directoryKeyPattern.test(key)) return;
     if (this.client) {
       await this.client.send(
         new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),

@@ -106,6 +106,9 @@ test('MT-24: executeDeletionPurge deletes patient records, keeps audit trail, an
   const emails = [];
   const tx = {
     $queryRaw: async () => [],
+    patientProfile: { findUnique: async ({where}) => { assert.equal(where.userId,'u-3');return {id:'pat-3'}; } },
+    availabilitySlot: { updateMany: async ({where,data}) => { assert.equal(where.appointments.some.patientId,'pat-3');assert.equal(data.status,'OPEN');deleted.push('releaseSlots');return {count:1}; } },
+    appointment: { deleteMany: async ({where}) => {assert.equal(where.patientId,'pat-3');deleted.push('appointments');return {count:1};} },
     supportRequest: {
       findUnique: async () => ({
         id: 'req-del-3', kind: 'DELETION', userId: 'u-3',
@@ -138,6 +141,9 @@ test('MT-24: executeDeletionPurge deletes patient records, keeps audit trail, an
   assert.equal(res.purged.documents, 3);
   assert.equal(res.purged.entries, 4);
   assert.ok(deleted.includes('emergency') && deleted.includes('documents') && deleted.includes('entries') && deleted.includes('push') && deleted.includes('notifications'));
+  assert.ok(deleted.indexOf('releaseSlots') < deleted.indexOf('appointments'));
+  assert.ok(deleted.indexOf('appointments') < deleted.indexOf('dependents'));
+  assert.ok(deleted.indexOf('documents') < deleted.indexOf('dependents'));
   assert.equal(audits[0]?.action, 'account.deletion.purged');
   assert.equal(emails.length, 1);
   assert.equal(emails[0].to, 'patient3@example.com');

@@ -69,6 +69,34 @@ const emergencySelection = object({ ids: { ...rows(uuid), minItems: 1, maxItems:
   consent: { type: 'boolean', enum: [true] }, rotate: { type: 'boolean' } });
 emergencySelection.required = ['ids', 'consent'];
 
+const nullableString = { ...string, nullable: true };
+const nullableUuid = { ...uuid, nullable: true };
+const providerType = { ...string, enum: ['HOSPITAL','CLINIC','LAB','RADIOLOGY'] };
+const directoryProvider = object({ id:uuid, companyId:uuid, name:string, type:providerType, area:string, addressLine:string, city:string, phone:nullableString, emergencyPhone:nullableString, open24Hours:{type:'boolean'}, photoPath:nullableString, specialtyIds:rows(uuid) });
+const directorySpecialty = object({ id:uuid,nameAr:string,nameEn:string,doctorCount:count });
+const directoryDoctor = object({ doctorUserId:uuid,name:string,title:nullableString,specialtyId:nullableUuid,specialtyNameAr:nullableString,specialtyNameEn:nullableString,providerId:uuid,providerName:string,photoPath:nullableString,nextAvailableAt:nullableDate });
+const directoryDoctorDetail = object({...directoryDoctor.properties,bioAr:nullableString,bioEn:nullableString,languages:rows(string),providers:rows(object({id:uuid,name:string}))});
+const page = (item:object)=>object({items:rows(item),nextCursor:nullableString});
+const queryParam=(name:string,schema:object)=>({name,in:'query',required:false,schema});
+const listParams=[queryParam('limit',{type:'integer',minimum:1,maximum:50,default:20}),queryParam('cursor',string)];
+const imageResponse=(id:string)=>({summary:'Read directory image',parameters:[pathId(id)],responses:{200:{description:'Image',content:{'image/jpeg':{schema:{type:'string',format:'binary'}},'image/png':{schema:{type:'string',format:'binary'}}}},...errors}});
+
+const appointmentStatus={...string,enum:['CONFIRMED','CANCELLED_BY_PATIENT','CANCELLED_BY_PROVIDER','COMPLETED','NO_SHOW']};
+const bookedAppointment=object({id:uuid,status:appointmentStatus,scheduledFor:date,durationMinutes:{type:'integer',minimum:1},reason:nullableString,patientId:uuid,dependentId:nullableUuid,dependentName:nullableString,doctorUserId:uuid,doctorName:string,specialtyNameAr:nullableString,providerId:uuid,providerName:string,providerArea:string,createdAt:date,cancelledAt:nullableDate,cancelReason:nullableString});
+const appointmentResult=object({appointment:bookedAppointment});
+const bookingInput=object({doctorUserId:uuid,providerId:uuid,slotId:uuid,dependentId:nullableUuid,reason:{...nullableString,maxLength:280}});
+bookingInput.required=['doctorUserId','providerId','slotId'];
+const cancelInput=object({reason:{...nullableString,maxLength:280}});cancelInput.required=[];
+const bookingSlot=object({slotId:uuid,providerId:uuid,startsAt:date,endsAt:date});
+const availabilityDay=object({date:{...string,format:'date'},slots:rows(bookingSlot)});
+const homepage=object({nextAppointment:{...bookedAppointment,nullable:true},counts:object({documentsReadyForReview:count,unreadNotifications:count,upcomingAppointments:count}),providers:rows(directoryProvider),specialties:rows(directorySpecialty)});
+const savedDirectory=object({id:uuid});
+const providerInput=object({companyId:uuid,name:string,type:providerType,area:string,addressLine:string,city:string,phone:nullableString,emergencyPhone:nullableString,open24Hours:{type:'boolean'},active:{type:'boolean'},specialtyIds:rows(uuid)});providerInput.required=providerInput.required.filter(x=>x!=='phone'&&x!=='emergencyPhone');
+const specialtyInput=object({code:string,nameAr:string,nameEn:string,sortOrder:{type:'integer'},active:{type:'boolean'}});
+const doctorInput=object({userId:uuid,specialtyId:nullableUuid,title:nullableString,bioAr:nullableString,bioEn:nullableString,languages:rows(string),active:{type:'boolean'}});doctorInput.required=['userId','languages','active'];
+const slotInput=object({doctorUserId:uuid,providerId:uuid,startsAt:date,endsAt:date});
+const uploadPhoto={...operation('Upload directory image',savedDirectory,{params:['id'],created:true}),requestBody:{required:true,content:{'image/jpeg':{schema:{type:'string',format:'binary'}},'image/png':{schema:{type:'string',format:'binary'}}}}};
+
 export const openApi = {
   openapi: '3.0.3',
   info: { title: 'Medical Insurance Portal API', version: '2.0.0' },
@@ -84,6 +112,28 @@ export const openApi = {
     },
   },
   paths: {
+    '/me/doctors/{doctorUserId}/availability': {get:{...operation('List open slots by day',object({days:rows(availabilityDay)})),parameters:[pathId('doctorUserId'),{...queryParam('from',{...string,format:'date'}),required:true},{...queryParam('to',{...string,format:'date'}),required:true}]}},
+    '/me/appointments': {get:{...operation('List appointments',page(bookedAppointment)),parameters:[...listParams,queryParam('status',{...string,enum:['upcoming','past','cancelled']}),queryParam('dependentId',uuid)]},
+      post:{...operation('Confirm a clinic appointment (409 SLOT_FACILITY_MISMATCH for a different slot provider)',appointmentResult,{body:bookingInput,created:true}),parameters:[{name:'Idempotency-Key',in:'header',required:true,schema:{...string,minLength:8,maxLength:128}}]}},
+    '/me/appointments/{id}/cancel': {post:operation('Cancel appointment',appointmentResult,{body:cancelInput,params:['id']})},
+    '/me/appointments/{id}/reschedule': {post:operation('Reschedule appointment',appointmentResult,{body:object({slotId:uuid}),params:['id']})},
+    '/me/home': {get:operation('Patient booking home summary',homepage)},
+    '/operations/directory/providers': {post:operation('Operator creates provider',savedDirectory,{body:providerInput,created:true})},
+    '/operations/directory/providers/{id}': {post:operation('Operator edits provider',savedDirectory,{body:providerInput,params:['id'],created:true})},
+    '/operations/directory/providers/{id}/photo': {post:uploadPhoto},
+    '/operations/directory/specialties': {post:operation('Operator creates specialty',savedDirectory,{body:specialtyInput,created:true})},
+    '/operations/directory/specialties/{id}': {post:operation('Operator edits specialty',savedDirectory,{body:specialtyInput,params:['id'],created:true})},
+    '/operations/directory/doctors': {post:operation('Operator creates doctor profile',savedDirectory,{body:doctorInput,created:true})},
+    '/operations/directory/doctors/{id}': {post:operation('Operator edits doctor profile',savedDirectory,{body:doctorInput,params:['id'],created:true})},
+    '/operations/directory/doctors/{id}/photo': {post:uploadPhoto},
+    '/operations/directory/slots': {post:operation('Provider administrator or operator creates slot',savedDirectory,{body:slotInput,created:true})},
+    '/me/providers': {get:{...operation('List active providers',page(directoryProvider)),parameters:[...listParams,queryParam('q',string),queryParam('area',string),queryParam('type',providerType),queryParam('specialtyId',uuid)]}},
+    '/me/providers/{providerId}': {get:operation('Provider profile',object({provider:directoryProvider,specialties:rows(directorySpecialty),doctors:rows(directoryDoctor)}),{params:['providerId']})},
+    '/me/providers/{providerId}/photo': {get:imageResponse('providerId')},
+    '/me/specialties': {get:operation('List active specialties',page(directorySpecialty))},
+    '/me/doctors': {get:{...operation('List active doctors',page(directoryDoctor)),parameters:[...listParams,queryParam('q',string),queryParam('providerId',uuid),queryParam('specialtyId',uuid)]}},
+    '/me/doctors/{doctorUserId}': {get:operation('Doctor detail',object({doctor:directoryDoctorDetail}),{params:['doctorUserId']})},
+    '/me/doctors/{doctorUserId}/photo': {get:imageResponse('doctorUserId')},
     '/health': { get: operation('API and database readiness', object({ status: { type: 'string', enum: ['ok'] } }), { public: true }) },
     '/auth/login': { get: { summary: 'Begin browser OIDC and PKCE sign-in', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors },
       parameters: [{ name: 'mode', in: 'query', schema: { ...string, enum: ['individual', 'company', 'operations'] } },
@@ -212,9 +262,10 @@ export const openApi = {
       }),
     },
     '/me/documents': {
-      get: operation('List private documents and extraction drafts', rows(document)),
+      get: {...operation('List private documents and extraction drafts', rows(document)),parameters:[queryParam('providerId',uuid),queryParam('dependentId',uuid),queryParam('limit',{type:'integer',minimum:1,maximum:50,default:50})]},
       post: { ...operation('Upload a prescription or lab image', document, { created: true }),
         parameters: [{ name: 'kind', in: 'query', required: true, schema: { ...string, enum: ['PRESCRIPTION', 'LAB_REPORT'] } },
+          { name: 'dependentId', in: 'query', schema: uuid, description: 'Optional owned family dependent; 404 if not owned. Omit for self.' },
           { name: 'provider', in: 'query', schema: processingProvider },
           { name: 'consent', in: 'query', description: 'Required when provider is OpenAI or Claude. Authorizes external processing of this image.',
             schema: { ...string, enum: ['1'] } }],

@@ -8,6 +8,8 @@ import { IsEmail, IsIn, IsOptional, IsString, Length, Matches, MaxLength } from 
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
 import { Companies, InvitationsMail, validateCompanyCode } from './companies.js';
 import { Db } from './db.js';
+import { AppointmentController, AppointmentService } from './appointments.js';
+import { ClinicDirectory, ClinicDirectoryController, DirectoryOperationsController } from './clinic-directory.js';
 import { DoctorController } from './doctor.controller.js';
 import { Emergency } from './emergency.js';
 import { EmergencyController, MedicalController } from './medical.controller.js';
@@ -401,6 +403,6 @@ export class PortalController {
   }
 }
 
-@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController, DoctorController, V2FeaturesController],
-  providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency, ReminderDispatcher] })
+@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController, DoctorController, V2FeaturesController, ClinicDirectoryController, DirectoryOperationsController, AppointmentController],
+  providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency, ReminderDispatcher, ClinicDirectory, AppointmentService] })
 export class AppModule {}
