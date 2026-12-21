@@ -1,0 +1,49 @@
+name: Archive original mediTrust release stack
+on:
+  push:
+    branches: [maintenance/archive-release-stack-2026-12-21]
+permissions:
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Verify, create, and atomically push nine archive tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin --tags
+          declare -a tags=(
+            archive/main-6fb4bff:6fb4bffdb5d1399fdc86f7c4defe34acbb3d8e78
+            archive/recovery:68f650f9a8cfba7c920a9580a4d873d3e69e813d
+            archive/booking-ui:b31eef4dc0a1cf946368624996076fad4de0f2bf
+            archive/verified-account-claims:7b5bf6a14947543eeb8ac29c96059dcdaec5d65f
+            archive/verified-containers:8d7c6a69d49132cd1af359bf0d561e0ba1e72d14
+            archive/privacy-regressions:7c9875d38622e3835a9e8a8d4871c5f5bcae73b6
+            archive/clinic-catalog:9aed48d7f85aa6e3dd126bf0eedce241738af01d
+            archive/realtime-clients:662b5994a7b830a568cf8def8149e68a84204d9c
+            archive/readiness:d14df5dacae5c898a803a728f435a4effd938112
+          )
+          refs=()
+          for entry in "${tags[@]}"; do
+            tag="${entry%%:*}"
+            sha="${entry#*:}"
+            git cat-file -e "$sha^{commit}"
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              test "$(git rev-parse "refs/tags/$tag")" = "$sha" || { echo "Conflicting archive: $tag"; exit 1; }
+            else
+              git tag "$tag" "$sha"
+            fi
+            refs+=("refs/tags/$tag:refs/tags/$tag")
+          done
+          git push --atomic origin "${refs[@]}"
+          for entry in "${tags[@]}"; do
+            tag="${entry%%:*}"
+            sha="${entry#*:}"
+            test "$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)" = "$sha"
+            printf 'Verified %s %s\n' "$tag" "$sha"
+          done
+          test "$(git ls-remote --tags origin 'refs/tags/archive/*' | wc -l)" -eq 9
