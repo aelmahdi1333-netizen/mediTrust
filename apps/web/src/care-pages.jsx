@@ -52,7 +52,7 @@ export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, d
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { load(); }, [api]);
+  useEffect(() => { load(); }, [api, selectedDependent]);
 
   if (loading) return <MtLoadingState />;
   if (error) return <MtErrorState message={error} onRetry={load} />;
@@ -715,18 +715,22 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
   const [newSlot, setNewSlot] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  const dependentId = selectedDependent && selectedDependent !== 'self' ? selectedDependent : '';
+  const isSelfOnly = selectedDependent === 'self';
+  const dependentId = selectedDependent && !isSelfOnly ? selectedDependent : '';
 
   const load = () => {
     setLoading(true);
     setError(null);
     care.appointments({ status, dependentId })
-      .then((res) => setItems(res?.items || []))
+      .then((res) => {
+        const list = res?.items || [];
+        setItems(isSelfOnly ? list.filter((a) => !a.dependentId) : list);
+      })
       .catch((err) => setError(careErrorMessage(err)))
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { load(); }, [api, status, dependentId]);
+  useEffect(() => { load(); }, [api, status, dependentId, isSelfOnly]);
 
   const startReschedule = (appt) => {
     setRescheduling(appt);
@@ -1127,9 +1131,9 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
             return (
               <>
                 <MtCard>
-                  <div className="mt-list-row" style={{ border: 0, padding: 0 }}>
+                  <div className="mt-doctor-header">
                     <MtAvatar name={doc.name} src={photoSrc} large />
-                    <div>
+                    <div className="mt-doctor-header-body">
                       <div className="mt-screen-title"><h1>{doc.name}</h1></div>
                       <div className="mt-row-subtitle">
                         {[doc.specialtyNameAr || specialty.nameAr, doc.specialtyNameEn || specialty.nameEn].filter(Boolean).join(' · ')}

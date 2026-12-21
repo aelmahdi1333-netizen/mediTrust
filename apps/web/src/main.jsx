@@ -2865,7 +2865,7 @@ function ReprocessDocumentPanel({
   );
 }
 
-function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, activated = true }) {
+function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, activated = true, dependentId = "" }) {
   const [available, setAvailable] = useState([]);
   const [defaultProvider, setDefaultProvider] = useState("manual");
   const [quota, setQuota] = useState(null);
@@ -2918,6 +2918,7 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
         const values = new FormData(form);
         const file = values.get("image");
         const query = new URLSearchParams({ kind: values.get("kind"), provider });
+        if (dependentId) query.set("dependentId", dependentId);
         if (external) query.set("consent", "1");
         run(async () => {
           try {
@@ -3224,31 +3225,43 @@ function Portal() {
       .then((res) => setCareProvidersList(Array.isArray(res?.items) ? res.items : []))
       .catch(() => {});
   }, [user, mode]);
+  const effectiveDependentId = careDependentId && careDependentId !== "self" ? careDependentId : "";
   useEffect(() => {
     if (!user || mode !== "individual" || page !== "documents") return;
-    if (!careDocProviderId && !careDependentId) return;
+    if (!careDocProviderId && !effectiveDependentId) {
+      api("/me/documents")
+        .then((docs) => { if (Array.isArray(docs)) setDocuments(docs); })
+        .catch(() => {});
+      return;
+    }
     const care = createCareApi(api);
-    care.documentsFiltered({ providerId: careDocProviderId, dependentId: careDependentId })
+    care.documentsFiltered({ providerId: careDocProviderId, dependentId: effectiveDependentId })
       .then((docs) => { if (Array.isArray(docs)) setDocuments(docs); })
       .catch(() => {});
-  }, [careDocProviderId, careDependentId, page, user, mode]);
+  }, [careDocProviderId, effectiveDependentId, careDependentId, page, user, mode]);
   const pending = documents.some(
     (doc) => doc.status === "QUEUED" || doc.status === "PROCESSING",
   );
   useEffect(() => {
     if (!pending) return;
+    const care = createCareApi(api);
     const timer = setInterval(
       () =>
-        Promise.all([api("/me/documents"), api("/me/overview")])
+        Promise.all([
+          (careDocProviderId || effectiveDependentId)
+            ? care.documentsFiltered({ providerId: careDocProviderId, dependentId: effectiveDependentId })
+            : api("/me/documents"),
+          api("/me/overview"),
+        ])
           .then(([docs, summary]) => {
-            setDocuments(docs);
+            if (Array.isArray(docs)) setDocuments(docs);
             setStats(summary);
           })
           .catch(() => clearInterval(timer)),
       2500,
     );
     return () => clearInterval(timer);
-  }, [pending]);
+  }, [pending, careDocProviderId, effectiveDependentId]);
   async function run(action) {
     if (saving) return;
     setSaving(true);
@@ -4052,6 +4065,7 @@ function Portal() {
                     saving={saving}
                     canChooseModel={canManageModels}
                     activated={user.activatedAt !== null}
+                    dependentId={effectiveDependentId}
                     onOptionsLoaded={setDocProcessingMeta}
                   />
                   <SharedDocumentsPanel
