@@ -48,6 +48,7 @@ export function createCareApi(api) {
         credentials: 'same-origin',
         headers: {
           'content-type': 'application/json',
+          'X-Portal-Request': '1',
           'Idempotency-Key': key,
         },
         body: JSON.stringify(payloadBody),
