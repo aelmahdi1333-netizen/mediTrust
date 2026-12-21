@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createCareApi, createIdempotencyKey } from './care-api.js';
 import { CARE_COPY, careErrorMessage, careNumber, formatCareDateTime } from './care-copy.js';
 import {
@@ -900,46 +900,59 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
   const [formError, setFormError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmed, setConfirmed] = useState(null);
+  const reqSeqRef = useRef(0);
+  const attemptKeyRef = useRef(null);
 
   const loadFacilities = () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
     care.providers()
-      .then((res) => setFacilities(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])))
-      .catch((err) => setError(careErrorMessage(err)))
-      .finally(() => setLoading(false));
+      .then((res) => { if (seq === reqSeqRef.current) setFacilities(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])); })
+      .catch((err) => { if (seq === reqSeqRef.current) setError(careErrorMessage(err)); })
+      .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
   };
 
   useEffect(() => { loadFacilities(); }, [api]);
 
   const pickFacility = (p) => {
+    const seq = ++reqSeqRef.current;
+    attemptKeyRef.current = null;
     setFacility(p);
     setSpecialty(null);
     setDoctorSummary(null);
     setDoctorDetail(null);
+    setSelectedSlot(null);
     setStep('specialty');
     setLoading(true);
     setError(null);
     care.providerSpecialties(p.id)
-      .then((res) => setSpecialties(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])))
-      .catch((err) => setError(careErrorMessage(err)))
-      .finally(() => setLoading(false));
+      .then((res) => { if (seq === reqSeqRef.current) setSpecialties(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])); })
+      .catch((err) => { if (seq === reqSeqRef.current) setError(careErrorMessage(err)); })
+      .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
   };
 
   const pickSpecialty = (sp) => {
+    const seq = ++reqSeqRef.current;
+    attemptKeyRef.current = null;
     setSpecialty(sp);
     setDoctorSummary(null);
     setDoctorDetail(null);
+    setSelectedSlot(null);
     setStep('doctor');
     setLoading(true);
     setError(null);
     care.providerSpecialtyDoctors(facility.id, sp.id)
-      .then((res) => setDoctors(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])))
-      .catch((err) => setError(careErrorMessage(err)))
-      .finally(() => setLoading(false));
+      .then((res) => { if (seq === reqSeqRef.current) setDoctors(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])); })
+      .catch((err) => { if (seq === reqSeqRef.current) setError(careErrorMessage(err)); })
+      .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
   };
 
   const pickDoctor = (doc) => {
+    const seq = ++reqSeqRef.current;
+    attemptKeyRef.current = null;
+    const facId = facility.id;
+    const specId = specialty.id;
     setDoctorSummary(doc);
     setDoctorDetail(null);
     setHasSlots(false);
@@ -952,18 +965,19 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
     setError(null);
     const { from, to } = defaultRange();
     Promise.all([
-      care.doctorDetail(doc.doctorUserId, facility.id, specialty.id),
-      care.doctorAvailability(doc.doctorUserId, from, to, facility.id, specialty.id),
+      care.doctorDetail(doc.doctorUserId, facId, specId),
+      care.doctorAvailability(doc.doctorUserId, from, to, facId, specId),
     ])
       .then(([detailRes, availRes]) => {
+        if (seq !== reqSeqRef.current) return;
         setDoctorDetail(detailRes?.doctor || detailRes || doc);
         const list = availRes?.days || [];
         setDays(list);
         if (list.length) setSelectedDate(list[0].date);
         setHasSlots(list.some((d) => Array.isArray(d.slots) && d.slots.length > 0));
       })
-      .catch((err) => setError(careErrorMessage(err)))
-      .finally(() => setLoading(false));
+      .catch((err) => { if (seq === reqSeqRef.current) setError(careErrorMessage(err)); })
+      .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
   };
 
   const submitBooking = async (e) => {
@@ -977,23 +991,30 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
       setFormError(CARE_COPY.bookingSelectSlotFirst);
       return;
     }
+    if (selectedSlot.providerId && selectedSlot.providerId !== facility.id) {
+      setFormError(CARE_COPY.errors.SLOT_FACILITY_MISMATCH);
+      return;
+    }
     if (reason.trim().length > 280) {
       setFormError(CARE_COPY.bookingReasonTooLong);
       return;
     }
+    const payload = {
+      providerId: selectedSlot.providerId,
+      doctorUserId: (doctorDetail || doctorSummary).doctorUserId,
+      specialtyId: specialty.id,
+      slotId: selectedSlot.slotId,
+      dependentId: dependentId === 'self' ? null : dependentId,
+      reason: reason.trim() || null,
+    };
+    const fingerprint = JSON.stringify(payload);
+    if (!attemptKeyRef.current || attemptKeyRef.current.fingerprint !== fingerprint) {
+      attemptKeyRef.current = { fingerprint, key: createIdempotencyKey() };
+    }
     setSubmitting(true);
     try {
-      const res = await care.createAppointment(
-        {
-          providerId: selectedSlot.providerId || facility.id,
-          doctorUserId: (doctorDetail || doctorSummary).doctorUserId,
-          specialtyId: specialty.id,
-          slotId: selectedSlot.slotId,
-          dependentId: dependentId === 'self' ? null : dependentId,
-          reason: reason.trim() || null,
-        },
-        createIdempotencyKey(),
-      );
+      const res = await care.createAppointment(payload, attemptKeyRef.current.key);
+      attemptKeyRef.current = null;
       setConfirmed(res?.appointment || null);
       setStep('confirmed');
     } catch (err) {
