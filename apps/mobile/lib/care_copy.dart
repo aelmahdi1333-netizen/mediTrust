@@ -88,8 +88,27 @@ class CareCopy {
   static const doctorsEmptyBody =
       'جرّب إزالة التصفية بالتخصص أو الجهة الطبية لعرض قائمة الأطباء المتاحين.';
 
-  // Booking
+  // Booking (Contract Addendum 3 hierarchical flow)
   static const bookingTitle = 'حجز موعد';
+  static const hierarchyStepFacility = 'اختر المستشفى أو العيادة';
+  static const hierarchyStepSpecialty = 'اختر التخصص';
+  static const hierarchyStepDoctor = 'اختر الطبيب';
+  static const hierarchyNoFacilitiesTitle = 'لا توجد منشآت طبية متاحة حاليًا';
+  static const hierarchyNoFacilitiesBody =
+      'لا توجد مستشفيات أو عيادات مفعّلة للحجز في الوقت الحالي.';
+  static const hierarchyNoSpecialtiesTitle =
+      'لا توجد تخصصات متاحة في هذا المستشفى';
+  static const hierarchyNoSpecialtiesBody =
+      'اختر منشأة طبية أخرى لعرض التخصصات المتاحة بها.';
+  static const hierarchyNoDoctorsTitle = 'لا يوجد أطباء في هذا التخصص';
+  static const hierarchyNoDoctorsBody =
+      'اختر تخصصًا آخر في هذه المنشأة لعرض الأطباء المتاحين.';
+  static const doctorQualificationsLabel = 'المؤهلات العلمية';
+  static const doctorExperienceLabel = 'سنوات الخبرة';
+  static String doctorExperienceYears(int years) => '$years سنة خبرة';
+  static const doctorFacilityLabel = 'المنشأة الطبية';
+  static const doctorNoSlotsAtFacility =
+      'لا توجد مواعيد متاحة لهذا الطبيب في هذه المنشأة حاليًا.';
   static const bookingPickDay = 'اختر اليوم';
   static const bookingPickSlot = 'اختر الوقت المتاح';
   static const bookingNoSlotsTitle = 'لا توجد أوقات متاحة في هذه الفترة';
@@ -151,6 +170,8 @@ class CareCopy {
   // Contract error codes (A3 & A6)
   static const Map<String, String> errors = {
     'SLOT_UNAVAILABLE': 'هذا الموعد لم يعد متاحًا. يرجى اختيار وقت آخر.',
+    'SLOT_FACILITY_MISMATCH':
+        'هذا الموعد لا يتبع نفس المنشأة الطبية المحددة. يرجى اختيار وقت آخر.',
     'APPOINTMENT_NOT_CANCELLABLE':
         'لا يمكن إلغاء أو تعديل هذا الموعد بعد انتهاء المهلة المسموحة أو بعد تغيّر حالته.',
     'DEPENDENT_NOT_OWNED': 'ملف العائلة المحدد غير مرتبط بحسابك.',

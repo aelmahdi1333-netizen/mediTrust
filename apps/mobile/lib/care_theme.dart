@@ -17,6 +17,9 @@ class MtTokens {
   static const Color surfaceSubtle = Color(0xfff4f8fb);
   static const Color surfaceSelected = Color(0xffe2ecfb);
   static const Color primarySoft = Color(0xffbcd4fa);
+  static const Color creamTile = Color(0xfff7f3e8); // Addendum 4 specialty tile
+  static const Color emergencyOrange = Color(0xffc2410c); // Addendum 4 emergency call
+  static const Color emergencyOrangeSurface = Color(0xfffff7ed);
 
   static const Color inkPrimary = Color(0xff102632);
   static const Color inkMuted = Color(0xff435b64); // 6.7:1 on white (AA+)
@@ -42,11 +45,14 @@ class MtTokens {
 
   // Radii
   static const double radiusCard = 16;
+  static const double radiusTile = 14;
+  static const double radiusPhoto = 12;
   static const double radiusControl = 10;
   static const double radiusPill = 999;
 
-  // Minimum accessible tap target
+  // Minimum accessible tap target & primary pill height (Addendum 4)
   static const double minTap = 44;
+  static const double primaryButtonHeight = 48;
 
   // Motion
   static const Duration durationFast = Duration(milliseconds: 140);

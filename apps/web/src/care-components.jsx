@@ -364,3 +364,147 @@ export function MtFormField({ id, label, hint, error, children }) {
     </div>
   );
 }
+
+// Contract Addendum 4: Thin 1.5px navy line-art specialty icons (no fills, no emoji)
+export function MtSpecialtyIcon({ name = '' }) {
+  const n = String(name || '').toLowerCase();
+  const isHeart = n.includes('قلب') || n.includes('cardio');
+  const isBone = n.includes('عظام') || n.includes('ortho');
+  const isEye = n.includes('عيون') || n.includes('ophth') || n.includes('eye');
+  const isBrain = n.includes('مخ') || n.includes('أعصاب') || n.includes('neuro');
+  const isTooth = n.includes('أسنان') || n.includes('dent');
+  const props = {
+    width: 34,
+    height: 34,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.5,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+  };
+  if (isHeart) {
+    return (
+      <svg {...props}>
+        <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z" />
+        <path d="M8.5 11h2l1.2-2.2 1.6 4.4 1.2-2.2H16" />
+      </svg>
+    );
+  }
+  if (isBone) {
+    return (
+      <svg {...props}>
+        <path d="M17.5 6.5a2 2 0 1 1-3 2.6L9.1 14.5a2 2 0 1 1-2.6 3 2 2 0 1 1-1.6-3.3l5.4-5.4a2 2 0 1 1 3.3-1.6 2 2 0 0 1 3.9-.7Z" />
+      </svg>
+    );
+  }
+  if (isEye) {
+    return (
+      <svg {...props}>
+        <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+        <circle cx="12" cy="12" r="2.8" />
+      </svg>
+    );
+  }
+  if (isBrain) {
+    return (
+      <svg {...props}>
+        <path d="M12 4a3.5 3.5 0 0 0-3.5 3.5v9A3.5 3.5 0 0 0 12 20a3.5 3.5 0 0 0 3.5-3.5v-9A3.5 3.5 0 0 0 12 4Z" />
+        <path d="M8.5 9.5A2.5 2.5 0 1 0 6 12a2.5 2.5 0 0 0 2.5 2.5" />
+        <path d="M15.5 9.5A2.5 2.5 0 1 1 18 12a2.5 2.5 0 0 1-2.5 2.5" />
+      </svg>
+    );
+  }
+  if (isTooth) {
+    return (
+      <svg {...props}>
+        <path d="M7.5 5.5c1.5-1 3-.5 4.5.5 1.5-1 3-1.5 4.5-.5 2 1.3 2 4.5 1 7.5-.7 2-1.2 6.5-2.5 6.5s-1.5-3.5-3-3.5-1.7 3.5-3 3.5-1.8-4.5-2.5-6.5c-1-3-1-6.2 1-7.5Z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...props}>
+      <path d="M6 4v5a4 4 0 0 0 8 0V4" />
+      <path d="M10 13v2a5 5 0 0 0 10 0v-2" />
+      <circle cx="20" cy="11" r="2" />
+    </svg>
+  );
+}
+
+// Contract Addendum 4: Cream specialty tile (#F7F3E8, 14px radius, navy quarter-circle bottom-left)
+export function MtSpecialtyTile({ specialty, onClick }) {
+  return (
+    <button type="button" className="mt-specialty-tile" onClick={onClick}>
+      <span className="mt-specialty-tile-label">{specialty.nameAr || specialty.nameEn}</span>
+      <span className="mt-specialty-tile-icon">
+        <MtSpecialtyIcon name={`${specialty.nameAr || ''} ${specialty.nameEn || ''}`} />
+      </span>
+    </button>
+  );
+}
+
+// Contract Addendum 4: Facility card with full-width photo/placeholder, pin+area, clock+hours, orange emergency pill
+export function MtFacilityCard({ facility, onSelect }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const photoSrc = facility.photoUrl || (facility.photoPath ? `/v1/me/providers/${encodeURIComponent(facility.id)}/photo` : null);
+  const showPhoto = Boolean(photoSrc) && !imgFailed;
+  const areaText = [facility.area, facility.city].filter(Boolean).join(' · ');
+  const hoursText = facility.open24Hours ? CARE_COPY.providerOpen24 : (facility.hours || facility.address || facility.addressLine || '');
+
+  return (
+    <div
+      className="mt-facility-card"
+      role="button"
+      tabIndex={0}
+      onClick={onSelect}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
+    >
+      {showPhoto ? (
+        <img
+          className="mt-facility-photo"
+          src={photoSrc}
+          alt={facility.name}
+          onError={() => setImgFailed(true)}
+        />
+      ) : (
+        <div className="mt-facility-placeholder">{facility.name}</div>
+      )}
+      <div className="mt-facility-body">
+        <h3 className="mt-facility-name">{facility.name}</h3>
+        {areaText && (
+          <div className="mt-facility-meta">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+              <path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z" />
+              <circle cx="12" cy="10" r="2.5" />
+            </svg>
+            <span>{areaText}</span>
+          </div>
+        )}
+        {hoursText && (
+          <div className="mt-facility-meta">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            <span>{hoursText}</span>
+          </div>
+        )}
+        {facility.emergencyPhone && (
+          <a
+            className="mt-emergency-pill"
+            href={`tel:${facility.emergencyPhone}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="mt-emergency-pill-icon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+              </svg>
+            </span>
+            <bdi dir="ltr">{facility.emergencyPhone}</bdi>
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}

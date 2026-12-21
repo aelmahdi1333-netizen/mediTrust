@@ -25,6 +25,9 @@
   --mt-surface-card: #ffffff;                   /* card surface; #435b64 muted text => 6.7:1 (AA+) */
   --mt-surface-subtle: #f4f8fb;                 /* chip / slot idle surface */
   --mt-surface-selected: var(--pale);           /* selected chip / row */
+  --mt-cream: #F7F3E8;                          /* Addendum 4 specialty tile surface */
+  --mt-emergency-orange: #c2410c;               /* Addendum 4 emergency call action (5.2:1 on white) */
+  --mt-emergency-orange-surface: #fff7ed;
   --mt-ink-primary: var(--navy);                /* primary ink */
   --mt-ink-muted: var(--muted);                 /* secondary ink */
   --mt-ink-on-action: #ffffff;

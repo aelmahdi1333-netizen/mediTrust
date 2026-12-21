@@ -82,8 +82,22 @@ export const CARE_COPY = {
   doctorsEmptyTitle: 'لا يوجد أطباء مطابقون',
   doctorsEmptyBody: 'جرّب إزالة التصفية بالتخصص أو الجهة الطبية لعرض قائمة الأطباء المتاحين.',
 
-  // Booking (7.7)
+  // Booking (7.7 & Contract Addendum 3 hierarchical flow)
   bookingTitle: 'حجز موعد',
+  hierarchyStepFacility: 'اختر المستشفى أو العيادة',
+  hierarchyStepSpecialty: 'اختر التخصص',
+  hierarchyStepDoctor: 'اختر الطبيب',
+  hierarchyNoFacilitiesTitle: 'لا توجد منشآت طبية متاحة حاليًا',
+  hierarchyNoFacilitiesBody: 'لا توجد مستشفيات أو عيادات مفعّلة للحجز في الوقت الحالي.',
+  hierarchyNoSpecialtiesTitle: 'لا توجد تخصصات متاحة في هذا المستشفى',
+  hierarchyNoSpecialtiesBody: 'اختر منشأة طبية أخرى لعرض التخصصات المتاحة بها.',
+  hierarchyNoDoctorsTitle: 'لا يوجد أطباء في هذا التخصص',
+  hierarchyNoDoctorsBody: 'اختر تخصصًا آخر في هذه المنشأة لعرض الأطباء المتاحين.',
+  doctorQualificationsLabel: 'المؤهلات العلمية',
+  doctorExperienceLabel: 'سنوات الخبرة',
+  doctorExperienceYears: (years) => `${years} سنة خبرة`,
+  doctorFacilityLabel: 'المنشأة الطبية',
+  doctorNoSlotsAtFacility: 'لا توجد مواعيد متاحة لهذا الطبيب في هذه المنشأة حاليًا.',
   bookingPickDay: 'اختر اليوم',
   bookingPickSlot: 'اختر الوقت المتاح',
   bookingNoSlotsTitle: 'لا توجد أوقات متاحة في هذه الفترة',
@@ -139,6 +153,8 @@ export const CARE_COPY = {
   // Contract error codes (A3 & A6)
   errors: {
     SLOT_UNAVAILABLE: 'هذا الموعد لم يعد متاحًا. يرجى اختيار وقت آخر.',
+    SLOT_FACILITY_MISMATCH:
+      'هذا الموعد لا يتبع نفس المنشأة الطبية المحددة. يرجى اختيار وقت آخر.',
     APPOINTMENT_NOT_CANCELLABLE:
       'لا يمكن إلغاء أو تعديل هذا الموعد بعد انتهاء المهلة المسموحة أو بعد تغيّر حالته.',
     DEPENDENT_NOT_OWNED: 'ملف العائلة المحدد غير مرتبط بحسابك.',

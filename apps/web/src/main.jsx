@@ -21,6 +21,7 @@ import { CARE_COPY } from "./care-copy.js";
 import { MtDependentSwitcher, MtFormField } from "./care-components.jsx";
 import {
   AppointmentsPage,
+  BookingFlowPage,
   BookingPage,
   CareHomePage,
   DoctorProfilePage,
@@ -3605,6 +3606,14 @@ function Portal() {
               dependents={careDependents}
               activated={user.activatedAt !== null && !user.isGuest}
               onBack={() => navigate("doctor-detail")}
+              onViewAppointments={() => navigate("appointments")}
+            />
+          )}
+          {page === "booking-flow" && (
+            <BookingFlowPage
+              api={api}
+              dependents={careDependents}
+              activated={user.activatedAt !== null && !user.isGuest}
               onViewAppointments={() => navigate("appointments")}
             />
           )}

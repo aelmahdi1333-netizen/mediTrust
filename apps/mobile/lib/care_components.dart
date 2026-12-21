@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'care_copy.dart';
 import 'care_theme.dart';
 
@@ -157,12 +158,12 @@ class MtAvatar extends StatelessWidget {
       height: size,
       alignment: Alignment.center,
       decoration: const BoxDecoration(
-        color: MtTokens.surfaceSelected,
+        color: MtTokens.actionPrimary,
         shape: BoxShape.circle,
       ),
       child: Text(
         CareCopy.initials(name),
-        style: MtTokens.label.copyWith(color: MtTokens.actionPrimary),
+        style: MtTokens.label.copyWith(color: MtTokens.inkOnAction),
       ),
     );
     if (photoUrl == null || photoUrl!.isEmpty) return fallback;
@@ -290,19 +291,26 @@ class MtButton extends StatelessWidget {
             ],
           );
 
+    final isPrimaryPill =
+        variant == MtButtonVariant.primary || variant == MtButtonVariant.raised;
     final button = ElevatedButton(
       onPressed: disabled ? null : onPressed,
       style: ElevatedButton.styleFrom(
         backgroundColor: bg,
         foregroundColor: fg,
         elevation: 0,
-        minimumSize: const Size(MtTokens.minTap, MtTokens.minTap),
+        minimumSize: Size(
+          MtTokens.minTap,
+          isPrimaryPill ? MtTokens.primaryButtonHeight : MtTokens.minTap,
+        ),
         padding: const EdgeInsets.symmetric(
-          horizontal: MtTokens.space4,
+          horizontal: MtTokens.space5,
           vertical: MtTokens.space2,
         ),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(MtTokens.radiusControl),
+          borderRadius: BorderRadius.circular(
+            isPrimaryPill ? MtTokens.radiusPill : MtTokens.radiusControl,
+          ),
           side: variant == MtButtonVariant.secondary
               ? const BorderSide(color: MtTokens.borderHairline)
               : BorderSide.none,
@@ -526,7 +534,7 @@ class MtSlotPicker extends StatelessWidget {
   final String? selectedDate;
   final String? selectedSlotId;
   final ValueChanged<String> onSelectDate;
-  final ValueChanged<String> onSelectSlot;
+  final ValueChanged<Map<String, dynamic>> onSelectSlot;
 
   @override
   Widget build(BuildContext context) {
@@ -581,7 +589,7 @@ class MtSlotPicker extends StatelessWidget {
                 tone: slot['slotId'] == selectedSlotId
                     ? MtChipTone.selected
                     : MtChipTone.neutral,
-                onTap: () => onSelectSlot(slot['slotId'].toString()),
+                onTap: () => onSelectSlot(slot),
               ),
           ],
         ),
@@ -775,4 +783,323 @@ class MtFormField extends StatelessWidget {
           ],
         ],
       );
+}
+
+/// Contract Addendum 4: Cream specialty tile (#F7F3E8, 14px radius, navy label,
+/// thin 1.5px navy line-art icon right of centre, bottom-left navy quarter-circle).
+class MtSpecialtyTile extends StatelessWidget {
+  const MtSpecialtyTile({
+    super.key,
+    required this.label,
+    this.nameEn = '',
+    required this.onTap,
+  });
+
+  final String label;
+  final String nameEn;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final key = '$label $nameEn'.toLowerCase();
+    final kind = (key.contains('قلب') || key.contains('cardio'))
+        ? _SpecialtyIconKind.heart
+        : (key.contains('عظام') || key.contains('ortho'))
+            ? _SpecialtyIconKind.bone
+            : (key.contains('عيون') || key.contains('ophth') || key.contains('eye'))
+                ? _SpecialtyIconKind.eye
+                : _SpecialtyIconKind.stethoscope;
+
+    return Material(
+      color: MtTokens.creamTile,
+      borderRadius: BorderRadius.circular(MtTokens.radiusTile),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(MtTokens.radiusTile),
+            border: Border.all(color: const Color(0xffe7dfcb)),
+          ),
+          child: Stack(
+            children: [
+              // Bottom-left navy quarter-circle drawn as part of the card
+              Positioned(
+                left: -27,
+                bottom: -27,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 54,
+                    height: 54,
+                    decoration: const BoxDecoration(
+                      color: MtTokens.actionPrimary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 14, 12, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: MtTokens.label.copyWith(
+                        fontSize: 15,
+                        color: MtTokens.actionPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: MtTokens.space3),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: CustomPaint(
+                          size: const Size(34, 34),
+                          painter: _SpecialtyLineIconPainter(kind),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _SpecialtyIconKind { heart, bone, eye, stethoscope }
+
+class _SpecialtyLineIconPainter extends CustomPainter {
+  _SpecialtyLineIconPainter(this.kind);
+  final _SpecialtyIconKind kind;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = MtTokens.actionPrimary
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final w = size.width;
+    final h = size.height;
+    switch (kind) {
+      case _SpecialtyIconKind.heart:
+        final path = Path()
+          ..moveTo(w * 0.5, h * 0.85)
+          ..cubicTo(w * 0.1, h * 0.6, w * 0.1, h * 0.2, w * 0.36, h * 0.2)
+          ..quadraticBezierTo(w * 0.5, h * 0.2, w * 0.5, h * 0.35)
+          ..quadraticBezierTo(w * 0.5, h * 0.2, w * 0.64, h * 0.2)
+          ..cubicTo(w * 0.9, h * 0.2, w * 0.9, h * 0.6, w * 0.5, h * 0.85);
+        canvas.drawPath(path, p);
+      case _SpecialtyIconKind.bone:
+        canvas.drawLine(Offset(w * 0.28, h * 0.72), Offset(w * 0.72, h * 0.28), p);
+        canvas.drawCircle(Offset(w * 0.24, h * 0.64), w * 0.09, p);
+        canvas.drawCircle(Offset(w * 0.36, h * 0.76), w * 0.09, p);
+        canvas.drawCircle(Offset(w * 0.64, h * 0.24), w * 0.09, p);
+        canvas.drawCircle(Offset(w * 0.76, h * 0.36), w * 0.09, p);
+      case _SpecialtyIconKind.eye:
+        final eye = Path()
+          ..moveTo(w * 0.1, h * 0.5)
+          ..quadraticBezierTo(w * 0.5, h * 0.12, w * 0.9, h * 0.5)
+          ..quadraticBezierTo(w * 0.5, h * 0.88, w * 0.1, h * 0.5);
+        canvas.drawPath(eye, p);
+        canvas.drawCircle(Offset(w * 0.5, h * 0.5), w * 0.14, p);
+      case _SpecialtyIconKind.stethoscope:
+        final tube = Path()
+          ..moveTo(w * 0.25, h * 0.18)
+          ..lineTo(w * 0.25, h * 0.42)
+          ..arcToPoint(
+            Offset(w * 0.58, h * 0.42),
+            radius: Radius.circular(w * 0.16),
+            clockwise: false,
+          )
+          ..lineTo(w * 0.58, h * 0.18);
+        canvas.drawPath(tube, p);
+        final stem = Path()
+          ..moveTo(w * 0.42, h * 0.58)
+          ..lineTo(w * 0.42, h * 0.72)
+          ..arcToPoint(
+            Offset(w * 0.8, h * 0.72),
+            radius: Radius.circular(w * 0.19),
+            clockwise: false,
+          )
+          ..lineTo(w * 0.8, h * 0.52);
+        canvas.drawPath(stem, p);
+        canvas.drawCircle(Offset(w * 0.8, h * 0.46), w * 0.08, p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpecialtyLineIconPainter oldDelegate) =>
+      oldDelegate.kind != kind;
+}
+
+/// Contract Addendum 4: Facility card with full-width top photo (12px radius)
+/// or neutral placeholder showing facility name, pin+area, clock+hours, orange emergency pill.
+class MtFacilityCard extends StatelessWidget {
+  const MtFacilityCard({
+    super.key,
+    required this.facility,
+    this.photoUrl,
+    this.authToken,
+    required this.onTap,
+  });
+
+  final Map<String, dynamic> facility;
+  final String? photoUrl;
+  final String? authToken;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = facility['name']?.toString() ?? '—';
+    final area = [facility['area']?.toString(), facility['city']?.toString()]
+        .where((e) => e != null && e.isNotEmpty)
+        .join(' · ');
+    final hours = facility['open24Hours'] == true
+        ? CareCopy.providerOpen24
+        : (facility['hours'] ?? facility['address'] ?? facility['addressLine'] ?? '')
+            .toString();
+    final emergencyPhone = facility['emergencyPhone']?.toString() ?? '';
+
+    final placeholder = Container(
+      height: 156,
+      width: double.infinity,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(MtTokens.space4),
+      decoration: const BoxDecoration(
+        color: Color(0xffe6ecef),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(MtTokens.radiusPhoto),
+        ),
+      ),
+      child: Text(
+        name,
+        textAlign: TextAlign.center,
+        style: MtTokens.sectionHead.copyWith(color: MtTokens.inkMuted),
+      ),
+    );
+
+    return MtCard(
+      onTap: onTap,
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (photoUrl != null && photoUrl!.isNotEmpty)
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(MtTokens.radiusPhoto),
+              ),
+              child: Image.network(
+                photoUrl!,
+                height: 156,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                headers: authToken != null && authToken!.isNotEmpty
+                    ? {'Authorization': 'Bearer $authToken'}
+                    : null,
+                errorBuilder: (_, _, _) => placeholder,
+              ),
+            )
+          else
+            placeholder,
+          Padding(
+            padding: const EdgeInsets.all(MtTokens.space4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: MtTokens.sectionHead.copyWith(
+                    color: MtTokens.actionPrimary,
+                  ),
+                ),
+                if (area.isNotEmpty) ...[
+                  const SizedBox(height: MtTokens.space2),
+                  Row(
+                    children: [
+                      const Icon(Icons.location_on_outlined,
+                          size: 16, color: MtTokens.inkMuted),
+                      const SizedBox(width: MtTokens.space1),
+                      Expanded(child: Text(area, style: MtTokens.rowSubtitle)),
+                    ],
+                  ),
+                ],
+                if (hours.isNotEmpty) ...[
+                  const SizedBox(height: MtTokens.space1),
+                  Row(
+                    children: [
+                      const Icon(Icons.schedule_outlined,
+                          size: 16, color: MtTokens.inkMuted),
+                      const SizedBox(width: MtTokens.space1),
+                      Expanded(child: Text(hours, style: MtTokens.rowSubtitle)),
+                    ],
+                  ),
+                ],
+                if (emergencyPhone.isNotEmpty) ...[
+                  const SizedBox(height: MtTokens.space3),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(MtTokens.radiusPill),
+                    onTap: () => launchUrl(
+                      Uri(scheme: 'tel', path: emergencyPhone),
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius:
+                            BorderRadius.circular(MtTokens.radiusPill),
+                        border: Border.all(color: MtTokens.emergencyOrange),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: const BoxDecoration(
+                              color: MtTokens.emergencyOrange,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.call,
+                              size: 14,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: MtTokens.space2),
+                          Text(
+                            emergencyPhone,
+                            textDirection: TextDirection.ltr,
+                            style: MtTokens.label.copyWith(
+                              color: MtTokens.emergencyOrange,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

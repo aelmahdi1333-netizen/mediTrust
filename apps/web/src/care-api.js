@@ -22,14 +22,27 @@ export function createCareApi(api) {
     home: () => api('/me/home'),
     providers: (params) => api(`/me/providers${buildQuery(params)}`),
     providerDetail: (providerId) => api(`/me/providers/${encodeURIComponent(providerId)}`),
+    providerSpecialties: (providerId) =>
+      api(`/me/providers/${encodeURIComponent(providerId)}/specialties`),
+    providerSpecialtyDoctors: (providerId, specialtyId) =>
+      api(`/me/providers/${encodeURIComponent(providerId)}/specialties/${encodeURIComponent(specialtyId)}/doctors`),
     specialties: () => api('/me/specialties'),
     doctors: (params) => api(`/me/doctors${buildQuery(params)}`),
     doctorDetail: (doctorUserId) => api(`/me/doctors/${encodeURIComponent(doctorUserId)}`),
-    doctorAvailability: (doctorUserId, from, to) =>
-      api(`/me/doctors/${encodeURIComponent(doctorUserId)}/availability${buildQuery({ from, to })}`),
+    doctorAvailability: (doctorUserId, from, to, providerId) =>
+      api(`/me/doctors/${encodeURIComponent(doctorUserId)}/availability${buildQuery({ from, to, providerId })}`),
     appointments: (params) => api(`/me/appointments${buildQuery(params)}`),
-    createAppointment: async ({ doctorUserId, slotId, dependentId = null, reason = null }, idempotencyKey) => {
+    createAppointment: async ({ doctorUserId, providerId, specialtyId = null, slotId, slotStart = null, dependentId = null, reason = null }, idempotencyKey) => {
       const key = idempotencyKey || createIdempotencyKey();
+      const payloadBody = {
+        doctorUserId,
+        providerId,
+        slotId,
+        dependentId: dependentId || null,
+        reason: reason?.trim() ? reason.trim() : null,
+      };
+      if (specialtyId) payloadBody.specialtyId = specialtyId;
+      if (slotStart) payloadBody.slotStart = slotStart;
       const res = await fetch('/v1/me/appointments', {
         method: 'POST',
         credentials: 'same-origin',
@@ -37,12 +50,7 @@ export function createCareApi(api) {
           'content-type': 'application/json',
           'Idempotency-Key': key,
         },
-        body: JSON.stringify({
-          doctorUserId,
-          slotId,
-          dependentId: dependentId || null,
-          reason: reason?.trim() ? reason.trim() : null,
-        }),
+        body: JSON.stringify(payloadBody),
       });
       const text = await res.text();
       let payload = null;

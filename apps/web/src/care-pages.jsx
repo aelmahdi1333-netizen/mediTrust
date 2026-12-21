@@ -11,6 +11,7 @@ import {
   MtDependentSwitcher,
   MtEmptyState,
   MtErrorState,
+  MtFacilityCard,
   MtFormField,
   MtIcon,
   MtListRow,
@@ -18,6 +19,7 @@ import {
   MtScreenTitle,
   MtSectionHead,
   MtSlotPicker,
+  MtSpecialtyTile,
   MtStatusChip,
 } from './care-components.jsx';
 
@@ -65,7 +67,7 @@ export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, d
         title={CARE_COPY.navHome}
         subtitle={CARE_COPY.homeSubtitle}
         action={(
-          <MtButton variant="raised" onClick={() => navigate('doctors')}>
+          <MtButton variant="raised" onClick={() => navigate('booking-flow')}>
             {CARE_COPY.homeBookAction}
           </MtButton>
         )}
@@ -90,7 +92,7 @@ export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, d
           title={CARE_COPY.homeNoAppointmentTitle}
           body={CARE_COPY.homeNoAppointmentBody}
           actionLabel={CARE_COPY.homeBookAction}
-          onAction={() => navigate('doctors')}
+          onAction={() => navigate('booking-flow')}
         />
       )}
 
@@ -615,6 +617,7 @@ export function BookingPage({ api, doctor, dependents = [], activated = true, on
       const res = await care.createAppointment(
         {
           doctorUserId: doctor.doctorUserId,
+          providerId: selectedSlot.providerId,
           slotId: selectedSlot.slotId,
           dependentId: dependentId === 'self' ? null : dependentId,
           reason: reason.trim() || null,
@@ -848,7 +851,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
           title={emptyMeta.title}
           body={emptyMeta.body}
           actionLabel={emptyMeta.action}
-          onAction={emptyMeta.action ? () => navigate('doctors') : undefined}
+          onAction={emptyMeta.action ? () => navigate('booking-flow') : undefined}
         />
       ) : (
         <div className="mt-list">
@@ -861,6 +864,366 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
             />
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+// Contract Addendum 3: Hierarchical Booking Flow
+// Step 1: Facility (GET /v1/me/providers)
+// Step 2: Specialty at facility (GET /v1/me/providers/:providerId/specialties)
+// Step 3: Doctor at facility & specialty (GET /v1/me/providers/:providerId/specialties/:specialtyId/doctors)
+// Step 4: Doctor card (GET /v1/me/doctors/:doctorUserId + availability check scoped to providerId; pinned Book button, NO slot list on card)
+// Step 5: Slot picker & booking confirmation (POST /v1/me/appointments with providerId, doctorUserId, specialtyId, slotStart)
+export function BookingFlowPage({ api, dependents = [], activated = true, onViewAppointments }) {
+  const care = useMemo(() => createCareApi(api), [api]);
+  const [step, setStep] = useState('facility');
+  const [facility, setFacility] = useState(null);
+  const [specialty, setSpecialty] = useState(null);
+  const [doctorSummary, setDoctorSummary] = useState(null);
+  const [doctorDetail, setDoctorDetail] = useState(null);
+  const [facilities, setFacilities] = useState([]);
+  const [specialties, setSpecialties] = useState([]);
+  const [doctors, setDoctors] = useState([]);
+  const [hasSlots, setHasSlots] = useState(false);
+  const [days, setDays] = useState([]);
+  const [selectedDate, setSelectedDate] = useState('');
+  const [selectedSlot, setSelectedSlot] = useState(null);
+  const [dependentId, setDependentId] = useState('self');
+  const [reason, setReason] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [formError, setFormError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmed, setConfirmed] = useState(null);
+
+  const loadFacilities = () => {
+    setLoading(true);
+    setError(null);
+    care.providers()
+      .then((res) => setFacilities(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { loadFacilities(); }, [api]);
+
+  const pickFacility = (p) => {
+    setFacility(p);
+    setSpecialty(null);
+    setDoctorSummary(null);
+    setDoctorDetail(null);
+    setStep('specialty');
+    setLoading(true);
+    setError(null);
+    care.providerSpecialties(p.id)
+      .then((res) => setSpecialties(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  const pickSpecialty = (sp) => {
+    setSpecialty(sp);
+    setDoctorSummary(null);
+    setDoctorDetail(null);
+    setStep('doctor');
+    setLoading(true);
+    setError(null);
+    care.providerSpecialtyDoctors(facility.id, sp.id)
+      .then((res) => setDoctors(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  const pickDoctor = (doc) => {
+    setDoctorSummary(doc);
+    setDoctorDetail(null);
+    setHasSlots(false);
+    setDays([]);
+    setSelectedDate('');
+    setSelectedSlot(null);
+    setFormError(null);
+    setStep('card');
+    setLoading(true);
+    setError(null);
+    const { from, to } = defaultRange();
+    Promise.all([
+      care.doctorDetail(doc.doctorUserId),
+      care.doctorAvailability(doc.doctorUserId, from, to, facility.id),
+    ])
+      .then(([detailRes, availRes]) => {
+        setDoctorDetail(detailRes?.doctor || detailRes || doc);
+        const list = availRes?.days || [];
+        setDays(list);
+        if (list.length) setSelectedDate(list[0].date);
+        setHasSlots(list.some((d) => Array.isArray(d.slots) && d.slots.length > 0));
+      })
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  const submitBooking = async (e) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!activated) {
+      setFormError(CARE_COPY.pendingActivationNotice);
+      return;
+    }
+    if (!selectedSlot) {
+      setFormError(CARE_COPY.bookingSelectSlotFirst);
+      return;
+    }
+    if (reason.trim().length > 280) {
+      setFormError(CARE_COPY.bookingReasonTooLong);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await care.createAppointment(
+        {
+          providerId: selectedSlot.providerId || facility.id,
+          doctorUserId: (doctorDetail || doctorSummary).doctorUserId,
+          specialtyId: specialty.id,
+          slotId: selectedSlot.slotId,
+          slotStart: selectedSlot.startsAt,
+          dependentId: dependentId === 'self' ? null : dependentId,
+          reason: reason.trim() || null,
+        },
+        createIdempotencyKey(),
+      );
+      setConfirmed(res?.appointment || null);
+      setStep('confirmed');
+    } catch (err) {
+      setFormError(careErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const breadcrumb = (
+    <nav className="mt-breadcrumb" aria-label="مسار الحجز">
+      <button type="button" onClick={() => { setStep('facility'); setSpecialty(null); setDoctorSummary(null); }}>
+        {facility ? facility.name : CARE_COPY.hierarchyStepFacility}
+      </button>
+      {specialty && (
+        <>
+          <span aria-hidden="true">›</span>
+          <button type="button" onClick={() => { setStep('specialty'); setDoctorSummary(null); }}>
+            {specialty.nameAr || specialty.nameEn}
+          </button>
+        </>
+      )}
+      {doctorSummary && (step === 'card' || step === 'slots') && (
+        <>
+          <span aria-hidden="true">›</span>
+          <button type="button" onClick={() => setStep('doctor')}>
+            {doctorSummary.name}
+          </button>
+        </>
+      )}
+    </nav>
+  );
+
+  if (step === 'confirmed' && confirmed) {
+    return (
+      <div className="mt-page">
+        <MtScreenTitle title={CARE_COPY.bookingConfirmedTitle} subtitle={CARE_COPY.bookingConfirmedBody} />
+        <MtAppointmentCard appointment={confirmed} />
+        <MtActionsRow>
+          <MtButton variant="primary" onClick={onViewAppointments}>{CARE_COPY.bookingViewAppointments}</MtButton>
+        </MtActionsRow>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-page">
+      {breadcrumb}
+
+      {step === 'facility' && (
+        <>
+          <MtScreenTitle title={CARE_COPY.hierarchyStepFacility} />
+          {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={loadFacilities} /> : !facilities.length ? (
+            <MtEmptyState
+              icon="hospital"
+              title={CARE_COPY.hierarchyNoFacilitiesTitle}
+              body={CARE_COPY.hierarchyNoFacilitiesBody}
+            />
+          ) : (
+            <div className="mt-list">
+              {facilities.map((p) => (
+                <MtFacilityCard
+                  key={p.id}
+                  facility={p}
+                  onSelect={() => pickFacility(p)}
+                />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {step === 'specialty' && facility && (
+        <>
+          <MtScreenTitle title={CARE_COPY.hierarchyStepSpecialty} subtitle={facility.name} />
+          {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={() => pickFacility(facility)} /> : !specialties.length ? (
+            <MtEmptyState
+              icon="grid"
+              title={CARE_COPY.hierarchyNoSpecialtiesTitle}
+              body={CARE_COPY.hierarchyNoSpecialtiesBody}
+            />
+          ) : (
+            <div className="mt-specialty-grid">
+              {specialties.map((sp) => (
+                <MtSpecialtyTile
+                  key={sp.id}
+                  specialty={sp}
+                  onClick={() => pickSpecialty(sp)}
+                />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {step === 'doctor' && facility && specialty && (
+        <>
+          <MtScreenTitle
+            title={CARE_COPY.hierarchyStepDoctor}
+            subtitle={`${facility.name} · ${specialty.nameAr}`}
+          />
+          {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={() => pickSpecialty(specialty)} /> : !doctors.length ? (
+            <MtEmptyState
+              icon="doctor"
+              title={CARE_COPY.hierarchyNoDoctorsTitle}
+              body={CARE_COPY.hierarchyNoDoctorsBody}
+            />
+          ) : (
+            <div className="mt-list">
+              {doctors.map((doc) => (
+                <MtListRow
+                  key={doc.doctorUserId}
+                  leading={
+                    <MtAvatar
+                      name={doc.name}
+                      src={doc.photoUrl || (doc.photoPath ? `/v1/me/doctors/${encodeURIComponent(doc.doctorUserId)}/photo` : null)}
+                    />
+                  }
+                  title={doc.name}
+                  subtitle={[doc.title, doc.specialtyNameAr].filter(Boolean).join(' · ')}
+                  onClick={() => pickDoctor(doc)}
+                />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {step === 'card' && facility && specialty && doctorSummary && (
+        <>
+          <MtAppBar title={doctorSummary.name} onBack={() => setStep('doctor')} />
+          {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={() => pickDoctor(doctorSummary)} /> : (() => {
+            const doc = doctorDetail || doctorSummary;
+            const photoSrc = doc.photoUrl || (doc.photoPath ? `/v1/me/doctors/${encodeURIComponent(doc.doctorUserId)}/photo` : null);
+            return (
+              <>
+                <MtCard>
+                  <div className="mt-list-row" style={{ border: 0, padding: 0 }}>
+                    <MtAvatar name={doc.name} src={photoSrc} large />
+                    <div>
+                      <div className="mt-screen-title"><h1>{doc.name}</h1></div>
+                      <div className="mt-row-subtitle">
+                        {[doc.specialtyNameAr || specialty.nameAr, doc.specialtyNameEn || specialty.nameEn].filter(Boolean).join(' · ')}
+                      </div>
+                      <div className="mt-eyebrow">{CARE_COPY.doctorFacilityLabel}: {facility.name}</div>
+                    </div>
+                  </div>
+                  {doc.qualifications && (
+                    <div>
+                      <div className="mt-eyebrow">{CARE_COPY.doctorQualificationsLabel}</div>
+                      <div className="mt-row-subtitle">{Array.isArray(doc.qualifications) ? doc.qualifications.join(' · ') : doc.qualifications}</div>
+                    </div>
+                  )}
+                  {doc.yearsOfExperience != null && (
+                    <div>
+                      <div className="mt-eyebrow">{CARE_COPY.doctorExperienceLabel}</div>
+                      <div className="mt-row-subtitle">{CARE_COPY.doctorExperienceYears(doc.yearsOfExperience)}</div>
+                    </div>
+                  )}
+                  {Array.isArray(doc.languages) && doc.languages.length > 0 && (
+                    <div>
+                      <div className="mt-eyebrow">{CARE_COPY.doctorsLanguagesLabel}</div>
+                      <div className="mt-chip-row">
+                        {doc.languages.map((lang) => <MtChip key={lang}>{lang}</MtChip>)}
+                      </div>
+                    </div>
+                  )}
+                  {doc.bioAr && (
+                    <div>
+                      <div className="mt-eyebrow">{CARE_COPY.doctorsBioLabel}</div>
+                      <div className="mt-row-subtitle">{doc.bioAr}</div>
+                    </div>
+                  )}
+                </MtCard>
+                <div className="mt-pinned-cta">
+                  {!hasSlots && (
+                    <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSlotsAtFacility}</div>
+                  )}
+                  <MtButton
+                    variant="raised"
+                    disabled={!hasSlots}
+                    onClick={() => setStep('slots')}
+                  >
+                    {CARE_COPY.doctorsBookButton}
+                  </MtButton>
+                </div>
+              </>
+            );
+          })()}
+        </>
+      )}
+
+      {step === 'slots' && facility && specialty && doctorSummary && (
+        <>
+          <MtAppBar title={`${CARE_COPY.bookingTitle} · ${doctorSummary.name}`} onBack={() => setStep('card')} />
+          {!activated && <div className="mt-notice-warning" role="status">{CARE_COPY.pendingActivationNotice}</div>}
+          <form className="mt-card" onSubmit={submitBooking}>
+            <MtSlotPicker
+              days={days}
+              selectedDate={selectedDate}
+              onSelectDate={(d) => { setSelectedDate(d); setSelectedSlot(null); }}
+              selectedSlotId={selectedSlot?.slotId}
+              onSelectSlot={setSelectedSlot}
+            />
+            {dependents.length > 0 && (
+              <MtDependentSwitcher
+                dependents={dependents}
+                value={dependentId}
+                onChange={setDependentId}
+                label={CARE_COPY.bookingForWhom}
+              />
+            )}
+            <MtFormField
+              id="mt-flow-reason"
+              label={CARE_COPY.bookingReasonLabel}
+              hint={CARE_COPY.bookingReasonHint}
+              error={formError}
+            >
+              <textarea
+                id="mt-flow-reason"
+                className="mt-field-input"
+                rows={3}
+                maxLength={280}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </MtFormField>
+            <div className="mt-notice-warning">{CARE_COPY.bookingCutoffNotice}</div>
+            <MtButton type="submit" variant="raised" disabled={submitting || !activated || !selectedSlot}>
+              {submitting ? CARE_COPY.loading : CARE_COPY.bookingConfirmButton}
+            </MtButton>
+          </form>
+        </>
       )}
     </div>
   );

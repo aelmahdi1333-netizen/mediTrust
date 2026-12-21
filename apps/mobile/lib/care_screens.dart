@@ -120,6 +120,31 @@ class CareApi {
         await _request('GET', '/me/providers/${Uri.encodeComponent(id)}') as Map,
       );
 
+  Future<List<Map<String, dynamic>>> providerSpecialties(
+    String providerId,
+  ) async {
+    final res = await _request(
+      'GET',
+      '/me/providers/${Uri.encodeComponent(providerId)}/specialties',
+    );
+    if (res is List) return _list(res);
+    if (res is Map) return _list(res['items']);
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> providerSpecialtyDoctors(
+    String providerId,
+    String specialtyId,
+  ) async {
+    final res = await _request(
+      'GET',
+      '/me/providers/${Uri.encodeComponent(providerId)}/specialties/${Uri.encodeComponent(specialtyId)}/doctors',
+    );
+    if (res is List) return _list(res);
+    if (res is Map) return _list(res['items']);
+    return const [];
+  }
+
   Future<List<Map<String, dynamic>>> specialties() async {
     final res = await _request('GET', '/me/specialties') as Map;
     return _list(res['items']);
@@ -152,12 +177,13 @@ class CareApi {
   Future<List<Map<String, dynamic>>> availability(
     String doctorUserId,
     String from,
-    String to,
-  ) async {
+    String to, {
+    String? providerId,
+  }) async {
     final res = await _request(
       'GET',
       '/me/doctors/${Uri.encodeComponent(doctorUserId)}/availability',
-      query: {'from': from, 'to': to},
+      query: {'from': from, 'to': to, 'providerId': providerId},
     ) as Map;
     return _list(res['days']);
   }
@@ -176,7 +202,10 @@ class CareApi {
 
   Future<Map<String, dynamic>> createAppointment({
     required String doctorUserId,
+    required String providerId,
+    String? specialtyId,
     required String slotId,
+    String? slotStart,
     String? dependentId,
     String? reason,
     required String idempotencyKey,
@@ -186,7 +215,11 @@ class CareApi {
       '/me/appointments',
       body: {
         'doctorUserId': doctorUserId,
+        'providerId': providerId,
+        if (specialtyId != null && specialtyId.isNotEmpty)
+          'specialtyId': specialtyId,
         'slotId': slotId,
+        if (slotStart != null && slotStart.isNotEmpty) 'slotStart': slotStart,
         'dependentId': (dependentId != null && dependentId.isNotEmpty)
             ? dependentId
             : null,
@@ -1157,11 +1190,15 @@ class BookingScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.doctor,
+    this.providerId,
+    this.specialtyId,
     this.activated = true,
   });
 
   final CareApi api;
   final Map<String, dynamic> doctor;
+  final String? providerId;
+  final String? specialtyId;
   final bool activated;
 
   @override
@@ -1174,7 +1211,7 @@ class _BookingScreenState extends State<BookingScreen> {
   List<Map<String, dynamic>> _days = const [];
   List<Map<String, dynamic>> _dependents = const [];
   String? _selectedDate;
-  String? _selectedSlotId;
+  Map<String, dynamic>? _selectedSlot;
   String _dependentId = '';
   bool _loading = true;
   bool _submitting = false;
@@ -1207,6 +1244,7 @@ class _BookingScreenState extends State<BookingScreen> {
           widget.doctor['doctorUserId'].toString(),
           _dateParam(now),
           _dateParam(to),
+          providerId: widget.providerId,
         ),
         widget.api.dependents().catchError((_) => <Map<String, dynamic>>[]),
       ]);
@@ -1230,7 +1268,9 @@ class _BookingScreenState extends State<BookingScreen> {
       setState(() => _error = CareCopy.pendingActivationNotice);
       return;
     }
-    if (_selectedSlotId == null || _selectedSlotId!.isEmpty) {
+    if (_selectedSlot == null ||
+        (_selectedSlot!['slotId']?.toString().isEmpty ?? true) ||
+        (_selectedSlot!['providerId']?.toString().isEmpty ?? true)) {
       setState(() => _error = CareCopy.bookingSelectSlotFirst);
       return;
     }
@@ -1245,7 +1285,10 @@ class _BookingScreenState extends State<BookingScreen> {
     try {
       final appt = await widget.api.createAppointment(
         doctorUserId: widget.doctor['doctorUserId'].toString(),
-        slotId: _selectedSlotId!,
+        providerId: _selectedSlot!['providerId'].toString(),
+        specialtyId: widget.specialtyId,
+        slotId: _selectedSlot!['slotId'].toString(),
+        slotStart: _selectedSlot!['startsAt']?.toString(),
         dependentId: _dependentId,
         reason: _reasonCtrl.text,
         idempotencyKey: _idempotencyKey,
@@ -1316,12 +1359,12 @@ class _BookingScreenState extends State<BookingScreen> {
                   MtSlotPicker(
                     days: _days,
                     selectedDate: _selectedDate,
-                    selectedSlotId: _selectedSlotId,
+                    selectedSlotId: _selectedSlot?['slotId']?.toString(),
                     onSelectDate: (d) => setState(() {
                       _selectedDate = d;
-                      _selectedSlotId = null;
+                      _selectedSlot = null;
                     }),
-                    onSelectSlot: (id) => setState(() => _selectedSlotId = id),
+                    onSelectSlot: (slot) => setState(() => _selectedSlot = slot),
                   ),
                   if (_dependents.isNotEmpty) ...[
                     const SizedBox(height: MtTokens.space4),
@@ -1548,4 +1591,540 @@ class _AppointmentsSectionState extends State<AppointmentsSection> {
             ],
         ],
       );
+}
+
+// ============================================================================
+// Contract Addendum 3: Hierarchical Booking Flow
+// Step 1: Facility -> Step 2: Specialty -> Step 3: Doctor -> Step 4: Doctor Card -> Step 5: Slots
+// No global search box in this flow.
+// ============================================================================
+
+/// Step 1: Pick a facility (GET /v1/me/providers)
+class BookingFlowFacilitiesScreen extends StatefulWidget {
+  const BookingFlowFacilitiesScreen({
+    super.key,
+    required this.api,
+    this.activated = true,
+  });
+
+  final CareApi api;
+  final bool activated;
+
+  @override
+  State<BookingFlowFacilitiesScreen> createState() =>
+      _BookingFlowFacilitiesScreenState();
+}
+
+class _BookingFlowFacilitiesScreenState
+    extends State<BookingFlowFacilitiesScreen> {
+  List<Map<String, dynamic>> _items = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.api.providers();
+      if (mounted) setState(() => _items = CareApi._list(res['items']));
+    } catch (e) {
+      if (mounted) setState(() => _error = CareCopy.errorMessage(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          appBar: const MtAppBar(title: CareCopy.hierarchyStepFacility),
+          body: ListView(
+            padding: const EdgeInsets.all(MtTokens.space4),
+            children: [
+              const MtScreenTitle(title: CareCopy.hierarchyStepFacility),
+              if (_loading)
+                const MtLoadingState()
+              else if (_error != null)
+                MtErrorState(message: _error!, onRetry: _load)
+              else if (_items.isEmpty)
+                const MtEmptyState(
+                  icon: Icons.local_hospital_outlined,
+                  title: CareCopy.hierarchyNoFacilitiesTitle,
+                  body: CareCopy.hierarchyNoFacilitiesBody,
+                )
+              else
+                for (final p in _items) ...[
+                  MtFacilityCard(
+                    facility: p,
+                    photoUrl: (p['photoUrl']?.toString().isNotEmpty ?? false)
+                        ? p['photoUrl'].toString()
+                        : widget.api.photoUrl(
+                            '/me/providers/${p['id']}/photo',
+                            p['photoPath']?.toString(),
+                          ),
+                    authToken: widget.api.token,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => BookingFlowSpecialtiesScreen(
+                          api: widget.api,
+                          facility: p,
+                          activated: widget.activated,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: MtTokens.space3),
+                ],
+            ],
+          ),
+        ),
+      );
+}
+
+/// Step 2: Pick a specialty at the chosen facility (GET /v1/me/providers/:providerId/specialties)
+class BookingFlowSpecialtiesScreen extends StatefulWidget {
+  const BookingFlowSpecialtiesScreen({
+    super.key,
+    required this.api,
+    required this.facility,
+    this.activated = true,
+  });
+
+  final CareApi api;
+  final Map<String, dynamic> facility;
+  final bool activated;
+
+  @override
+  State<BookingFlowSpecialtiesScreen> createState() =>
+      _BookingFlowSpecialtiesScreenState();
+}
+
+class _BookingFlowSpecialtiesScreenState
+    extends State<BookingFlowSpecialtiesScreen> {
+  List<Map<String, dynamic>> _items = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await widget.api
+          .providerSpecialties(widget.facility['id'].toString());
+      if (mounted) setState(() => _items = list);
+    } catch (e) {
+      if (mounted) setState(() => _error = CareCopy.errorMessage(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final facilityName = widget.facility['name']?.toString() ?? '—';
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: MtAppBar(title: facilityName),
+        body: ListView(
+          padding: const EdgeInsets.all(MtTokens.space4),
+          children: [
+            MtScreenTitle(
+              title: CareCopy.hierarchyStepSpecialty,
+              subtitle: facilityName,
+            ),
+            if (_loading)
+              const MtLoadingState()
+            else if (_error != null)
+              MtErrorState(message: _error!, onRetry: _load)
+            else if (_items.isEmpty)
+              const MtEmptyState(
+                icon: Icons.medical_services_outlined,
+                title: CareCopy.hierarchyNoSpecialtiesTitle,
+                body: CareCopy.hierarchyNoSpecialtiesBody,
+              )
+            else
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 1.25,
+                ),
+                itemCount: _items.length,
+                itemBuilder: (context, idx) {
+                  final sp = _items[idx];
+                  return MtSpecialtyTile(
+                    label: sp['nameAr']?.toString() ?? '—',
+                    nameEn: sp['nameEn']?.toString() ?? '',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => BookingFlowDoctorsScreen(
+                          api: widget.api,
+                          facility: widget.facility,
+                          specialty: sp,
+                          activated: widget.activated,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Step 3: Pick a doctor of that specialty at that facility
+/// (GET /v1/me/providers/:providerId/specialties/:specialtyId/doctors)
+class BookingFlowDoctorsScreen extends StatefulWidget {
+  const BookingFlowDoctorsScreen({
+    super.key,
+    required this.api,
+    required this.facility,
+    required this.specialty,
+    this.activated = true,
+  });
+
+  final CareApi api;
+  final Map<String, dynamic> facility;
+  final Map<String, dynamic> specialty;
+  final bool activated;
+
+  @override
+  State<BookingFlowDoctorsScreen> createState() =>
+      _BookingFlowDoctorsScreenState();
+}
+
+class _BookingFlowDoctorsScreenState extends State<BookingFlowDoctorsScreen> {
+  List<Map<String, dynamic>> _items = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await widget.api.providerSpecialtyDoctors(
+        widget.facility['id'].toString(),
+        widget.specialty['id'].toString(),
+      );
+      if (mounted) setState(() => _items = list);
+    } catch (e) {
+      if (mounted) setState(() => _error = CareCopy.errorMessage(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final facilityName = widget.facility['name']?.toString() ?? '—';
+    final specialtyName = widget.specialty['nameAr']?.toString() ?? '—';
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: MtAppBar(title: specialtyName),
+        body: ListView(
+          padding: const EdgeInsets.all(MtTokens.space4),
+          children: [
+            MtScreenTitle(
+              title: CareCopy.hierarchyStepDoctor,
+              subtitle: '$facilityName · $specialtyName',
+            ),
+            if (_loading)
+              const MtLoadingState()
+            else if (_error != null)
+              MtErrorState(message: _error!, onRetry: _load)
+            else if (_items.isEmpty)
+              const MtEmptyState(
+                icon: Icons.person_search_outlined,
+                title: CareCopy.hierarchyNoDoctorsTitle,
+                body: CareCopy.hierarchyNoDoctorsBody,
+              )
+            else
+              for (final doc in _items) ...[
+                MtListRow(
+                  leading: MtAvatar(
+                    name: doc['name']?.toString() ?? '',
+                    photoUrl: (doc['photoUrl']?.toString().isNotEmpty ?? false)
+                        ? doc['photoUrl'].toString()
+                        : widget.api.photoUrl(
+                            '/me/doctors/${doc['doctorUserId']}/photo',
+                            doc['photoPath']?.toString(),
+                          ),
+                    authToken: widget.api.token,
+                  ),
+                  title: doc['name']?.toString() ?? '—',
+                  subtitle: [
+                    doc['title']?.toString(),
+                    doc['specialtyNameAr']?.toString(),
+                  ].where((e) => e != null && e.isNotEmpty).join(' · '),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => BookingFlowDoctorCardScreen(
+                        api: widget.api,
+                        facility: widget.facility,
+                        specialty: widget.specialty,
+                        doctorSummary: doc,
+                        activated: widget.activated,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: MtTokens.space2),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Step 4: Doctor card with pinned Book Appointment action (no slot list on the card itself).
+class BookingFlowDoctorCardScreen extends StatefulWidget {
+  const BookingFlowDoctorCardScreen({
+    super.key,
+    required this.api,
+    required this.facility,
+    required this.specialty,
+    required this.doctorSummary,
+    this.activated = true,
+  });
+
+  final CareApi api;
+  final Map<String, dynamic> facility;
+  final Map<String, dynamic> specialty;
+  final Map<String, dynamic> doctorSummary;
+  final bool activated;
+
+  @override
+  State<BookingFlowDoctorCardScreen> createState() =>
+      _BookingFlowDoctorCardScreenState();
+}
+
+class _BookingFlowDoctorCardScreenState
+    extends State<BookingFlowDoctorCardScreen> {
+  Map<String, dynamic>? _doctor;
+  bool _hasSlots = false;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final now = DateTime.now();
+    final to = now.add(const Duration(days: 14));
+    final docId = widget.doctorSummary['doctorUserId'].toString();
+    final providerId = widget.facility['id'].toString();
+    try {
+      final detailRes = await widget.api.doctorDetail(docId);
+      final days = await widget.api.availability(
+        docId,
+        _dateParam(now),
+        _dateParam(to),
+        providerId: providerId,
+      );
+      if (mounted) {
+        setState(() {
+          _doctor = detailRes['doctor'] is Map
+              ? Map<String, dynamic>.from(detailRes['doctor'] as Map)
+              : detailRes;
+          _hasSlots = days.any(
+            (d) => d['slots'] is List && (d['slots'] as List).isNotEmpty,
+          );
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = CareCopy.errorMessage(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final doc = _doctor ?? widget.doctorSummary;
+    final facilityName = widget.facility['name']?.toString() ?? '—';
+    final specAr =
+        (doc['specialtyNameAr'] ?? widget.specialty['nameAr'])?.toString() ??
+            '';
+    final specEn =
+        (doc['specialtyNameEn'] ?? widget.specialty['nameEn'])?.toString() ??
+            '';
+    final languages = (doc['languages'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList();
+    final qualifications = doc['qualifications'];
+    final years = doc['yearsOfExperience'] as num?;
+
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: MtAppBar(title: doc['name']?.toString() ?? CareCopy.navDoctors),
+        bottomNavigationBar: SafeArea(
+          child: Container(
+            padding: const EdgeInsets.all(MtTokens.space4),
+            decoration: const BoxDecoration(
+              color: MtTokens.surfaceCard,
+              border: Border(top: BorderSide(color: MtTokens.borderHairline)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!_loading && _error == null && !_hasSlots)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MtTokens.space2),
+                    child: Text(
+                      CareCopy.doctorNoSlotsAtFacility,
+                      style: MtTokens.eyebrow.copyWith(color: MtTokens.warning),
+                    ),
+                  ),
+                MtButton(
+                  label: CareCopy.doctorsBookButton,
+                  variant: MtButtonVariant.raised,
+                  onPressed: (!_loading && _error == null && _hasSlots)
+                      ? () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => BookingScreen(
+                                api: widget.api,
+                                doctor: doc,
+                                providerId: widget.facility['id'].toString(),
+                                specialtyId: widget.specialty['id'].toString(),
+                                activated: widget.activated,
+                              ),
+                            ),
+                          )
+                      : null,
+                ),
+              ],
+            ),
+          ),
+        ),
+        body: ListView(
+          padding: const EdgeInsets.all(MtTokens.space4),
+          children: [
+            if (_loading)
+              const MtLoadingState()
+            else if (_error != null)
+              MtErrorState(message: _error!, onRetry: _load)
+            else
+              MtCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        MtAvatar(
+                          name: doc['name']?.toString() ?? '',
+                          photoUrl:
+                              (doc['photoUrl']?.toString().isNotEmpty ?? false)
+                                  ? doc['photoUrl'].toString()
+                                  : widget.api.photoUrl(
+                                      '/me/doctors/${doc['doctorUserId']}/photo',
+                                      doc['photoPath']?.toString(),
+                                    ),
+                          authToken: widget.api.token,
+                          size: 64,
+                        ),
+                        const SizedBox(width: MtTokens.space3),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(doc['name']?.toString() ?? '—',
+                                  style: MtTokens.screenTitle),
+                              Text(
+                                [specAr, specEn]
+                                    .where((e) => e.isNotEmpty)
+                                    .join(' · '),
+                                style: MtTokens.rowSubtitle,
+                              ),
+                              Text(
+                                '${CareCopy.doctorFacilityLabel}: $facilityName',
+                                style: MtTokens.eyebrow,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (qualifications != null) ...[
+                      const MtSectionHead(
+                          label: CareCopy.doctorQualificationsLabel),
+                      Text(
+                        qualifications is List
+                            ? qualifications.join(' · ')
+                            : qualifications.toString(),
+                        style: MtTokens.rowSubtitle,
+                      ),
+                    ],
+                    if (years != null) ...[
+                      const MtSectionHead(
+                          label: CareCopy.doctorExperienceLabel),
+                      Text(
+                        CareCopy.doctorExperienceYears(years.toInt()),
+                        style: MtTokens.rowSubtitle,
+                      ),
+                    ],
+                    if (languages.isNotEmpty) ...[
+                      const MtSectionHead(label: CareCopy.doctorsLanguagesLabel),
+                      Wrap(
+                        spacing: MtTokens.space2,
+                        runSpacing: MtTokens.space2,
+                        children: [
+                          for (final lang in languages) MtChip(label: lang),
+                        ],
+                      ),
+                    ],
+                    if ((doc['bioAr']?.toString() ?? '').isNotEmpty) ...[
+                      const MtSectionHead(label: CareCopy.doctorsBioLabel),
+                      Text(doc['bioAr'].toString(), style: MtTokens.rowSubtitle),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

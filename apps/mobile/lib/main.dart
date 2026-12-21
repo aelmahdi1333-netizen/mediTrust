@@ -2289,7 +2289,7 @@ class _HomeState extends State<Home> {
             ),
             onOpenDoctors: () => Navigator.of(context).push<void>(
               MaterialPageRoute(
-                builder: (_) => DoctorsScreen(
+                builder: (_) => BookingFlowFacilitiesScreen(
                   api: CareApi(origin: apiOrigin, token: api.token),
                   activated: account?['activatedAt'] != null &&
                       account?['isGuest'] != true,
