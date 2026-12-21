@@ -591,6 +591,7 @@ model Specialty {
   active Boolean @default(true)
   providers ProviderSpecialty[]
   doctors DoctorProfile[]
+  appointments Appointment[]
   @@index([active, sortOrder, nameAr, id])
 }
 
@@ -667,6 +668,8 @@ model Appointment {
   doctorProfile DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Restrict)
   providerId String @db.Uuid
   provider Provider @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  specialtyId String? @db.Uuid
+  specialty Specialty? @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
   slotId String? @db.Uuid
   slot AvailabilitySlot? @relation(fields: [slotId, doctorProfileId, providerId], references: [id, doctorProfileId, providerId], onDelete: Restrict)
   status AppointmentStatus @default(CONFIRMED)

@@ -4,7 +4,7 @@ import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from '
 import { createHash,randomUUID } from 'node:crypto';
 import { Accounts,CurrentIdentity,OidcGuard,requireActivated,type Identity } from './auth.js';
 import { Prisma } from './generated/prisma/client.js';
-import { PatientData,patientAudit } from './patient-data.js';
+import { PatientData,patientAudit,lockBookingPatient } from './patient-data.js';
 import { createUserNotification } from './v2-helpers.js';
 import { appointmentLimits,bookableWindow,ClinicDirectory } from './clinic-directory.js';
 
@@ -28,13 +28,13 @@ class AppointmentQuery {
  @IsOptional() @IsString() @MaxLength(300) cursor?:string;
 }
 const appointmentSelect={id:true,status:true,scheduledFor:true,durationMinutes:true,reason:true,patientId:true,dependentId:true,
- dependent:{select:{fullName:true}},doctorProfile:{select:{userId:true,user:{select:{displayName:true}},specialty:{select:{nameAr:true}}}},
+ dependent:{select:{fullName:true}},doctorProfile:{select:{userId:true,user:{select:{displayName:true}}}},specialty:{select:{nameAr:true}},
  provider:{select:{id:true,name:true,area:true}},createdAt:true,cancelledAt:true,cancelReason:true} as const;
 type Row=Prisma.AppointmentGetPayload<{select:typeof appointmentSelect}>;
 function serialize(a:Row){
  return {id:a.id,status:a.status,scheduledFor:a.scheduledFor,durationMinutes:a.durationMinutes,reason:a.reason,patientId:a.patientId,
  dependentId:a.dependentId,dependentName:a.dependent?.fullName??null,doctorUserId:a.doctorProfile.userId,
- doctorName:a.doctorProfile.user.displayName||'Doctor',specialtyNameAr:a.doctorProfile.specialty?.nameAr??null,
+ doctorName:a.doctorProfile.user.displayName||'Doctor',specialtyNameAr:a.specialty?.nameAr??null,
  providerId:a.provider.id,providerName:a.provider.name,providerArea:a.provider.area,createdAt:a.createdAt,cancelledAt:a.cancelledAt,cancelReason:a.cancelReason};
 }
 type Tx=Prisma.TransactionClient;
@@ -47,7 +47,7 @@ async function verifyDependent(tx:Tx,patientId:string,dependentId:string|null|un
 async function appointment(tx:Tx,patientId:string,id:string){
  const row=await tx.appointment.findFirst({where:{id,patientId},select:appointmentSelect});if(!row)throw new NotFoundException();return serialize(row);
 }
-async function lockSlot(tx:Tx,id:string,doctorUserId:string,providerId:string,specialtyId?:string):Promise<SlotRow>{
+async function lockSlot(tx:Tx,id:string,doctorUserId:string,providerId:string,specialtyId:string):Promise<SlotRow>{
  const [slot]=await tx.$queryRaw<SlotRow[]>`SELECT s.id,s."doctorProfileId",s."providerId",d."specialtyId",s."startsAt",s."endsAt",s.status::text AS status
  FROM "AvailabilitySlot" s JOIN "DoctorProfile" d ON d.id=s."doctorProfileId"
  JOIN "User" u ON u.id=d."userId" JOIN "Provider" p ON p.id=s."providerId" JOIN "Company" c ON c.id=p."companyId"
@@ -59,7 +59,9 @@ async function lockSlot(tx:Tx,id:string,doctorUserId:string,providerId:string,sp
  FOR UPDATE OF s`;
  if(!slot)unavailable();
  if(slot.providerId!==providerId.toLowerCase())throw new ConflictException('SLOT_FACILITY_MISMATCH');
- if(specialtyId&&slot.specialtyId!==specialtyId.toLowerCase())throw new ConflictException('SLOT_SPECIALTY_MISMATCH');
+ if(slot.specialtyId!==specialtyId.toLowerCase())throw new ConflictException('SLOT_SPECIALTY_MISMATCH');
+ const [relationship]=await tx.$queryRaw<{active:boolean}[]>`SELECT public.medical_lock_booking_relationship(${slot.doctorProfileId}::uuid,${slot.providerId}::uuid,${specialtyId}::uuid) AS active`;
+ if(!relationship?.active)unavailable();
  if(slot.status!=='OPEN')unavailable();
  const now=bookableWindow();
  if(slot.startsAt<now.from||slot.startsAt>now.to||slot.startsAt<=new Date())unavailable();
@@ -78,9 +80,9 @@ async function alert(tx:Tx,userId:string,event:'created'|'cancelled'|'reschedule
  await createUserNotification(tx,userId,'TASK_REMINDER','موعد طبي',messages[event]);
  await patientAudit(tx,userId,id,'medical.appointment.'+event);
 }
-type LockedAppointment={id:string;status:string;scheduledFor:Date;slotId:string|null;doctorProfileId:string;providerId:string;doctorUserId:string};
+type LockedAppointment={id:string;status:string;scheduledFor:Date;slotId:string|null;doctorProfileId:string;providerId:string;specialtyId:string|null;doctorUserId:string};
 async function lockAppointment(tx:Tx,patientId:string,id:string){
- const [a]=await tx.$queryRaw<LockedAppointment[]>`SELECT a.id,a.status::text,a."scheduledFor",a."slotId",a."doctorProfileId",a."providerId",d."userId" AS "doctorUserId"
+ const [a]=await tx.$queryRaw<LockedAppointment[]>`SELECT a.id,a.status::text,a."scheduledFor",a."slotId",a."doctorProfileId",a."providerId",a."specialtyId",d."userId" AS "doctorUserId"
  FROM "Appointment" a JOIN "DoctorProfile" d ON d.id=a."doctorProfileId" WHERE a.id=${id}::uuid AND a."patientId"=${patientId}::uuid FOR UPDATE OF a`;
  if(!a)throw new NotFoundException();
  if(a.status!=='CONFIRMED'||a.scheduledFor.getTime()-Date.now()<=appointmentLimits().cutoffMinutes*60000)notCancellable();
@@ -98,13 +100,17 @@ export class AppointmentService {
   const dependentId=dto.dependentId??null,reason=dto.reason??null;
   const hash=createHash('sha256').update(JSON.stringify({doctorUserId:dto.doctorUserId,providerId:dto.providerId.toLowerCase(),specialtyId:dto.specialtyId.toLowerCase(),slotId:dto.slotId,dependentId,reason})).digest('hex');
   return this.patients.scoped(userId,async(tx,patientId)=>{
+   await lockBookingPatient(tx,patientId,userId);
    await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(${userId+':'+key},73))) AS lock`;
    const replay=await tx.idempotencyKey.findUnique({where:{userId_key:{userId,key}},select:{requestHash:true,appointmentId:true}});
    if(replay){if(replay.requestHash!==hash)throw new ConflictException('IDEMPOTENCY_KEY_REUSED');return {appointment:await appointment(tx,patientId,replay.appointmentId)};}
-   await verifyDependent(tx,patientId,dependentId);
+   if(dependentId){
+    const owned=await tx.$queryRaw<{id:string}[]>`SELECT id FROM "FamilyDependent" WHERE id=${dependentId}::uuid AND "patientId"=${patientId}::uuid FOR KEY SHARE`;
+    if(!owned.length)throw new ForbiddenException('DEPENDENT_NOT_OWNED');
+   }
    const slot=await lockSlot(tx,dto.slotId,dto.doctorUserId,dto.providerId,dto.specialtyId);
    const id=randomUUID();
-   await tx.appointment.create({data:{id,patientId,dependentId,doctorProfileId:slot.doctorProfileId,providerId:slot.providerId,slotId:slot.id,scheduledFor:slot.startsAt,durationMinutes:(slot.endsAt.getTime()-slot.startsAt.getTime())/60000,reason,createdByUserId:userId},select:{id:true}});
+   await tx.appointment.create({data:{id,patientId,dependentId,doctorProfileId:slot.doctorProfileId,providerId:slot.providerId,specialtyId:dto.specialtyId,slotId:slot.id,scheduledFor:slot.startsAt,durationMinutes:(slot.endsAt.getTime()-slot.startsAt.getTime())/60000,reason,createdByUserId:userId},select:{id:true}});
    await tx.idempotencyKey.create({data:{userId,key,requestHash:hash,appointmentId:id},select:{id:true}});
    await tx.personalTask.create({data:{id,patientId,kind:'APPOINTMENT',title:'موعد طبي',dueAt:reminderTime(slot)},select:{id:true}});
    await alert(tx,userId,'created',id);
@@ -124,6 +130,7 @@ export class AppointmentService {
  }
  async cancel(userId:string,id:string,reason?:string|null){
   return this.patients.scoped(userId,async(tx,patientId)=>{
+   await lockBookingPatient(tx,patientId,userId);
    const a=await lockAppointment(tx,patientId,id);
    await tx.appointment.update({where:{id},data:{status:'CANCELLED_BY_PATIENT',cancelledAt:new Date(),cancelReason:reason??null,version:{increment:1}},select:{id:true}});
    await releaseSlot(tx,a.slotId);
@@ -134,8 +141,10 @@ export class AppointmentService {
  }
  async reschedule(userId:string,id:string,slotId:string){
   return this.patients.scoped(userId,async(tx,patientId)=>{
+   await lockBookingPatient(tx,patientId,userId);
    const a=await lockAppointment(tx,patientId,id);
-   const slot=await lockSlot(tx,slotId,a.doctorUserId,a.providerId);
+   if(!a.specialtyId)throw new ConflictException('SLOT_SPECIALTY_MISMATCH');
+   const slot=await lockSlot(tx,slotId,a.doctorUserId,a.providerId,a.specialtyId);
    await tx.appointment.update({where:{id},data:{slotId:slot.id,scheduledFor:slot.startsAt,durationMinutes:(slot.endsAt.getTime()-slot.startsAt.getTime())/60000,version:{increment:1}},select:{id:true}});
    await releaseSlot(tx,a.slotId);
    await tx.personalTask.deleteMany({where:{id,patientId}});

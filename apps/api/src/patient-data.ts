@@ -73,6 +73,14 @@ export async function patientAudit(tx: Prisma.TransactionClient, userId: string,
   await tx.auditEvent.create({ data: { actorId: userId, resourceId, action }, select: { id: true } });
 }
 
+export async function lockBookingPatient(tx: Prisma.TransactionClient, patientId: string, userId?: string) {
+  await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(${patientId}, 74))) AS lock`;
+  if (userId) {
+    const user = await tx.user.findUnique({where:{id:userId},select:{disabledAt:true}});
+    if (!user || user.disabledAt) throw new ForbiddenException('Account disabled');
+  }
+}
+
 export async function lockEmergencyProfile(tx: Prisma.TransactionClient, patientId: string) {
   await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${patientId}, 0))) AS lock`;
 }

@@ -14,7 +14,7 @@ import { ReminderDispatcher } from './reminders.js';
 import type { DependentRelation, EntryKind, NotificationKind, Prisma, ReviewRequestStatus, ReviewTarget } from './generated/prisma/client.js';
 import { decryptModelApiKey, encryptModelApiKey } from './model-secrets.js';
 import { geminiDrugInteractionCheck } from './ocr-adapters.js';
-import { PatientData, patientAudit } from './patient-data.js';
+import { PatientData, patientAudit, lockBookingPatient } from './patient-data.js';
 import { PrivateImages, sha256 } from './storage.js';
 import { buildLabTrends, createUserNotification, deterministicDrugWarnings } from './v2-helpers.js';
 
@@ -1260,6 +1260,7 @@ export class V2FeaturesController {
     const user = await this.accounts.current(identity);
     requireActivated(user);
     return this.patients.scoped(user.id, async (tx, patientId) => {
+      await lockBookingPatient(tx,patientId,user.id);
       const linked=await tx.familyDependent.findFirst({where:{id,patientId},select:{_count:{select:{documents:true,appointments:true}}}});
       if(linked&&(linked._count.documents||linked._count.appointments))throw new ConflictException('Dependent has linked medical records or appointments');
       const deleted = await tx.familyDependent.deleteMany({ where: { id, patientId } });

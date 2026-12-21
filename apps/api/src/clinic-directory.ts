@@ -18,7 +18,7 @@ type Q = Db | Prisma.TransactionClient;
 const visibleProvider = Prisma.sql`p.active AND c.status = 'ACTIVE'`;
 const visibleDoctor = Prisma.sql`d.active AND u."disabledAt" IS NULL AND ${visibleProvider} AND EXISTS (
  SELECT 1 FROM "Membership" m WHERE m."userId"=d."userId" AND m."companyId"=p."companyId" AND m.role='DOCTOR' AND m."endedAt" IS NULL
-) AND (d."specialtyId" IS NULL OR sp.active)`;
+) AND sp.active AND EXISTS (SELECT 1 FROM "ProviderSpecialty" ps WHERE ps."providerId"=p.id AND ps."specialtyId"=d."specialtyId")`;
 const escaped = (v:string) => '%' + v.replace(/[\\%_]/g, '\\$&') + '%';
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function decodeCursor(value:string | undefined, count:number):string[]|null {

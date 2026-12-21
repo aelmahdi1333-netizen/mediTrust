@@ -10,7 +10,7 @@ import {
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
 import { generateJoinCode, InvitationsMail } from './companies.js';
-import { PatientData } from './patient-data.js';
+import { PatientData, lockBookingPatient } from './patient-data.js';
 import { getPrivacyConfig } from './privacy-config.js';
 import { Db } from './db.js';
 import { encryptModelApiKey } from './model-secrets.js';
@@ -1011,6 +1011,7 @@ export class AccountController {
 
       if (patientId) {
         await PatientData.scopedTransaction(tx,req.userId,async(tx,patientId)=>{
+        await lockBookingPatient(tx,patientId);
         await tx.availabilitySlot.updateMany({where:{appointments:{some:{patientId,status:'CONFIRMED'}},status:'BOOKED'},data:{status:'OPEN'}});
         await tx.appointment.deleteMany({where:{patientId}});
         await tx.emergencyProfile.deleteMany({ where: { patientId } });
