@@ -21,6 +21,9 @@ import { AccountController } from './account.controller.js';
 import { V2FeaturesController } from './v2-features.controller.js';
 import { createUserNotification } from './v2-helpers.js';
 
+import { BookingController } from './booking.controller.js';
+import { BookingEngine } from './booking-engine.js';
+
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 export const isGoogleEmail = (email: string) => /@(?:gmail|googlemail)\.com$/i.test(email.trim());
 
@@ -391,6 +394,7 @@ export class PortalController {
   }
 }
 
-@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController, DoctorController, V2FeaturesController],
-  providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency, ReminderDispatcher] })
+@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController, DoctorController, V2FeaturesController, BookingController],
+  providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency, ReminderDispatcher, BookingEngine] })
 export class AppModule {}
+

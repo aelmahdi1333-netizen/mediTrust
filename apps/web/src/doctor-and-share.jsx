@@ -343,7 +343,7 @@ export function DoctorWorkspace({ api, run, saving }) {
             ? data.defaultProvider
             : (data.providers.find((p) => p !== "manual") ?? "manual");
         setProvider(nextDefault);
-        setConsent(nextDefault === "openai" || nextDefault === "claude" || nextDefault === "gemini");
+        setConsent(false);
         setProviderInitialized(true);
       }
     } catch (err) {
@@ -601,10 +601,15 @@ export function DoctorWorkspace({ api, run, saving }) {
                   params.set("note", String(data.get("note")).trim());
                 }
                 run(async () => {
-                  await api(
-                    `/doctor/patients/${patient.id}/documents?${params}`,
-                    { body: file, type: file.type },
-                  );
+                  try {
+                    await api(
+                      `/doctor/patients/${patient.id}/documents?${params}`,
+                      { body: file, type: file.type },
+                    );
+                  } catch (err) {
+                    setUploadError(err?.message || "تعذّر حفظ التقرير. راجع الموافقة وحاول تاني.");
+                    throw err;
+                  }
                   form.reset();
                   setUploadError("");
                   const nextDefault =
@@ -642,7 +647,8 @@ export function DoctorWorkspace({ api, run, saving }) {
                   onChange={(e) => {
                     const next = e.target.value;
                     setProvider(next);
-                    setConsent(next === "openai" || next === "claude" || next === "gemini");
+                    setConsent(false);
+                    setUploadError("");
                   }}
                 >
                   {providers.map((p) => (

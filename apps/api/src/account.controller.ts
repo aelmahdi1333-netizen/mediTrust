@@ -1004,6 +1004,7 @@ export class AccountController {
       });
       if (!req || req.kind !== 'DELETION') throw new NotFoundException('Deletion request not found');
 
+      await tx.$queryRaw`SELECT public.clinic_purge_bookings(${req.id}::uuid,${actor.id}::uuid)`;
       const patientId = req.user.patientProfile?.id ?? null;
       let deletedDocuments = 0;
       let deletedEntries = 0;

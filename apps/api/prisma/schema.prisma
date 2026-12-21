@@ -32,6 +32,10 @@ enum MembershipRole {
 }
 
 model User {
+  clinicAccess ClinicTenantAccess[]
+  appointmentHolds AppointmentHold[]
+  bookedAppointments Appointment[]
+  clinicDoctors Doctor[] @relation("ClinicDoctorAccount")
   id             String         @id @default(uuid()) @db.Uuid
   subject        String         @unique
   email          String         @unique
@@ -85,6 +89,7 @@ model SupportRequest {
 }
 
 model PatientProfile {
+  appointments Appointment[]
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @unique @db.Uuid
   user      User     @relation(fields: [userId], references: [id])
@@ -261,6 +266,7 @@ enum InvoiceStatus {
 }
 
 model Company {
+  clinicTenant ClinicTenant?
   id                 String        @id @default(uuid()) @db.Uuid
   name               String
   type               CompanyType   @default(COMPANY)
@@ -451,6 +457,7 @@ enum NotificationAudience {
 }
 
 model Notification {
+  realtimeOutbox RealtimeNotificationOutbox?
   id        String               @id @default(uuid()) @db.Uuid
   userId    String               @db.Uuid
   user      User                 @relation(fields: [userId], references: [id], onDelete: NoAction)
@@ -512,6 +519,7 @@ enum DependentRelation {
 }
 
 model FamilyDependent {
+  appointments Appointment[]
   id             String            @id @default(uuid()) @db.Uuid
   patientId      String            @db.Uuid
   patient        PatientProfile    @relation(fields: [patientId], references: [id], onDelete: NoAction)
@@ -530,4 +538,211 @@ model FamilyDependent {
   updatedAt      DateTime          @updatedAt
 
   @@index([patientId, createdAt])
+  @@unique([id, patientId])
+}
+
+model ClinicTenant {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @unique @db.Uuid
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  nameAr String
+  nameEn String
+  active Boolean @default(true)
+  publicBooking Boolean @default(false)
+  branches Branch[]
+  doctors Doctor[]
+  access ClinicTenantAccess[]
+  sponsors ClinicSponsor[]
+}
+
+model ClinicTenantAccess {
+  tenantId String @db.Uuid
+  userId String @db.Uuid
+  tenant ClinicTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  active Boolean @default(true)
+  @@id([tenantId, userId])
+  @@index([userId])
+}
+
+model Branch {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  tenant ClinicTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  nameAr String
+  nameEn String
+  logoUrl String?
+  hotline String?
+  themeKey String?
+  timezone String
+  active Boolean @default(true)
+  specialties Specialty[]
+  @@unique([tenantId, id])
+}
+
+model Specialty {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  branchId String @db.Uuid
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  nameAr String
+  nameEn String
+  iconKey String?
+  active Boolean @default(true)
+  schedules DoctorClinicSchedule[]
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId])
+}
+
+model Doctor {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  tenant ClinicTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  doctorUserId String @db.Uuid
+  profile User @relation("ClinicDoctorAccount", fields: [doctorUserId], references: [id], onDelete: Restrict)
+  nameAr String
+  nameEn String
+  bioAr String?
+  bioEn String?
+  photoUrl String?
+  active Boolean @default(true)
+  schedules DoctorClinicSchedule[]
+  @@unique([tenantId, doctorUserId])
+  @@unique([tenantId, id, doctorUserId])
+}
+
+model DoctorClinicSchedule {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  doctorId String @db.Uuid
+  doctorUserId String @db.Uuid
+  doctor Doctor @relation(fields: [tenantId, doctorId, doctorUserId], references: [tenantId, id, doctorUserId], onDelete: Restrict)
+  specialtyId String @db.Uuid
+  specialty Specialty @relation(fields: [tenantId, specialtyId], references: [tenantId, id], onDelete: Restrict)
+  weekday Int
+  startMinute Int
+  endMinute Int
+  slotMinutes Int
+  fee Decimal? @db.Decimal(12, 2)
+  currency String?
+  active Boolean @default(true)
+  slots AppointmentSlot[]
+  @@unique([tenantId, doctorId, doctorUserId, id])
+  @@index([tenantId, doctorId, weekday])
+  @@index([tenantId, specialtyId])
+}
+
+model ClinicSponsor {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  tenant ClinicTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  nameAr String
+  nameEn String
+  active Boolean @default(true)
+  appointments Appointment[]
+  @@unique([tenantId, id])
+}
+
+enum AppointmentHoldStatus {
+  ACTIVE
+  EXPIRED
+  CONSUMED
+  RELEASED
+}
+
+enum ClinicAppointmentStatus {
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum ClinicVisitType {
+  FIRST_VISIT
+  FOLLOW_UP
+}
+
+model AppointmentSlot {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  doctorId String @db.Uuid
+  doctorUserId String @db.Uuid
+  scheduleId String @db.Uuid
+  schedule DoctorClinicSchedule @relation(fields: [tenantId, doctorId, doctorUserId, scheduleId], references: [tenantId, doctorId, doctorUserId, id], onDelete: Restrict)
+  startAt DateTime @db.Timestamptz(3)
+  endAt DateTime @db.Timestamptz(3)
+  active Boolean @default(true)
+  holds AppointmentHold[]
+  appointments Appointment[]
+  @@unique([tenantId, id])
+  @@unique([doctorUserId, startAt])
+  @@unique([tenantId, id, doctorUserId, startAt, endAt])
+  @@index([tenantId, doctorId, startAt])
+}
+
+model AppointmentHold {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  slotId String @db.Uuid
+  slot AppointmentSlot @relation(fields: [tenantId, slotId], references: [tenantId, id], onDelete: Restrict)
+  ownerUserId String @db.Uuid
+  owner User @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
+  status AppointmentHoldStatus @default(ACTIVE)
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  appointment Appointment?
+  @@unique([tenantId, id, slotId, ownerUserId])
+  @@index([tenantId, slotId, status, expiresAt])
+}
+
+model Appointment {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  slotId String @db.Uuid
+  doctorUserId String @db.Uuid
+  startAt DateTime @db.Timestamptz(3)
+  endAt DateTime @db.Timestamptz(3)
+  slot AppointmentSlot @relation(fields: [tenantId, slotId, doctorUserId, startAt, endAt], references: [tenantId, id, doctorUserId, startAt, endAt], onDelete: Restrict)
+  patientId String @db.Uuid
+  patient PatientProfile @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  dependentId String? @db.Uuid
+  dependent FamilyDependent? @relation(fields: [dependentId, patientId], references: [id, patientId], onDelete: Cascade)
+  bookedByUserId String @db.Uuid
+  bookedBy User @relation(fields: [bookedByUserId], references: [id], onDelete: Restrict)
+  holdId String @unique @db.Uuid
+  hold AppointmentHold @relation(fields: [tenantId, holdId, slotId, bookedByUserId], references: [tenantId, id, slotId, ownerUserId], onDelete: Restrict)
+  visitType ClinicVisitType
+  status ClinicAppointmentStatus @default(PENDING)
+  firstName String
+  lastName String
+  gender String
+  dateOfBirth DateTime @db.Date
+  contactMobile String
+  contactEmail String?
+  requestChannel String
+  sponsorId String? @db.Uuid
+  sponsor ClinicSponsor? @relation(fields: [tenantId, sponsorId], references: [tenantId, id], onDelete: Restrict)
+  fee Decimal? @db.Decimal(12, 2)
+  currency String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  cancelledAt DateTime? @db.Timestamptz(3)
+  remindedAt DateTime? @db.Timestamptz(3)
+  @@unique([tenantId, holdId, slotId, bookedByUserId])
+  @@index([tenantId, patientId, startAt])
+  @@index([tenantId, doctorUserId, startAt])
+}
+
+
+
+model RealtimeNotificationOutbox {
+  notificationId String @id @db.Uuid
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  nextAttemptAt DateTime @default(now()) @db.Timestamptz(3)
+  attempts Int @default(0)
+  dispatchedAt DateTime? @db.Timestamptz(3)
+  failedAt DateTime? @db.Timestamptz(3)
 }

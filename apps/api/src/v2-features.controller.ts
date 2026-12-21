@@ -11,6 +11,7 @@ import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from 
 import { InvitationsMail } from './companies.js';
 import { Db, required } from './db.js';
 import { ReminderDispatcher } from './reminders.js';
+import { realtimeSession } from './supabase-realtime.js';
 import type { DependentRelation, EntryKind, NotificationKind, Prisma, ReviewRequestStatus, ReviewTarget } from './generated/prisma/client.js';
 import { decryptModelApiKey, encryptModelApiKey } from './model-secrets.js';
 import { geminiDrugInteractionCheck } from './ocr-adapters.js';
@@ -195,6 +196,28 @@ export class V2FeaturesController {
       return {
         warnings: deterministic,
         summary: 'لا توجد أدوية مسجّلة حاليًا في السجل للفحص. أضف أدويتك أو اكتب اسم دواء جديد للفحص.',
+        aiUsed: false,
+        disclaimer: 'هذا الفحص استرشادي فقط ولا يغني عن استشارة الطبيب أو الصيدلي.',
+      };
+    }
+
+    const allowAi = Boolean(
+      await this.db.user.findFirst({
+        where: {
+          id: patientUserId,
+          OR: [
+            { platformRole: 'OPERATOR' },
+            { activatedAt: { not: null } },
+            { memberships: { some: { endedAt: null, company: { status: 'ACTIVE' } } } },
+          ],
+        },
+        select: { id: true },
+      }),
+    );
+    if (!allowAi) {
+      return {
+        warnings: deterministic,
+        summary: 'تم إجراء الفحص المحلي فقط. تحليل التداخلات بنماذج الذكاء الاصطناعي متاح بعد تفعيل حسابك من الإدارة.',
         aiUsed: false,
         disclaimer: 'هذا الفحص استرشادي فقط ولا يغني عن استشارة الطبيب أو الصيدلي.',
       };
@@ -430,6 +453,13 @@ export class V2FeaturesController {
   }
 
   // ==================== 4. NOTIFICATIONS & TASK REMINDERS ====================
+  @Get('me/notifications/realtime-session')
+  @Header('Cache-Control', 'no-store')
+  async notificationRealtimeSession(@CurrentIdentity() identity: Identity) {
+    const user = await this.accounts.current(identity);
+    return realtimeSession(user.id);
+  }
+
   @Get('me/notifications')
   async notifications(@CurrentIdentity() identity: Identity) {
     const user = await this.accounts.current(identity);
@@ -1253,6 +1283,7 @@ export class V2FeaturesController {
   async deleteDependent(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
     const user = await this.accounts.current(identity);
     return this.patients.scoped(user.id, async (tx, patientId) => {
+      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${'clinic-owner:' + user.id},0))) AS lock`;
       const deleted = await tx.familyDependent.deleteMany({ where: { id, patientId } });
       if (!deleted.count) throw new NotFoundException();
       return { deleted: true };

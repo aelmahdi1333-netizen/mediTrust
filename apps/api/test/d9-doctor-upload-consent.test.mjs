@@ -23,3 +23,10 @@ test('D9: DoctorWorkspace shows inline consent error and never sends consent=1 w
   assert.equal(src.includes('if (external && consent) params.set("consent", "1")'), true);
   assert.equal(src.includes('يجب الموافقة على إرسال الصورة لمزوّد القراءة الذكية المختار قبل الإرسال.'), true);
 });
+
+test('D9: DoctorWorkspace never auto-ticks consent; only the checkbox sets it', () => {
+  const src = readFileSync(new URL('../../web/src/doctor-and-share.jsx', import.meta.url), 'utf8');
+  assert.equal(src.includes('setConsent(next === "openai"'), false);
+  assert.equal(src.includes('setConsent(nextDefault === "openai"'), false);
+  assert.equal(src.includes('setConsent(e.target.checked)'), true);
+});

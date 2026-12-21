@@ -63,6 +63,7 @@ test('MT-30: server-side ReminderDispatcher delivers via Web Push when subscribe
 
   const dispatcher = new ReminderDispatcher(db, mail);
   const res = await dispatcher.dispatchDueReminders(new Date(), async (sub, payload) => {
+    assert.deepEqual(payload, { title: 'mediTrust', body: 'Open the app to view your reminder.', url: '/' });
     pushes.push({ endpoint: sub.endpoint, title: payload.title });
     return true;
   });

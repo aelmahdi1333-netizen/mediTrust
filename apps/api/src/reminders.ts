@@ -21,6 +21,9 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     if (process.env.NODE_ENV === 'test' || process.env.REMINDERS_SCHEDULER_ENABLED === 'false') return;
     this.timer = setInterval(() => {
+      void this.dispatchClinicReminders().catch((err) => {
+        console.error('Clinic reminder dispatch failed', err instanceof Error ? err.name : 'UnknownError');
+      });
       void this.dispatchDueReminders().catch((err) => {
         console.error('Reminder dispatch failed', err instanceof Error ? err.name : 'UnknownError');
       });
@@ -29,6 +32,11 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
+  }
+
+  async dispatchClinicReminders() {
+    const [row] = await this.db.$queryRaw<{ count: number }[]>`SELECT public.clinic_dispatch_reminders() AS count`;
+    return row.count;
   }
 
   vapidPublicKey(): string | null {
@@ -92,6 +100,7 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
 
       await createUserNotification(this.db, user.id, 'TASK_REMINDER', title, body, 'USER');
 
+      const pushSignal = { title: 'mediTrust', body: 'Open the app to view your reminder.', url: '/' };
       let deliveredByPush = false;
       const subs = user.pushSubscriptions ?? [];
       if (subs.length > 0 && (deliverPush || this.vapidPublicKey())) {
@@ -99,8 +108,8 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
           let delivered = false;
           try {
             delivered = deliverPush
-              ? await deliverPush(sub, { title, body, url: '/' })
-              : await this.sendWebPushSignal(sub, { title, body, url: '/' });
+              ? await deliverPush(sub, pushSignal)
+              : await this.sendWebPushSignal(sub, pushSignal);
           } catch (err: unknown) {
             const statusCode = typeof err === 'object' && err !== null && 'statusCode' in err
               ? Number((err as { statusCode?: unknown }).statusCode)
@@ -109,7 +118,7 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
               await this.db.pushSubscription.deleteMany({ where: { id: sub.id } }).catch(() => {});
             }
           }
-          console.info('Reminder push delivery attempt', { taskId: task.id, subscriptionId: sub.id, delivered });
+          console.info('Reminder push delivery attempt', { delivered });
           if (delivered) {
             deliveredByPush = true;
             pushSent += 1;

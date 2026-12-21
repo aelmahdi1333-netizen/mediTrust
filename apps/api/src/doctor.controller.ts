@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers,
-  NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards,
+  NotFoundException, Param, ParseUUIDPipe, Post, Query, UnprocessableEntityException, UseGuards,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import {
@@ -10,7 +10,7 @@ import {
 import { Accounts, CurrentIdentity, OidcGuard, type Identity } from './auth.js';
 import { Db } from './db.js';
 import type { DocumentKind, EntryKind } from './generated/prisma/client.js';
-import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from './ocr-policy.js';
+import { availableOcrProviders, defaultOcrProvider, needsExternalConsent, selectOcrProvider } from './ocr-policy.js';
 import { validatedDetails } from './patient-data.js';
 import { PrivateImages, safeDocument, sha256 } from './storage.js';
 import { createUserNotification } from './v2-helpers.js';
@@ -151,7 +151,17 @@ export class DoctorController {
     if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
     const { doctor, hospital } = await this.doctorContext(identity, query.companyId);
     const { providers } = await this.enabledServerProviders();
-    const selection = selectOcrProvider(query.provider, query.consent, providers);
+    // Resolve first so the consent guard checks the provider that will actually be used.
+    // A placeholder consent lets selectOcrProvider resolve an external provider without
+    // throwing its generic 400; the explicit check below returns the Arabic 422 instead.
+    const selection = selectOcrProvider(
+      query.provider,
+      needsExternalConsent(query.provider ?? '') ? '1' : query.consent,
+      providers,
+    );
+    if (needsExternalConsent(selection.provider) && query.consent !== '1') {
+      throw new UnprocessableEntityException("لا يمكن إرسال صورة التقرير إلى مزوّد قراءة خارجي بدون موافقة الطبيب الصريحة. لم يُحفظ أي شيء.");
+    }
     const { bytes: normalized, mimeType, ext } = await safeDocument(body, type.split(';', 1)[0]);
     const digest = sha256(normalized);
 
