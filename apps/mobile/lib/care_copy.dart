@@ -195,6 +195,10 @@ class CareCopy {
 
   static String formatDate(String? iso) {
     if (iso == null || iso.isEmpty) return '—';
+    final dateOnly = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(iso);
+    if (dateOnly != null) {
+      return '${dateOnly.group(3)}/${dateOnly.group(2)}/${dateOnly.group(1)}';
+    }
     final d = DateTime.tryParse(iso)?.toLocal();
     if (d == null) return '—';
     final dd = d.day.toString().padLeft(2, '0');

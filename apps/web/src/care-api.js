@@ -24,8 +24,8 @@ export function createCareApi(api) {
     providerDetail: (providerId) => api(`/me/providers/${encodeURIComponent(providerId)}`),
     providerSpecialties: (providerId) =>
       api(`/me/providers/${encodeURIComponent(providerId)}/specialties`),
-    providerSpecialtyDoctors: (providerId, specialtyId) =>
-      api(`/me/providers/${encodeURIComponent(providerId)}/specialties/${encodeURIComponent(specialtyId)}/doctors`),
+    providerSpecialtyDoctors: (providerId, specialtyId, params) =>
+      api(`/me/providers/${encodeURIComponent(providerId)}/specialties/${encodeURIComponent(specialtyId)}/doctors${buildQuery(params)}`),
     specialties: () => api('/me/specialties'),
     doctors: (params) => api(`/me/doctors${buildQuery(params)}`),
     doctorDetail: (doctorUserId, providerId, specialtyId) =>

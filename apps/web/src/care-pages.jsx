@@ -32,7 +32,7 @@ function toDateInput(d) {
 
 function defaultRange() {
   const from = new Date();
-  const to = new Date(from.getTime() + 14 * 86_400_000);
+  const to = new Date(from.getTime() + 30 * 86_400_000);
   return { from: toDateInput(from), to: toDateInput(to) };
 }
 
@@ -903,12 +903,25 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
   const reqSeqRef = useRef(0);
   const attemptKeyRef = useRef(null);
 
+  const fetchAllPages = async (fetchPage) => {
+    const collected = [];
+    let cursor = undefined;
+    for (let i = 0; i < 10; i++) {
+      const res = await fetchPage({ limit: 50, cursor });
+      const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
+      collected.push(...items);
+      cursor = res?.nextCursor || null;
+      if (!cursor) break;
+    }
+    return collected;
+  };
+
   const loadFacilities = () => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
-    care.providers()
-      .then((res) => { if (seq === reqSeqRef.current) setFacilities(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])); })
+    fetchAllPages((p) => care.providers(p))
+      .then((list) => { if (seq === reqSeqRef.current) setFacilities(list); })
       .catch((err) => { if (seq === reqSeqRef.current) setError(careErrorMessage(err)); })
       .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
   };
@@ -942,8 +955,8 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
     setStep('doctor');
     setLoading(true);
     setError(null);
-    care.providerSpecialtyDoctors(facility.id, sp.id)
-      .then((res) => { if (seq === reqSeqRef.current) setDoctors(Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])); })
+    fetchAllPages((p) => care.providerSpecialtyDoctors(facility.id, sp.id, p))
+      .then((list) => { if (seq === reqSeqRef.current) setDoctors(list); })
       .catch((err) => { if (seq === reqSeqRef.current) setError(careErrorMessage(err)); })
       .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
   };

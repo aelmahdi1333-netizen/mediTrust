@@ -180,23 +180,33 @@ export function careErrorMessage(err) {
 // Match the repository's existing date formatting convention (dd/MM/yyyy HH:mm, ar-EG Latin numerals).
 export const careNumber = new Intl.NumberFormat('ar-EG-u-nu-latn');
 
+const cairoDateFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Africa/Cairo',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
+const cairoTimeFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Africa/Cairo',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 export function formatCareDate(iso) {
   if (!iso) return '—';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
+  return cairoDateFmt.format(d);
 }
 
 export function formatCareTime(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  const hh = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  return `${hh}:${min}`;
+  return cairoTimeFmt.format(d);
 }
 
 export function formatCareDateTime(iso) {

@@ -135,6 +135,7 @@ class CareApi {
     String? type,
     String? specialtyId,
     int limit = 20,
+    String? cursor,
   }) async =>
       Map<String, dynamic>.from(
         await _request(
@@ -146,6 +147,7 @@ class CareApi {
             'type': type,
             'specialtyId': specialtyId,
             'limit': '$limit',
+            'cursor': cursor,
           },
         ) as Map,
       );
@@ -169,15 +171,31 @@ class CareApi {
 
   Future<List<Map<String, dynamic>>> providerSpecialtyDoctors(
     String providerId,
-    String specialtyId,
-  ) async {
-    final res = await _request(
-      'GET',
-      '/me/providers/${Uri.encodeComponent(providerId)}/specialties/${Uri.encodeComponent(specialtyId)}/doctors',
-    );
-    if (res is List) return _list(res);
-    if (res is Map) return _list(res['items']);
-    return const [];
+    String specialtyId, {
+    int limit = 50,
+    String? cursor,
+  }) async {
+    final collected = <Map<String, dynamic>>[];
+    String? next = cursor;
+    for (var i = 0; i < 10; i++) {
+      final res = await _request(
+        'GET',
+        '/me/providers/${Uri.encodeComponent(providerId)}/specialties/${Uri.encodeComponent(specialtyId)}/doctors',
+        query: {'limit': '$limit', 'cursor': next},
+      );
+      if (res is List) {
+        collected.addAll(_list(res));
+        break;
+      }
+      if (res is Map) {
+        collected.addAll(_list(res['items']));
+        next = res['nextCursor']?.toString();
+        if (next == null || next.isEmpty) break;
+      } else {
+        break;
+      }
+    }
+    return collected;
   }
 
   Future<List<Map<String, dynamic>>> specialties() async {
@@ -1290,7 +1308,7 @@ class _BookingScreenState extends State<BookingScreen> {
       _error = null;
     });
     final now = DateTime.now();
-    final to = now.add(const Duration(days: 14));
+    final to = now.add(const Duration(days: 30));
     try {
       final results = await Future.wait([
         widget.api.availability(
@@ -1769,8 +1787,15 @@ class _BookingFlowFacilitiesScreenState
       _error = null;
     });
     try {
-      final res = await widget.api.providers();
-      if (mounted) setState(() => _items = CareApi._list(res['items']));
+      final collected = <Map<String, dynamic>>[];
+      String? cursor;
+      for (var i = 0; i < 10; i++) {
+        final res = await widget.api.providers(limit: 50, cursor: cursor);
+        collected.addAll(CareApi._list(res['items']));
+        cursor = res['nextCursor']?.toString();
+        if (cursor == null || cursor.isEmpty) break;
+      }
+      if (mounted) setState(() => _items = collected);
     } catch (e) {
       if (mounted) setState(() => _error = CareCopy.errorMessage(e));
     } finally {
@@ -2085,7 +2110,7 @@ class _BookingFlowDoctorCardScreenState
       _error = null;
     });
     final now = DateTime.now();
-    final to = now.add(const Duration(days: 14));
+    final to = now.add(const Duration(days: 30));
     final docId = widget.doctorSummary['doctorUserId'].toString();
     final providerId = widget.facility['id'].toString();
     try {
