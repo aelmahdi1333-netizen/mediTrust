@@ -50,3 +50,30 @@ jobs:
       - name: Delete disposable test database
         if: always()
         run: docker compose down --volumes
+  original-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MIGRATION_DATABASE_URL: postgresql://medical_owner:medical_owner_dev@127.0.0.1:55433/medical_portal
+      TEST_MIGRATION_DATABASE_URL: postgresql://medical_owner:medical_owner_dev@127.0.0.1:55433/medical_portal
+      TEST_DATABASE_URL: postgresql://medical_runtime:medical_runtime_dev@127.0.0.1:55433/medical_portal
+      WORKER_DATABASE_URL: postgresql://medical_worker:medical_worker_dev@127.0.0.1:55433/medical_portal
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 6fb4bffdb5d1399fdc86f7c4defe34acbb3d8e78
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          cache: npm
+      - name: Disposable PostgreSQL with restricted roles
+        run: docker compose up -d --wait --wait-timeout 120 postgres
+      - run: npm ci
+      - run: npm run db:migrate
+      - run: npm run build
+      - name: Full regression suite
+        run: npm test
+      - name: Delete disposable test database
+        if: always()
+        run: docker compose down --volumes
