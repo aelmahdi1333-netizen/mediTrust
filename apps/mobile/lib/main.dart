@@ -2266,13 +2266,13 @@ class _HomeState extends State<Home> {
         return [
           Text('ملفك الطبي', style: Theme.of(context).textTheme.headlineMedium),
           CareHomeCard(
-            api: CareApi(origin: apiOrigin, token: api.token),
+            api: CareApi(origin: apiOrigin, token: api.token, getToken: () => api.token, onRefresh: api.tryRefresh),
             onOpenAppointments: () => setState(() => tab = 4),
             onOpenDocuments: () => setState(() => tab = 1),
             onOpenProviders: () => Navigator.of(context).push<void>(
               MaterialPageRoute(
                 builder: (_) => ProvidersScreen(
-                  api: CareApi(origin: apiOrigin, token: api.token),
+                  api: CareApi(origin: apiOrigin, token: api.token, getToken: () => api.token, onRefresh: api.tryRefresh),
                   activated: account?['activatedAt'] != null &&
                       account?['isGuest'] != true,
                 ),
@@ -2281,7 +2281,7 @@ class _HomeState extends State<Home> {
             onOpenSpecialties: () => Navigator.of(context).push<void>(
               MaterialPageRoute(
                 builder: (_) => SpecialtiesScreen(
-                  api: CareApi(origin: apiOrigin, token: api.token),
+                  api: CareApi(origin: apiOrigin, token: api.token, getToken: () => api.token, onRefresh: api.tryRefresh),
                   activated: account?['activatedAt'] != null &&
                       account?['isGuest'] != true,
                 ),
@@ -2290,7 +2290,7 @@ class _HomeState extends State<Home> {
             onOpenDoctors: () => Navigator.of(context).push<void>(
               MaterialPageRoute(
                 builder: (_) => BookingFlowFacilitiesScreen(
-                  api: CareApi(origin: apiOrigin, token: api.token),
+                  api: CareApi(origin: apiOrigin, token: api.token, getToken: () => api.token, onRefresh: api.tryRefresh),
                   activated: account?['activatedAt'] != null &&
                       account?['isGuest'] != true,
                 ),
@@ -2504,7 +2504,7 @@ class _HomeState extends State<Home> {
   List<Widget> taskBody() {
     final rows = showCompleted ? completedTasks : openTasks;
     return [
-      AppointmentsSection(api: CareApi(origin: apiOrigin, token: api.token)),
+      AppointmentsSection(api: CareApi(origin: apiOrigin, token: api.token, getToken: () => api.token, onRefresh: api.tryRefresh)),
       const SizedBox(height: 16),
       Text(
         'المواعيد وتنبيهات الأدوية',

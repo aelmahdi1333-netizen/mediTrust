@@ -15,10 +15,16 @@ class CareApi {
   CareApi({
     required this.origin,
     required this.token,
+    this.getToken,
+    this.onRefresh,
   });
 
   final String origin;
   final String? token;
+  final String? Function()? getToken;
+  final Future<bool> Function()? onRefresh;
+
+  String? get _activeToken => getToken?.call() ?? token;
 
   Uri _uri(String path, [Map<String, String?>? query]) {
     final clean = <String, String>{};
@@ -38,17 +44,33 @@ class CareApi {
     return Uri.parse(origin).resolve('/v1$path').toString();
   }
 
+  String? resolvePhotoUrl(
+    String? rawUrl,
+    String fallbackPath,
+    String? photoPath,
+  ) {
+    if (origin.isEmpty) return null;
+    if (rawUrl != null && rawUrl.isNotEmpty) {
+      final parsed = Uri.tryParse(rawUrl);
+      if (parsed != null && parsed.hasScheme) return rawUrl;
+      return Uri.parse(origin).resolve(rawUrl).toString();
+    }
+    return photoUrl(fallbackPath, photoPath);
+  }
+
   Future<dynamic> _request(
     String method,
     String path, {
     Map<String, String?>? query,
     Object? body,
     Map<String, String>? extraHeaders,
+    bool retried = false,
   }) async {
     final req = http.Request(method, _uri(path, query))
       ..followRedirects = false;
-    if (token != null && token!.isNotEmpty) {
-      req.headers['Authorization'] = 'Bearer $token';
+    final access = _activeToken;
+    if (access != null && access.isNotEmpty) {
+      req.headers['Authorization'] = 'Bearer $access';
     }
     if (extraHeaders != null) {
       req.headers.addAll(extraHeaders);
@@ -63,6 +85,19 @@ class CareApi {
           .send(req)
           .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 25));
+      if (res.statusCode == 401 && !retried && onRefresh != null) {
+        final refreshed = await onRefresh!();
+        if (refreshed) {
+          return await _request(
+            method,
+            path,
+            query: query,
+            body: body,
+            extraHeaders: extraHeaders,
+            retried: true,
+          );
+        }
+      }
       final text = utf8.decode(res.bodyBytes);
       dynamic parsed;
       try {
@@ -781,6 +816,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                         builder: (_) => DoctorProfileScreen(
                           api: widget.api,
                           doctorUserId: doc['doctorUserId'].toString(),
+                          providerId: widget.providerId,
+                          specialtyId: doc['specialtyId']?.toString(),
                           activated: widget.activated,
                         ),
                       ),
@@ -1028,6 +1065,8 @@ class _DoctorsScreenState extends State<DoctorsScreen> {
                         builder: (_) => DoctorProfileScreen(
                           api: widget.api,
                           doctorUserId: doc['doctorUserId'].toString(),
+                          providerId: widget.providerId,
+                          specialtyId: doc['specialtyId']?.toString(),
                           activated: widget.activated,
                         ),
                       ),
@@ -1047,11 +1086,15 @@ class DoctorProfileScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.doctorUserId,
+    this.providerId,
+    this.specialtyId,
     this.activated = true,
   });
 
   final CareApi api;
   final String doctorUserId;
+  final String? providerId;
+  final String? specialtyId;
   final bool activated;
 
   @override
@@ -1075,7 +1118,11 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
       _error = null;
     });
     try {
-      final res = await widget.api.doctorDetail(widget.doctorUserId);
+      final res = await widget.api.doctorDetail(
+        widget.doctorUserId,
+        providerId: widget.providerId,
+        specialtyId: widget.specialtyId,
+      );
       if (mounted) {
         setState(
             () => _doctor = Map<String, dynamic>.from(res['doctor'] as Map));
@@ -1530,6 +1577,88 @@ class _AppointmentsSectionState extends State<AppointmentsSection> {
     }
   }
 
+  Future<void> _reschedule(Map<String, dynamic> appt) async {
+    final now = DateTime.now();
+    final to = now.add(const Duration(days: 30));
+    List<Map<String, dynamic>> days;
+    try {
+      days = await widget.api.availability(
+        appt['doctorUserId'].toString(),
+        _dateParam(now),
+        _dateParam(to),
+        providerId: appt['providerId']?.toString(),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(CareCopy.errorMessage(e))),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    String? selectedDate = days.isNotEmpty ? days.first['date']?.toString() : null;
+    Map<String, dynamic>? selectedSlot;
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(MtTokens.space4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    CareCopy.appointmentRescheduleTitle,
+                    style: MtTokens.sectionHead,
+                  ),
+                  const SizedBox(height: MtTokens.space3),
+                  MtSlotPicker(
+                    days: days,
+                    selectedDate: selectedDate,
+                    selectedSlotId: selectedSlot?['slotId']?.toString(),
+                    onSelectDate: (d) => setSheetState(() {
+                      selectedDate = d;
+                      selectedSlot = null;
+                    }),
+                    onSelectSlot: (slot) =>
+                        setSheetState(() => selectedSlot = slot),
+                  ),
+                  const SizedBox(height: MtTokens.space4),
+                  MtButton(
+                    label: CareCopy.appointmentRescheduleConfirm,
+                    variant: MtButtonVariant.primary,
+                    onPressed: selectedSlot == null
+                        ? null
+                        : () => Navigator.of(ctx).pop(true),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || selectedSlot == null) return;
+    try {
+      await widget.api.rescheduleAppointment(
+        appt['id'].toString(),
+        selectedSlot!['slotId'].toString(),
+      );
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(CareCopy.errorMessage(e))),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1591,6 +1720,8 @@ class _AppointmentsSectionState extends State<AppointmentsSection> {
               MtAppointmentCard(
                 appointment: appt,
                 onCancel: _status == 'upcoming' ? () => _cancel(appt) : null,
+                onReschedule:
+                    _status == 'upcoming' ? () => _reschedule(appt) : null,
               ),
               const SizedBox(height: MtTokens.space2),
             ],
@@ -1670,12 +1801,11 @@ class _BookingFlowFacilitiesScreenState
                 for (final p in _items) ...[
                   MtFacilityCard(
                     facility: p,
-                    photoUrl: (p['photoUrl']?.toString().isNotEmpty ?? false)
-                        ? p['photoUrl'].toString()
-                        : widget.api.photoUrl(
-                            '/me/providers/${p['id']}/photo',
-                            p['photoPath']?.toString(),
-                          ),
+                    photoUrl: widget.api.resolvePhotoUrl(
+                      p['photoUrl']?.toString(),
+                      '/me/providers/${p['id']}/photo',
+                      p['photoPath']?.toString(),
+                    ),
                     authToken: widget.api.token,
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
@@ -1773,7 +1903,7 @@ class _BookingFlowSpecialtiesScreenState
                   crossAxisCount: 2,
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
-                  childAspectRatio: 1.25,
+                  childAspectRatio: 1.05,
                 ),
                 itemCount: _items.length,
                 itemBuilder: (context, idx) {
@@ -1881,12 +2011,11 @@ class _BookingFlowDoctorsScreenState extends State<BookingFlowDoctorsScreen> {
                 MtListRow(
                   leading: MtAvatar(
                     name: doc['name']?.toString() ?? '',
-                    photoUrl: (doc['photoUrl']?.toString().isNotEmpty ?? false)
-                        ? doc['photoUrl'].toString()
-                        : widget.api.photoUrl(
-                            '/me/doctors/${doc['doctorUserId']}/photo',
-                            doc['photoPath']?.toString(),
-                          ),
+                    photoUrl: widget.api.resolvePhotoUrl(
+                      doc['photoUrl']?.toString(),
+                      '/me/doctors/${doc['doctorUserId']}/photo',
+                      doc['photoPath']?.toString(),
+                    ),
                     authToken: widget.api.token,
                   ),
                   title: doc['name']?.toString() ?? '—',
@@ -2064,13 +2193,11 @@ class _BookingFlowDoctorCardScreenState
                       children: [
                         MtAvatar(
                           name: doc['name']?.toString() ?? '',
-                          photoUrl:
-                              (doc['photoUrl']?.toString().isNotEmpty ?? false)
-                                  ? doc['photoUrl'].toString()
-                                  : widget.api.photoUrl(
-                                      '/me/doctors/${doc['doctorUserId']}/photo',
-                                      doc['photoPath']?.toString(),
-                                    ),
+                          photoUrl: widget.api.resolvePhotoUrl(
+                            doc['photoUrl']?.toString(),
+                            '/me/doctors/${doc['doctorUserId']}/photo',
+                            doc['photoPath']?.toString(),
+                          ),
                           authToken: widget.api.token,
                           size: 64,
                         ),
