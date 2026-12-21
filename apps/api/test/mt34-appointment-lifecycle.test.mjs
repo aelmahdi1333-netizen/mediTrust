@@ -13,4 +13,9 @@ test('MT34: cancellation, reschedule, cutoff and owner isolation',async t=>{
  const near=(await f.api('POST','/operations/directory/slots',f.operator,201,{doctorUserId:f.doctor.id,providerId:f.provider.id,startsAt:start.toISOString(),endsAt:end.toISOString()})).id;
  const b=(await f.api('POST','/me/appointments',f.alice,201,{doctorUserId:f.doctor.id,slotId:near},randomUUID())).appointment;
  const conflict=await f.api('POST','/me/appointments/'+b.id+'/cancel',f.alice,409,{});assert.match(conflict.message,/APPOINTMENT_NOT_CANCELLABLE.*120/);
+ const deletion=await f.owner.supportRequest.create({data:{userId:f.alice.id,kind:'DELETION',message:'TEST purge'}});
+ await f.api('POST','/operations/deletion-requests/'+deletion.id+'/execute',f.operator,201,{});
+ assert.equal(await f.owner.appointment.count({where:{patientId:f.alice.patientId}}),0);
+ assert.equal(await f.owner.idempotencyKey.count({where:{userId:f.alice.id}}),0);
+ assert.equal((await f.owner.availabilitySlot.findUnique({where:{id:near}})).status,'OPEN');
 });

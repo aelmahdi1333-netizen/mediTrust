@@ -34,6 +34,7 @@ export async function bookingFixture(t){
   if(specialty)await owner.specialty.deleteMany({where:{id:specialty.id}});
   if(company){await owner.membership.deleteMany({where:{companyId:company.id}});await owner.company.deleteMany({where:{id:company.id}});}
   await owner.patientProfile.deleteMany({where:{id:{in:patientIds}}});
+  await owner.supportRequest.deleteMany({where:{userId:{in:users}}});
   await owner.user.deleteMany({where:{id:{in:users}}});await owner.$disconnect();
   await new Promise(r=>jwks.close(r));await rm(dir,{recursive:true,force:true});
  });
