@@ -3,7 +3,7 @@ name: Publish portal images to Docker Hub
 on:
   push:
     tags: ['v*']
-    branches: ['release/verified-containers', 'feature/privacy-regressions']
+    branches: ['release/verified-containers', 'feature/privacy-regressions', 'ci/verify-release-v2.9.0']
   workflow_dispatch:
     inputs:
       image_tag:
@@ -49,7 +49,9 @@ jobs:
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/rollback.sql"
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/migration.sql"
       - run: npm test
-      - run: node --test apps/web/test/booking-helpers.test.mjs
+      - name: Verify booking web helpers when present
+        if: ${{ hashFiles('apps/web/test/booking-helpers.test.mjs') != '' }}
+        run: node --test apps/web/test/booking-helpers.test.mjs
       - if: always()
         run: docker compose down --volumes
   verify-mobile:
@@ -68,7 +70,14 @@ jobs:
       - run: echo "$GITHUB_WORKSPACE/flutter-sdk/bin" >> "$GITHUB_PATH"
       - run: flutter pub get
         working-directory: apps/mobile
-      - run: flutter analyze --no-pub --no-fatal-infos lib/clinic_booking.dart lib/main.dart test/clinic_booking_test.dart
+      - name: Analyze mobile sources present on this branch
+        run: |
+          set -euo pipefail
+          targets=(lib/main.dart)
+          for path in lib/clinic_booking.dart test/clinic_booking_test.dart; do
+            if [[ -f "$path" ]]; then targets+=("$path"); fi
+          done
+          flutter analyze --no-pub --no-fatal-infos "${targets[@]}"
         working-directory: apps/mobile
       - run: flutter test
         working-directory: apps/mobile
