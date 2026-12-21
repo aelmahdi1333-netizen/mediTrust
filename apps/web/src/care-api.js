@@ -28,11 +28,12 @@ export function createCareApi(api) {
       api(`/me/providers/${encodeURIComponent(providerId)}/specialties/${encodeURIComponent(specialtyId)}/doctors`),
     specialties: () => api('/me/specialties'),
     doctors: (params) => api(`/me/doctors${buildQuery(params)}`),
-    doctorDetail: (doctorUserId) => api(`/me/doctors/${encodeURIComponent(doctorUserId)}`),
-    doctorAvailability: (doctorUserId, from, to, providerId) =>
-      api(`/me/doctors/${encodeURIComponent(doctorUserId)}/availability${buildQuery({ from, to, providerId })}`),
+    doctorDetail: (doctorUserId, providerId, specialtyId) =>
+      api(`/me/doctors/${encodeURIComponent(doctorUserId)}${buildQuery({ providerId, specialtyId })}`),
+    doctorAvailability: (doctorUserId, from, to, providerId, specialtyId) =>
+      api(`/me/doctors/${encodeURIComponent(doctorUserId)}/availability${buildQuery({ from, to, providerId, specialtyId })}`),
     appointments: (params) => api(`/me/appointments${buildQuery(params)}`),
-    createAppointment: async ({ doctorUserId, providerId, specialtyId = null, slotId, slotStart = null, dependentId = null, reason = null }, idempotencyKey) => {
+    createAppointment: async ({ doctorUserId, providerId, specialtyId = null, slotId, dependentId = null, reason = null }, idempotencyKey) => {
       const key = idempotencyKey || createIdempotencyKey();
       const payloadBody = {
         doctorUserId,
@@ -42,7 +43,6 @@ export function createCareApi(api) {
         reason: reason?.trim() ? reason.trim() : null,
       };
       if (specialtyId) payloadBody.specialtyId = specialtyId;
-      if (slotStart) payloadBody.slotStart = slotStart;
       const res = await fetch('/v1/me/appointments', {
         method: 'POST',
         credentials: 'same-origin',

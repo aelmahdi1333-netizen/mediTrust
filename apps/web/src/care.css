@@ -75,17 +75,17 @@
 
 /* Contract Addendum 4 — Facility cards, Specialty tiles, Navy pill CTAs, Orange emergency pills */
 .mt-avatar {
-  background: var(--mt-action-primary);
-  color: #ffffff;
+  background: var(--mt-action-primary) !important;
+  color: #ffffff !important;
 }
 
 .mt-btn-primary,
 .mt-btn-raised {
-  border-radius: var(--mt-radius-pill);
-  min-height: 48px;
-  padding-inline: var(--mt-space-5);
-  background: var(--mt-action-primary);
-  color: #ffffff;
+  border-radius: var(--mt-radius-pill) !important;
+  min-height: 48px !important;
+  padding-inline: var(--mt-space-5) !important;
+  background: var(--mt-action-primary) !important;
+  color: #ffffff !important;
 }
 
 .mt-facility-card {
@@ -236,8 +236,8 @@
 .mt-specialty-tile-icon {
   position: relative;
   z-index: 1;
-  align-self: flex-end;
-  margin-inline-end: 8px;
+  align-self: flex-start;
+  margin-inline-start: 16px;
   color: var(--mt-action-primary);
 }
 

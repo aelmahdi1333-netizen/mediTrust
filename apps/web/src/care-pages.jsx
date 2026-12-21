@@ -948,8 +948,8 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
     setError(null);
     const { from, to } = defaultRange();
     Promise.all([
-      care.doctorDetail(doc.doctorUserId),
-      care.doctorAvailability(doc.doctorUserId, from, to, facility.id),
+      care.doctorDetail(doc.doctorUserId, facility.id, specialty.id),
+      care.doctorAvailability(doc.doctorUserId, from, to, facility.id, specialty.id),
     ])
       .then(([detailRes, availRes]) => {
         setDoctorDetail(detailRes?.doctor || detailRes || doc);
@@ -985,7 +985,6 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
           doctorUserId: (doctorDetail || doctorSummary).doctorUserId,
           specialtyId: specialty.id,
           slotId: selectedSlot.slotId,
-          slotStart: selectedSlot.startsAt,
           dependentId: dependentId === 'self' ? null : dependentId,
           reason: reason.trim() || null,
         },

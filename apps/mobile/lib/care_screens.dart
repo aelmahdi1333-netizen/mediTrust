@@ -169,9 +169,17 @@ class CareApi {
         ) as Map,
       );
 
-  Future<Map<String, dynamic>> doctorDetail(String id) async =>
+  Future<Map<String, dynamic>> doctorDetail(
+    String id, {
+    String? providerId,
+    String? specialtyId,
+  }) async =>
       Map<String, dynamic>.from(
-        await _request('GET', '/me/doctors/${Uri.encodeComponent(id)}') as Map,
+        await _request(
+          'GET',
+          '/me/doctors/${Uri.encodeComponent(id)}',
+          query: {'providerId': providerId, 'specialtyId': specialtyId},
+        ) as Map,
       );
 
   Future<List<Map<String, dynamic>>> availability(
@@ -205,7 +213,6 @@ class CareApi {
     required String providerId,
     String? specialtyId,
     required String slotId,
-    String? slotStart,
     String? dependentId,
     String? reason,
     required String idempotencyKey,
@@ -219,7 +226,6 @@ class CareApi {
         if (specialtyId != null && specialtyId.isNotEmpty)
           'specialtyId': specialtyId,
         'slotId': slotId,
-        if (slotStart != null && slotStart.isNotEmpty) 'slotStart': slotStart,
         'dependentId': (dependentId != null && dependentId.isNotEmpty)
             ? dependentId
             : null,
@@ -1288,7 +1294,6 @@ class _BookingScreenState extends State<BookingScreen> {
         providerId: _selectedSlot!['providerId'].toString(),
         specialtyId: widget.specialtyId,
         slotId: _selectedSlot!['slotId'].toString(),
-        slotStart: _selectedSlot!['startsAt']?.toString(),
         dependentId: _dependentId,
         reason: _reasonCtrl.text,
         idempotencyKey: _idempotencyKey,
@@ -1955,7 +1960,11 @@ class _BookingFlowDoctorCardScreenState
     final docId = widget.doctorSummary['doctorUserId'].toString();
     final providerId = widget.facility['id'].toString();
     try {
-      final detailRes = await widget.api.doctorDetail(docId);
+      final detailRes = await widget.api.doctorDetail(
+        docId,
+        providerId: providerId,
+        specialtyId: widget.specialty['id'].toString(),
+      );
       final days = await widget.api.availability(
         docId,
         _dateParam(now),
