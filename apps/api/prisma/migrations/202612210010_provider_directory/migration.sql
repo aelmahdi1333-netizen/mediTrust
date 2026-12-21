@@ -37,15 +37,15 @@ BEGIN
 END $$;
 
 CREATE FUNCTION public.medical_directory_operator(actor uuid) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 BEGIN
  PERFORM 1 FROM public."User" WHERE id=actor AND "platformRole"='OPERATOR' AND "disabledAt" IS NULL AND "activatedAt" IS NOT NULL FOR SHARE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Operator required' USING ERRCODE='42501'; END IF;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.medical_directory_operator(uuid) FROM PUBLIC;
 
 CREATE FUNCTION public.medical_write_provider(actor uuid, target uuid, input jsonb) RETURNS uuid
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 DECLARE company_id uuid := (input->>'companyId')::uuid; sid uuid; changed uuid;
 BEGIN
  PERFORM public.medical_directory_operator(actor);
@@ -66,11 +66,11 @@ BEGIN
  END LOOP;
  INSERT INTO public."AuditEvent" (id,"actorId","companyId","resourceId",action) VALUES(gen_random_uuid(),actor,company_id,target,'medical.provider.saved');
  RETURN changed;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.medical_write_provider(uuid,uuid,jsonb) FROM PUBLIC;
 
 CREATE FUNCTION public.medical_write_specialty(actor uuid, target uuid, input jsonb) RETURNS uuid
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 BEGIN
  PERFORM public.medical_directory_operator(actor);
  INSERT INTO public."Specialty" (id,code,"nameAr","nameEn","sortOrder",active)
@@ -78,11 +78,11 @@ BEGIN
  ON CONFLICT(id) DO UPDATE SET code=EXCLUDED.code,"nameAr"=EXCLUDED."nameAr","nameEn"=EXCLUDED."nameEn","sortOrder"=EXCLUDED."sortOrder",active=EXCLUDED.active;
  INSERT INTO public."AuditEvent" (id,"actorId","resourceId",action) VALUES(gen_random_uuid(),actor,target,'medical.specialty.saved');
  RETURN target;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.medical_write_specialty(uuid,uuid,jsonb) FROM PUBLIC;
 
 CREATE FUNCTION public.medical_write_doctor_profile(actor uuid, target uuid, input jsonb) RETURNS uuid
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 DECLARE uid uuid := (input->>'userId')::uuid; sid uuid := (input->>'specialtyId')::uuid;
 BEGIN
  PERFORM public.medical_directory_operator(actor);
@@ -96,11 +96,11 @@ BEGIN
  ON CONFLICT(id) DO UPDATE SET "specialtyId"=EXCLUDED."specialtyId",title=EXCLUDED.title,"bioAr"=EXCLUDED."bioAr","bioEn"=EXCLUDED."bioEn",languages=EXCLUDED.languages,active=EXCLUDED.active,"updatedAt"=clock_timestamp();
  INSERT INTO public."AuditEvent"(id,"actorId","resourceId",action) VALUES(gen_random_uuid(),actor,target,'medical.doctor_profile.saved');
  RETURN target;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.medical_write_doctor_profile(uuid,uuid,jsonb) FROM PUBLIC;
 
 CREATE FUNCTION public.medical_set_directory_photo(actor uuid, target uuid, kind text, object_key text) RETURNS uuid
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 BEGIN
  PERFORM public.medical_directory_operator(actor);
  IF object_key !~ ('^directory/'||target::text||'/[0-9a-f]{64}[.]jpg) THEN RAISE EXCEPTION 'Invalid directory photo' USING ERRCODE='22023'; END IF;
@@ -113,11 +113,11 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'Not found' USING ERRCODE='22023'; END IF;
  INSERT INTO public."AuditEvent"(id,"actorId","resourceId",action) VALUES(gen_random_uuid(),actor,target,'medical.directory_photo.saved');
  RETURN target;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.medical_set_directory_photo(uuid,uuid,text,text) FROM PUBLIC;
-DO $ BEGIN
+DO $$ BEGIN
  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='medical_runtime') THEN
   GRANT EXECUTE ON FUNCTION public.medical_write_provider(uuid,uuid,jsonb),public.medical_write_specialty(uuid,uuid,jsonb),public.medical_write_doctor_profile(uuid,uuid,jsonb),public.medical_set_directory_photo(uuid,uuid,text,text) TO medical_runtime;
  END IF;
-END $;
+END $$;
 COMMIT;
