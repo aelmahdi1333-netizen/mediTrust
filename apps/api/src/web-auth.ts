@@ -336,7 +336,7 @@ export class BrowserAuth {
     }
     const allowedReturnPages = [
       'account', 'support', 'timeline', 'emergency', 'booking',
-      'platform-models', 'platform-accounts', 'platform-companies', 'platform-support', 'platform-analytics',
+      'clinic-catalog', 'platform-models', 'platform-accounts', 'platform-companies', 'platform-support', 'platform-analytics',
     ];
     const requestedPage = typeof request.query.page === 'string' ? request.query.page : '';
     const timeline = workspace === 'individual' && stepUp && requestedPage === 'timeline';
@@ -378,7 +378,7 @@ export class BrowserAuth {
       response.setHeader('Set-Cookie', setCookies);
       const allowedReturnPages = [
         'account', 'support', 'timeline', 'emergency', 'booking',
-        'platform-models', 'platform-accounts', 'platform-companies', 'platform-support', 'platform-analytics',
+        'clinic-catalog', 'platform-models', 'platform-accounts', 'platform-companies', 'platform-support', 'platform-analytics',
       ];
       const next = allowedReturnPages.includes(page) ? page : timeline === true ? 'timeline' : '';
       if (workspace === 'auto') {

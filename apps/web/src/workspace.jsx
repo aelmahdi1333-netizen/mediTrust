@@ -119,6 +119,7 @@ const navigation = {
     ["platform-analytics", "▦", "إحصائيات المنصة"],
     ["platform-call-center", "🎧", "مراجعات الكول سنتر"],
     ["platform-accounts", "◇", "إدارة الحسابات"],
+    ["clinic-catalog", "▦", "إدارة العيادات"],
     ["platform-models", "⚙", "إدارة الموديلز"],
     ["platform-support", "✉", "طلبات الدعم"],
     ["platform-activity", "≋", "سجل المنصة"],

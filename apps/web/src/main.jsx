@@ -1,3 +1,4 @@
+import { ClinicCatalogPage } from "./clinic-catalog.jsx";
 import { BookingPage } from "./booking.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -3034,7 +3035,7 @@ function Portal() {
       : null;
   const [mode, setMode] = useState(explicitMode ?? "individual");
   const target = query.get("page");
-  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && ["timeline", "emergency", "booking"].includes(target)) ? target : "overview");
+  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && ["timeline", "emergency", "booking"].includes(target)) || (mode === "operations" && target === "clinic-catalog") ? target : "overview");
   const [user, setUser] = useState(undefined);
   const [entries, setEntries] = useState([]);
   const [next, setNext] = useState(null);
@@ -3445,6 +3446,8 @@ function Portal() {
         <CallCenterWorkspace api={api} run={run} saving={saving} />
       ) : mode === "operations" && page === "platform-accounts" ? (
         <PlatformAccounts api={api} run={run} saving={saving} currentUserId={user.id} />
+      ) : mode === "operations" && page === "clinic-catalog" ? (
+        <ClinicCatalogPage api={api} />
       ) : mode === "operations" && page === "platform-models" ? (
         <PlatformModels api={api} run={run} saving={saving} />
       ) : mode === "operations" && page === "platform-support" ? (

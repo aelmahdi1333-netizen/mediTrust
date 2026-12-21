@@ -21,6 +21,7 @@ import { AccountController } from './account.controller.js';
 import { V2FeaturesController } from './v2-features.controller.js';
 import { createUserNotification } from './v2-helpers.js';
 
+import { ClinicCatalogController } from './clinic-catalog.controller.js';
 import { BookingController } from './booking.controller.js';
 import { BookingEngine } from './booking-engine.js';
 
@@ -396,7 +397,7 @@ export class PortalController {
   }
 }
 
-@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController, DoctorController, V2FeaturesController, BookingController],
+@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController, DoctorController, V2FeaturesController, BookingController, ClinicCatalogController],
   providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency, ReminderDispatcher, BookingEngine] })
 export class AppModule {}
 

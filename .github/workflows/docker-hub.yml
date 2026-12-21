@@ -3,7 +3,7 @@ name: Publish portal images to Docker Hub
 on:
   push:
     tags: ['v*']
-    branches: ['release/verified-containers', 'feature/privacy-regressions']
+    branches: ['release/verified-containers', 'feature/privacy-regressions', 'feature/clinic-catalog']
   workflow_dispatch:
     inputs:
       image_tag:
@@ -46,6 +46,12 @@ jobs:
         run: |
           set -euo pipefail
           path=apps/api/prisma/migrations/202612210003_privilege_boundaries
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/rollback.sql"
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/migration.sql"
+      - name: Verify catalog migration rollback and reapply
+        run: |
+          set -euo pipefail
+          path=apps/api/prisma/migrations/202612210004_catalog_operator
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/rollback.sql"
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/migration.sql"
       - run: npm test
