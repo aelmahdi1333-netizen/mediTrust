@@ -1,0 +1,165 @@
+name: Publish portal images to Docker Hub
+
+on:
+  push:
+    tags: ['v*']
+    branches: ['release/verified-containers']
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Docker Hub tag to publish (for example, tagname)
+        required: true
+        type: string
+      publish_images:
+        description: Push the built images to Docker Hub
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-hub-${{ inputs.image_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MIGRATION_DATABASE_URL: postgresql://medical_owner:medical_owner_dev@127.0.0.1:55433/medical_portal
+      TEST_MIGRATION_DATABASE_URL: postgresql://medical_owner:medical_owner_dev@127.0.0.1:55433/medical_portal
+      TEST_DATABASE_URL: postgresql://medical_runtime:medical_runtime_dev@127.0.0.1:55433/medical_portal
+      WORKER_DATABASE_URL: postgresql://medical_worker:medical_worker_dev@127.0.0.1:55433/medical_portal
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          cache: npm
+      - run: docker compose up -d --wait --wait-timeout 120 postgres
+      - run: npm ci
+      - run: npm run db:migrate
+      - run: npm test
+      - run: node --test apps/web/test/booking-helpers.test.mjs
+      - if: always()
+        run: docker compose down --volumes
+  verify-mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: flutter/flutter
+          ref: '3.50.3'
+          path: flutter-sdk
+          persist-credentials: false
+      - run: echo "$GITHUB_WORKSPACE/flutter-sdk/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get
+        working-directory: apps/mobile
+      - run: flutter analyze --no-pub --no-fatal-infos lib/clinic_booking.dart lib/main.dart test/clinic_booking_test.dart
+        working-directory: apps/mobile
+      - run: flutter test
+        working-directory: apps/mobile
+  container-smoke:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: medical-portal-ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Build and start the test portal and identity provider
+        run: |
+          set -eu
+          random_key() { node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))"; }
+          export LOCAL_IDENTITY_ADMIN_PASSWORD="$(random_key)"
+          export WEB_SESSION_KEY="$(random_key)"
+          export EMERGENCY_KEY="$(random_key)"
+          docker compose -f compose.yaml -f compose.local.yaml -f compose.identity.yaml up -d --build --wait --wait-timeout 420
+      - name: Verify application and worker
+        env:
+          LOCAL_IDENTITY_ADMIN_PASSWORD: unused-for-status
+        run: |
+          set -eu
+          curl --fail --silent --show-error http://127.0.0.1:3000/v1/health
+          curl --fail --silent --show-error http://127.0.0.1:3000/ -o /tmp/medical-portal-index.html
+          test -s /tmp/medical-portal-index.html
+          curl --fail --silent --show-error http://127.0.0.1:3000/login -o /tmp/medical-portal-login.html
+          cmp /tmp/medical-portal-index.html /tmp/medical-portal-login.html
+          docker compose -f compose.yaml -f compose.local.yaml -f compose.identity.yaml ps --status running --services | grep -Fx worker
+      - name: Verify signup, email confirmation, recovery and company MFA
+        run: node apps/api/test/accounts.browser.mjs
+      - name: Validate HTTPS proxy configuration
+        run: |
+          docker run --rm -e PORTAL_DOMAIN=portal.example.com -e ACME_EMAIL=infra@example.com \
+            -v "$PWD/infra/ec2/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2.11-alpine caddy adapt --config /etc/caddy/Caddyfile --validate > /dev/null
+      - name: Stop local containers
+        if: always()
+        env:
+          LOCAL_IDENTITY_ADMIN_PASSWORD: unused-for-cleanup
+        run: docker compose -f compose.yaml -f compose.local.yaml -f compose.identity.yaml down --volumes --remove-orphans
+  publish:
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish_images && github.ref_name == github.event.repository.default_branch)
+    needs: [verify, verify-mobile, container-smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate registry and release tag
+        id: release
+        env:
+          IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          RELEASE: ${{ inputs.image_tag || github.ref_name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$IMAGE" =~ ^[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*$ ]]; then
+            echo 'Set DOCKERHUB_IMAGE to namespace/repository.' >&2
+            exit 1
+          fi
+          if [[ ! "$RELEASE" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$ ]] || [[ "$EVENT" == push && ! "$RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9_.-]+)?$ ]]; then
+            echo 'Use a valid Docker tag (up to 100 characters), or a version tag such as v1.0.0 for Git pushes.' >&2
+            exit 1
+          fi
+          printf 'runtime=%s:%s\nmigration=%s:%s-migrate\n' "$IMAGE" "$RELEASE" "$IMAGE" "$RELEASE" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish migration image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          target: migration
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=min
+          sbom: true
+          tags: ${{ steps.release.outputs.migration }}
+          cache-from: type=gha,scope=portal-migration
+          cache-to: type=gha,mode=max,scope=portal-migration
+      - name: Publish API and worker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          target: runtime
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=min
+          sbom: true
+          tags: ${{ steps.release.outputs.runtime }}
+          cache-from: type=gha,scope=portal-runtime
+          cache-to: type=gha,mode=max,scope=portal-runtime
