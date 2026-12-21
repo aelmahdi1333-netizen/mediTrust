@@ -1,0 +1,39 @@
+name: Release configuration preflight
+on:
+  push:
+    branches: [release/readiness]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  configuration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Docker Hub release configuration without exposing values
+        env:
+          REGISTRY_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          REGISTRY_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          if [[ ! "$REGISTRY_IMAGE" =~ ^[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*$ ]]; then
+            echo "::error::DOCKERHUB_IMAGE is missing or invalid."
+            failed=1
+          else
+            echo "DOCKERHUB_IMAGE: configured."
+          fi
+          if [[ -z "$REGISTRY_USERNAME" ]]; then
+            echo "::error::DOCKERHUB_USERNAME is missing."
+            failed=1
+          else
+            echo "DOCKERHUB_USERNAME: configured."
+          fi
+          if [[ -z "$REGISTRY_TOKEN" ]]; then
+            echo "::error::DOCKERHUB_TOKEN is missing."
+            failed=1
+          else
+            echo "DOCKERHUB_TOKEN: configured."
+          fi
+          exit "$failed"
