@@ -69,6 +69,18 @@ const emergencySelection = object({ ids: { ...rows(uuid), minItems: 1, maxItems:
   consent: { type: 'boolean', enum: [true] }, rotate: { type: 'boolean' } });
 emergencySelection.required = ['ids', 'consent'];
 
+const nullableString = { ...string, nullable: true };
+const nullableUuid = { ...uuid, nullable: true };
+const providerType = { ...string, enum: ['HOSPITAL','CLINIC','LAB','RADIOLOGY'] };
+const directoryProvider = object({ id:uuid, companyId:uuid, name:string, type:providerType, area:string, addressLine:string, city:string, phone:nullableString, emergencyPhone:nullableString, open24Hours:{type:'boolean'}, photoPath:nullableString, specialtyIds:rows(uuid) });
+const directorySpecialty = object({ id:uuid,nameAr:string,nameEn:string,doctorCount:count });
+const directoryDoctor = object({ doctorUserId:uuid,name:string,title:nullableString,specialtyId:nullableUuid,specialtyNameAr:nullableString,specialtyNameEn:nullableString,providerId:uuid,providerName:string,photoPath:nullableString,nextAvailableAt:nullableDate });
+const directoryDoctorDetail = object({...directoryDoctor.properties,bioAr:nullableString,bioEn:nullableString,languages:rows(string),providers:rows(object({id:uuid,name:string}))});
+const page = (item:object)=>object({items:rows(item),nextCursor:nullableString});
+const queryParam=(name:string,schema:object)=>({name,in:'query',required:false,schema});
+const listParams=[queryParam('limit',{type:'integer',minimum:1,maximum:50,default:20}),queryParam('cursor',string)];
+const imageResponse={summary:'Read directory image',parameters:[pathId('id')],responses:{200:{description:'Image',content:{'image/jpeg':{schema:{type:'string',format:'binary'}},'image/png':{schema:{type:'string',format:'binary'}}}},...errors}};
+
 export const openApi = {
   openapi: '3.0.3',
   info: { title: 'Medical Insurance Portal API', version: '2.0.0' },
@@ -84,6 +96,13 @@ export const openApi = {
     },
   },
   paths: {
+    '/me/providers': {get:{...operation('List active providers',page(directoryProvider)),parameters:[...listParams,queryParam('q',string),queryParam('area',string),queryParam('type',providerType),queryParam('specialtyId',uuid)]}},
+    '/me/providers/{id}': {get:operation('Provider profile',object({provider:directoryProvider,specialties:rows(directorySpecialty),doctors:rows(directoryDoctor)}),{params:['id']})},
+    '/me/providers/{id}/photo': {get:imageResponse},
+    '/me/specialties': {get:operation('List active specialties',page(directorySpecialty))},
+    '/me/doctors': {get:{...operation('List active doctors',page(directoryDoctor)),parameters:[...listParams,queryParam('q',string),queryParam('providerId',uuid),queryParam('specialtyId',uuid)]}},
+    '/me/doctors/{id}': {get:operation('Doctor detail',object({doctor:directoryDoctorDetail}),{params:['id']})},
+    '/me/doctors/{id}/photo': {get:imageResponse},
     '/health': { get: operation('API and database readiness', object({ status: { type: 'string', enum: ['ok'] } }), { public: true }) },
     '/auth/login': { get: { summary: 'Begin browser OIDC and PKCE sign-in', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors },
       parameters: [{ name: 'mode', in: 'query', schema: { ...string, enum: ['individual', 'company', 'operations'] } },
