@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import {
-  Body, Controller, ForbiddenException, Get, NotFoundException, Optional, Post, Req, Res,
+  Body, Controller, ForbiddenException, Get, GoneException, NotFoundException, Optional, Post, Req, Res,
   ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
@@ -259,6 +259,7 @@ export class BrowserAuth {
 
   @Get('google')
   google(@Req() request: WebRequest, @Res() response: WebResponse) {
+    if (!this.options().google && acceptsSignInPage(request)) throw new GoneException('Google sign-in is disabled');
     return this.begin(request, response, 'google');
   }
 
