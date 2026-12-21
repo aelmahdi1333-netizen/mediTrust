@@ -175,6 +175,7 @@ export class DoctorController {
 
     return this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('medical.patient_id', ${patientId}, true)`;
+      const directoryProvider=await tx.provider.findFirst({where:{companyId:hospital.id,active:true},select:{id:true}});
       const existing = await tx.document.findUnique({
         where: { patientId_kind_sha256: { patientId, kind: query.kind, sha256: digest } },
         select: { id: true, status: true },
@@ -208,6 +209,7 @@ export class DoctorController {
             data: {
               id: docId,
               patientId,
+              providerId:directoryProvider?.id??null,
               kind: query.kind,
               mimeType,
               status: 'REVIEW',
@@ -220,9 +222,9 @@ export class DoctorController {
           });
         } else {
           await tx.$executeRaw`INSERT INTO "Document"
-            (id, "patientId", kind, "mimeType", "objectKey", sha256, "requestedProvider", "externalConsentAt")
+            (id, "patientId", kind, "mimeType", "objectKey", sha256, "requestedProvider", "externalConsentAt", "providerId")
             VALUES (${docId}::uuid, ${patientId}::uuid, ${query.kind}::"DocumentKind", ${mimeType}, ${objectKey}, ${digest},
-              ${selection.provider}::"OcrProvider", ${selection.externalConsentAt})`;
+              ${selection.provider}::"OcrProvider", ${selection.externalConsentAt}, ${directoryProvider?.id??null}::uuid)`;
         }
       }
 

@@ -10,6 +10,7 @@ import {
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
 import { generateJoinCode, InvitationsMail } from './companies.js';
+import { PatientData } from './patient-data.js';
 import { getPrivacyConfig } from './privacy-config.js';
 import { Db } from './db.js';
 import { encryptModelApiKey } from './model-secrets.js';
@@ -1009,17 +1010,20 @@ export class AccountController {
       let deletedEntries = 0;
 
       if (patientId) {
-        await tx.$queryRaw`SELECT set_config('medical.patient_id', ${patientId}, true)`;
+        await PatientData.scopedTransaction(tx,req.userId,async(tx,patientId)=>{
+        await tx.availabilitySlot.updateMany({where:{appointments:{some:{patientId,status:'CONFIRMED'}},status:'BOOKED'},data:{status:'OPEN'}});
+        await tx.appointment.deleteMany({where:{patientId}});
         await tx.emergencyProfile.deleteMany({ where: { patientId } });
         await tx.personalTask.deleteMany({ where: { patientId } });
         await tx.aiQuestion.deleteMany({ where: { patientId } });
         await tx.userAiConfig.deleteMany({ where: { patientId } });
-        await tx.familyDependent.deleteMany({ where: { patientId } });
         await tx.clinicAccessPass.deleteMany({ where: { patientId } });
         const entriesRes = await tx.medicalEntry.deleteMany({ where: { patientId } });
         deletedEntries = entriesRes.count;
         const docsRes = await tx.document.deleteMany({ where: { patientId } });
         deletedDocuments = docsRes.count;
+        await tx.familyDependent.deleteMany({where:{patientId}});
+        });
       }
 
       const pushRes = await tx.pushSubscription.deleteMany({ where: { userId: req.userId } });

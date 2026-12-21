@@ -59,7 +59,37 @@ DO $$ BEGIN
   GRANT INSERT (id,"patientId","dependentId","doctorProfileId","providerId","slotId",status,"scheduledFor","durationMinutes",reason,"createdByUserId","cancelledAt","cancelReason",version,"createdAt","updatedAt"),
     UPDATE ("doctorProfileId","providerId","slotId",status,"scheduledFor","durationMinutes","cancelledAt","cancelReason",version,"updatedAt")
     ON "Appointment" TO medical_runtime;
+  GRANT UPDATE (status) ON "AvailabilitySlot" TO medical_runtime;
+  GRANT DELETE ON "Appointment" TO medical_runtime;
   GRANT INSERT (id,"userId",key,"requestHash","appointmentId","createdAt") ON "IdempotencyKey" TO medical_runtime;
+ END IF;
+END $$;
+
+CREATE FUNCTION public.medical_create_availability_slot(actor uuid,target uuid,doctor_user uuid,provider_id uuid,slot_start timestamptz,slot_end timestamptz)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE doctor_id uuid; company_id uuid;
+BEGIN
+ SELECT p."companyId" INTO company_id FROM public."Provider" p JOIN public."Company" c ON c.id=p."companyId" WHERE p.id=provider_id AND p.active AND c.status='ACTIVE';
+ IF NOT FOUND THEN RAISE EXCEPTION 'PROVIDER_NOT_ACTIVE' USING ERRCODE='22023'; END IF;
+ PERFORM 1 FROM public."User" u WHERE u.id=actor AND u."activatedAt" IS NOT NULL AND u."disabledAt" IS NULL AND
+ (u."platformRole"='OPERATOR' OR EXISTS (SELECT 1 FROM public."Membership" m WHERE m."userId"=actor AND m."companyId"=company_id AND m.role='ADMIN' AND m."endedAt" IS NULL));
+ IF NOT FOUND THEN RAISE EXCEPTION 'Provider operator required' USING ERRCODE='42501'; END IF;
+ SELECT d.id INTO doctor_id FROM public."DoctorProfile" d JOIN public."User" u ON u.id=d."userId"
+ WHERE d."userId"=doctor_user AND d.active AND u."disabledAt" IS NULL AND EXISTS
+ (SELECT 1 FROM public."Membership" m WHERE m."userId"=doctor_user AND m."companyId"=company_id AND m.role='DOCTOR' AND m."endedAt" IS NULL)
+ FOR UPDATE OF d;
+ IF NOT FOUND OR slot_start<=clock_timestamp() OR slot_end<=slot_start OR EXTRACT(EPOCH FROM(slot_end-slot_start))::numeric % 60<>0 THEN
+ RAISE EXCEPTION 'Invalid slot' USING ERRCODE='22023'; END IF;
+ IF EXISTS (SELECT 1 FROM public."AvailabilitySlot" s WHERE s."doctorProfileId"=doctor_id AND s.status <> 'CLOSED' AND s."startsAt"<slot_end AND s."endsAt">slot_start) THEN
+ RAISE EXCEPTION 'SLOT_UNAVAILABLE' USING ERRCODE='23505'; END IF;
+ INSERT INTO public."AvailabilitySlot"(id,"doctorProfileId","providerId","startsAt","endsAt") VALUES(target,doctor_id,provider_id,slot_start,slot_end);
+ INSERT INTO public."AuditEvent"(id,"actorId","companyId","resourceId",action) VALUES(gen_random_uuid(),actor,company_id,target,'medical.availability.created');
+ RETURN target;
+END $$;
+REVOKE ALL ON FUNCTION public.medical_create_availability_slot(uuid,uuid,uuid,uuid,timestamptz,timestamptz) FROM PUBLIC;
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='medical_runtime') THEN
+  GRANT EXECUTE ON FUNCTION public.medical_create_availability_slot(uuid,uuid,uuid,uuid,timestamptz,timestamptz) TO medical_runtime;
  END IF;
 END $$;
 COMMIT;

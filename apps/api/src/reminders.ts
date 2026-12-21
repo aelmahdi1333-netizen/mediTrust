@@ -72,7 +72,7 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
 
     for (const task of dueTasks) {
       const claimed = await this.db.personalTask.updateMany({
-        where: { id: task.id, remindedAt: null, completedAt: null },
+        where: { id: task.id, remindedAt: null, completedAt: null, dueAt: { lte: now } },
         data: { remindedAt: now },
       });
       if (!claimed.count) continue;

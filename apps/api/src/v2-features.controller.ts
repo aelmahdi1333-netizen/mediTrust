@@ -1260,6 +1260,8 @@ export class V2FeaturesController {
     const user = await this.accounts.current(identity);
     requireActivated(user);
     return this.patients.scoped(user.id, async (tx, patientId) => {
+      const linked=await tx.familyDependent.findFirst({where:{id,patientId},select:{_count:{select:{documents:true,appointments:true}}}});
+      if(linked&&(linked._count.documents||linked._count.appointments))throw new ConflictException('Dependent has linked medical records or appointments');
       const deleted = await tx.familyDependent.deleteMany({ where: { id, patientId } });
       if (!deleted.count) throw new NotFoundException();
       return { deleted: true };

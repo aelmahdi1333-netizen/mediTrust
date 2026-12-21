@@ -1,6 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, Query, StreamableFile, UseGuards } from '@nestjs/common';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { Accounts, CurrentIdentity, OidcGuard, requireActivated, requireMfa, type Identity } from './auth.js';
 import { Db } from './db.js';
@@ -74,6 +74,19 @@ class DoctorInput {
  @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsString({each:true}) @MaxLength(60,{each:true}) languages!:string[];
  @IsBoolean() active!:boolean;
 }
+class AvailabilityQuery {
+ @Matches(/^\d{4}-\d{2}-\d{2}$/) from!:string;
+ @Matches(/^\d{4}-\d{2}-\d{2}$/) to!:string;
+}
+class SlotInput {
+ @IsUUID() providerId!:string;
+ @IsUUID() doctorUserId!:string;
+ @IsISO8601({strict:true}) @Matches(/(?:Z|[+-]\d\d:\d\d)$/) startsAt!:string;
+ @IsISO8601({strict:true}) @Matches(/(?:Z|[+-]\d\d:\d\d)$/) endsAt!:string;
+}
+function isoDate(value:string){const dt=new Date(value+'T00:00:00.000Z');if(!Number.isFinite(dt.getTime())||dt.toISOString().slice(0,10)!==value)throw new BadRequestException('Use valid YYYY-MM-DD');return dt;}
+const cairoDateFormatter = new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'});
+function clinicDate(value:Date){const keys=Object.fromEntries(cairoDateFormatter.formatToParts(value).map(p=>[p.type,p.value]));return keys.year+'-'+keys.month+'-'+keys.day;}
 export function directoryDbError(error:unknown):never {
  if(error instanceof Prisma.PrismaClientKnownRequestError){
   const meta=error.meta as {code?:string;driverAdapterError?:{cause?:{originalCode?:string;kind?:string}}}|undefined;
@@ -163,6 +176,26 @@ export class ClinicDirectory {
   if(!rows.length)throw new NotFoundException('DOCTOR_NOT_FOUND');
   return {doctor:{...rows[0],providers:rows.map(r=>({id:r.providerId,name:r.providerName}))}};
  }
+ async availability(userId:string,q:AvailabilityQuery) {
+  const from=isoDate(q.from),to=isoDate(q.to);
+  if(to<from||to.getTime()-from.getTime()>30*86400000)throw new BadRequestException('Availability date range must be at most 31 days');
+  const w=bookableWindow();
+  const start=new Date(Math.max(w.from.getTime(),from.getTime()-86400000));
+  const end=new Date(Math.min(w.to.getTime(),to.getTime()+86400000*2));
+  // Slots are grouped by the Egyptian calendar day, not by the server's UTC day.
+  const slots=await this.db.$transaction(async tx=>{
+   const doctors=await tx.$queryRaw<{id:string}[]>`SELECT d.id ${doctorFrom} WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid LIMIT 1`;
+   if(!doctors.length)throw new NotFoundException('DOCTOR_NOT_FOUND');
+   if(end<start)return [];
+   return tx.$queryRaw<{slotId:string;startsAt:Date;endsAt:Date}[]>`SELECT s.id AS "slotId",s."startsAt",s."endsAt"
+     ${doctorFrom} JOIN "AvailabilitySlot" s ON s."doctorProfileId"=d.id AND s."providerId"=p.id
+     WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid AND s.status='OPEN'
+     AND s."startsAt">=${start} AND s."startsAt"<=${end} ORDER BY s."startsAt",s.id`;
+  });
+  const days=new Map<string,typeof slots>();
+  for(const slot of slots){const date=clinicDate(slot.startsAt);if(date<q.from||date>q.to)continue;const day=days.get(date)??[];day.push(slot);days.set(date,day);}
+  return {days:Array.from(days,([date,slots])=>({date,slots}))};
+ }
  async photo(kind:'provider'|'doctor',id:string) {
   const rows=kind==='provider'
    ? await this.db.$queryRaw<{key:string|null}[]>`SELECT p."photoObjectKey" AS key FROM "Provider" p JOIN "Company" c ON c.id=p."companyId" WHERE ${visibleProvider} AND p.id=${id}::uuid`
@@ -184,6 +217,7 @@ export class ClinicDirectoryController {
  @Get('specialties') async specialties(@CurrentIdentity() identity:Identity){await this.accounts.current(identity);return this.directory.specialties();}
  @Get('doctors') async doctors(@CurrentIdentity() identity:Identity,@Query() q:DoctorQuery){await this.accounts.current(identity);return this.directory.doctors(q);}
  @Get('doctors/:id') async doctor(@CurrentIdentity() identity:Identity,@Param('id',ParseUUIDPipe) id:string){await this.accounts.current(identity);return this.directory.doctor(id);}
+ @Get('doctors/:id/availability') async availability(@CurrentIdentity() identity:Identity,@Param('id',ParseUUIDPipe) id:string,@Query() q:AvailabilityQuery){await this.accounts.current(identity);return this.directory.availability(id,q);}
  @Get('doctors/:id/photo') async doctorPhoto(@CurrentIdentity() identity:Identity,@Param('id',ParseUUIDPipe) id:string){await this.accounts.current(identity);return this.directory.photo('doctor',id);}
 }
 @Controller('operations/directory')
@@ -201,6 +235,13 @@ export class DirectoryOperationsController {
   await this.storage.save(key,bytes);
   await this.db.$queryRaw`SELECT medical_set_directory_photo(${actor.id}::uuid,${id}::uuid,${kind},${key})`;
   return {id};
+ }
+ @Post('slots') async createSlot(@CurrentIdentity() identity:Identity,@Body() dto:SlotInput){
+  const actor=await this.accounts.current(identity);requireActivated(actor);requireMfa(identity,true);
+  const starts=new Date(dto.startsAt),ends=new Date(dto.endsAt),w=bookableWindow();
+  if(!Number.isFinite(starts.getTime())||!Number.isFinite(ends.getTime())||starts<w.from||starts>w.to||ends<=starts||(ends.getTime()-starts.getTime())%60000!==0)throw new BadRequestException('Invalid slot time or booking window');
+  try {const [row]=await this.db.$queryRaw<{id:string}[]>`SELECT medical_create_availability_slot(${actor.id}::uuid,${randomUUID()}::uuid,${dto.doctorUserId}::uuid,${dto.providerId}::uuid,${starts},${ends}) AS id`;return {id:row.id};}
+  catch(error){directoryDbError(error);}
  }
  @Post('providers/:id/photo') uploadProviderPhoto(@CurrentIdentity() i:Identity,@Param('id',ParseUUIDPipe) id:string,@Headers('content-type') type:unknown,@Body() body:unknown){return this.photo(i,'provider',id,type,body);}
  @Post('doctors/:id/photo') uploadDoctorPhoto(@CurrentIdentity() i:Identity,@Param('id',ParseUUIDPipe) id:string,@Headers('content-type') type:unknown,@Body() body:unknown){return this.photo(i,'doctor',id,type,body);}

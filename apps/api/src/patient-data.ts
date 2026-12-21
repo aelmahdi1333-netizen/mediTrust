@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, PayloadTooLargeException,
+  BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, PayloadTooLargeException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Db } from './db.js';
@@ -83,13 +83,14 @@ export class PatientData {
 
   constructor(private readonly db: Db) {}
 
+  static async scopedTransaction<T>(tx: Prisma.TransactionClient,userId: string, action: (tx: Prisma.TransactionClient, patientId: string) => Promise<T>) {
+    const profile = await tx.patientProfile.findUnique({ where: { userId }, select: { id: true } });
+    if (!profile) throw new NotFoundException();
+    await tx.$queryRaw`SELECT set_config('medical.patient_id', ${profile.id}, true)`;
+    return action(tx, profile.id);
+  }
   scoped<T>(userId: string, action: (tx: Prisma.TransactionClient, patientId: string) => Promise<T>) {
-    return this.db.$transaction(async (tx) => {
-      const profile = await tx.patientProfile.findUnique({ where: { userId }, select: { id: true } });
-      if (!profile) throw new NotFoundException();
-      await tx.$queryRaw`SELECT set_config('medical.patient_id', ${profile.id}, true)`;
-      return action(tx, profile.id);
-    });
+    return this.db.$transaction(tx=>PatientData.scopedTransaction(tx,userId,action));
   }
 
   entries(userId: string, after?: string, query?: string, kind?: EntryKind, archived = false, emergencyOnly = false) {
@@ -306,9 +307,12 @@ export class PatientData {
     return this.scoped(userId, (tx, patientId) => this.quotaFor(tx, userId, patientId));
   }
 
-  listDocuments(userId: string) {
-    return this.scoped(userId, (tx, patientId) => tx.document.findMany({ where: { patientId }, select: docSelect,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50 }));
+  listDocuments(userId: string, filters: {providerId?:string;dependentId?:string;limit?:number} = {}) {
+    return this.scoped(userId, async(tx, patientId) => {
+      if(filters.dependentId && !await tx.familyDependent.findFirst({where:{id:filters.dependentId,patientId},select:{id:true}}))throw new ForbiddenException('DEPENDENT_NOT_OWNED');
+      return tx.document.findMany({ where: { patientId,providerId:filters.providerId,dependentId:filters.dependentId }, select: docSelect,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: filters.limit??50 });
+    });
   }
 
   async upload(userId: string, kind: DocumentKind, bytes: unknown, contentType: string, selection: OcrSelection) {

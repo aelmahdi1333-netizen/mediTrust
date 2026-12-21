@@ -5,7 +5,7 @@ import {
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, ArrayUnique, Equals, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsObject,
-  IsOptional, IsString, IsUUID, Matches, MaxLength, Min, MinLength, ValidateNested,
+  IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireActivated, requireMfa, type Identity } from './auth.js';
 import { Db } from './db.js';
@@ -22,6 +22,11 @@ const emptyToNull = ({ value }: { value: unknown }) => {
   return trimmed.length ? trimmed : null;
 };
 
+class DocumentListQuery {
+  @IsOptional() @IsUUID() providerId?:string;
+  @IsOptional() @IsUUID() dependentId?:string;
+  @IsOptional() @Type(()=>Number) @IsInt() @Min(1) @Max(50) limit?:number;
+}
 class EntryDto implements EntryInput {
   @IsIn(['ALLERGY', 'CONDITION', 'MEDICATION', 'LAB_RESULT']) kind!: EntryInput['kind'];
   @Transform(trim) @IsString() @MinLength(1) @MaxLength(180) title!: string;
@@ -194,8 +199,8 @@ export class MedicalController {
   }
 
   @Get('documents')
-  async documents(@CurrentIdentity() identity: Identity) {
-    return this.patients.listDocuments((await this.accounts.current(identity)).id);
+  async documents(@CurrentIdentity() identity: Identity,@Query() query:DocumentListQuery={}) {
+    return this.patients.listDocuments((await this.accounts.current(identity)).id,query);
   }
 
   private async enabledServerModels() {
