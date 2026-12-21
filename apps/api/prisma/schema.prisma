@@ -56,6 +56,9 @@ model User {
   reviewedRequests PrescriptionReviewRequest[] @relation("ReviewReviewer")
   assignedReviewRequests PrescriptionReviewRequest[] @relation("ReviewAssignedDoctor")
   pushSubscriptions PushSubscription[]
+  doctorProfile DoctorProfile?
+  appointmentsCreated Appointment[] @relation("AppointmentCreator")
+  appointmentKeys IdempotencyKey[]
 }
 
 enum SupportKind {
@@ -98,6 +101,9 @@ model PatientProfile {
   clinicPasses ClinicAccessPass[]
   reviewRequests PrescriptionReviewRequest[]
   dependents  FamilyDependent[]
+  appointments Appointment[]
+
+  @@unique([id, userId])
 }
 
 enum TaskKind {
@@ -231,10 +237,16 @@ model Document {
   externalConsentAt DateTime?    @db.Timestamptz(3)
   version     Int            @default(0)
   entries     MedicalEntry[]
+  providerId String? @db.Uuid
+  directoryProvider Provider? @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  dependentId String? @db.Uuid
+  dependent FamilyDependent? @relation(fields: [dependentId, patientId], references: [id, patientId], onDelete: Restrict)
 
   @@unique([patientId, kind, sha256])
   @@unique([id, patientId])
   @@index([status, availableAt])
+  @@index([patientId, providerId, createdAt, id])
+  @@index([patientId, dependentId, createdAt, id])
   @@index([patientId, createdAt, id])
 }
 
@@ -285,6 +297,7 @@ model Company {
   doctorSubmissions DoctorSubmission[]
   reviewRequests    PrescriptionReviewRequest[]
   invoices          BillingInvoice[]
+  provider Provider?
 
   @@index([requesterId, createdAt])
 }
@@ -530,5 +543,159 @@ model FamilyDependent {
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
 
+  appointments Appointment[]
+  documents Document[]
+
+  @@unique([id, patientId])
   @@index([patientId, createdAt])
+}
+
+enum ProviderType {
+  HOSPITAL
+  CLINIC
+  LAB
+  RADIOLOGY
+}
+
+model Provider {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @unique @db.Uuid
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name String
+  type ProviderType
+  area String
+  addressLine String
+  city String
+  phone String?
+  emergencyPhone String?
+  open24Hours Boolean @default(false)
+  photoObjectKey String?
+  active Boolean @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  specialties ProviderSpecialty[]
+  slots AvailabilitySlot[]
+  appointments Appointment[]
+  documents Document[]
+  @@index([active, name, id])
+  @@index([active, area, name, id])
+  @@index([active, type, name, id])
+}
+
+model Specialty {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  nameAr String
+  nameEn String
+  sortOrder Int @default(0)
+  active Boolean @default(true)
+  providers ProviderSpecialty[]
+  doctors DoctorProfile[]
+  @@index([active, sortOrder, nameAr, id])
+}
+
+model ProviderSpecialty {
+  providerId String @db.Uuid
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  specialtyId String @db.Uuid
+  specialty Specialty @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  @@id([providerId, specialtyId])
+  @@index([specialtyId, providerId])
+}
+
+model DoctorProfile {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @unique @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  specialtyId String? @db.Uuid
+  specialty Specialty? @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  title String?
+  bioAr String?
+  bioEn String?
+  languages String[] @default([])
+  photoObjectKey String?
+  active Boolean @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  slots AvailabilitySlot[]
+  appointments Appointment[]
+  @@index([active, specialtyId, userId])
+}
+
+enum SlotStatus {
+  OPEN
+  HELD
+  BOOKED
+  CLOSED
+}
+
+model AvailabilitySlot {
+  id String @id @default(uuid()) @db.Uuid
+  doctorProfileId String @db.Uuid
+  doctorProfile DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Restrict)
+  providerId String @db.Uuid
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  startsAt DateTime @db.Timestamptz(3)
+  endsAt DateTime @db.Timestamptz(3)
+  status SlotStatus @default(OPEN)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  appointments Appointment[]
+  @@unique([doctorProfileId, startsAt])
+  @@unique([id, doctorProfileId, providerId])
+  @@index([status, startsAt])
+  @@index([doctorProfileId, status, startsAt, id])
+  @@index([providerId, status, startsAt])
+}
+
+enum AppointmentStatus {
+  CONFIRMED
+  CANCELLED_BY_PATIENT
+  CANCELLED_BY_PROVIDER
+  COMPLETED
+  NO_SHOW
+}
+
+model Appointment {
+  id String @id @default(uuid()) @db.Uuid
+  patientId String @db.Uuid
+  patient PatientProfile @relation(fields: [patientId, createdByUserId], references: [id, userId], onDelete: Restrict)
+  dependentId String? @db.Uuid
+  dependent FamilyDependent? @relation(fields: [dependentId, patientId], references: [id, patientId], onDelete: Restrict)
+  doctorProfileId String @db.Uuid
+  doctorProfile DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Restrict)
+  providerId String @db.Uuid
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  slotId String? @db.Uuid
+  slot AvailabilitySlot? @relation(fields: [slotId, doctorProfileId, providerId], references: [id, doctorProfileId, providerId], onDelete: Restrict)
+  status AppointmentStatus @default(CONFIRMED)
+  scheduledFor DateTime @db.Timestamptz(3)
+  durationMinutes Int
+  reason String?
+  createdByUserId String @db.Uuid
+  createdBy User @relation("AppointmentCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  cancelledAt DateTime? @db.Timestamptz(3)
+  cancelReason String?
+  version Int @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  idempotencyKeys IdempotencyKey[]
+  @@unique([id, createdByUserId])
+  @@index([patientId, scheduledFor, id])
+  @@index([patientId, status, scheduledFor, id])
+  @@index([dependentId, scheduledFor, id])
+  @@index([doctorProfileId, scheduledFor, id])
+  @@index([slotId])
+}
+
+model IdempotencyKey {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  key String
+  requestHash String
+  appointmentId String @db.Uuid
+  appointment Appointment @relation(fields: [appointmentId, userId], references: [id, createdByUserId], onDelete: Cascade)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([userId, key])
+  @@index([appointmentId])
 }
