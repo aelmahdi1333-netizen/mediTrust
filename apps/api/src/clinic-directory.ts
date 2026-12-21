@@ -74,6 +74,17 @@ class DoctorInput {
  @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsString({each:true}) @MaxLength(60,{each:true}) languages!:string[];
  @IsBoolean() active!:boolean;
 }
+export function directoryDbError(error:unknown):never {
+ if(error instanceof Prisma.PrismaClientKnownRequestError){
+  const meta=error.meta as {code?:string;driverAdapterError?:{cause?:{originalCode?:string;kind?:string}}}|undefined;
+  const code=meta?.driverAdapterError?.cause?.originalCode??meta?.code;
+  const kind=meta?.driverAdapterError?.cause?.kind;
+  if(error.code==='P2002'||code==='23505'||kind==='UniqueConstraintViolation')throw new ConflictException('Directory entry already exists');
+  if(error.code==='P2003'||code==='22023'||code==='23503')throw new BadRequestException('Invalid directory data');
+  if(code==='42501')throw new ForbiddenException();
+ }
+ throw error;
+}
 export function appointmentLimits() {
  const read=(key:string, fallback:number,max:number)=>{const raw=process.env[key];if(raw===undefined)return fallback;const n=Number(raw);if(!Number.isInteger(n)||n<0||n>max)throw new Error('Invalid '+key);return n;};
  return {leadMinutes:read('APPOINTMENT_MIN_LEAD_MINUTES',60,43200),maxDays:read('APPOINTMENT_MAX_DAYS_AHEAD',30,365),cutoffMinutes:read('APPOINTMENT_CANCEL_CUTOFF_MINUTES',120,43200)};
@@ -197,9 +208,11 @@ export class DirectoryOperationsController {
   const actor=await this.accounts.current(identity);requireActivated(actor);
   if(actor.platformRole!=='OPERATOR')throw new ForbiddenException();
   requireMfa(identity,true);
+  const existing=kind==='provider'?await this.db.provider.findUnique({where:{companyId:(data as ProviderInput).companyId},select:{id:true}}):kind==='specialty'?await this.db.specialty.findUnique({where:{code:(data as SpecialtyInput).code},select:{id:true}}):await this.db.doctorProfile.findUnique({where:{userId:(data as DoctorInput).userId},select:{id:true}});
+  if(existing&&existing.id!==id)throw new ConflictException('Directory entry already exists');
   const fn=kind==='provider'?Prisma.sql`medical_write_provider(${actor.id}::uuid,${id}::uuid,${JSON.stringify(data)}::jsonb)`:kind==='specialty'?Prisma.sql`medical_write_specialty(${actor.id}::uuid,${id}::uuid,${JSON.stringify(data)}::jsonb)`:Prisma.sql`medical_write_doctor_profile(${actor.id}::uuid,${id}::uuid,${JSON.stringify(data)}::jsonb)`;
   try { const rows=await this.db.$queryRaw<{id:string}[]>`SELECT ${fn} AS id`; return {id:rows[0].id}; }
-  catch(error) { if(error instanceof Prisma.PrismaClientKnownRequestError && error.code==='P2010'){const sql=String(error.meta?.code); if(sql==='23505')throw new ConflictException('Directory entry already exists'); if(sql==='22023'||sql==='23503')throw new BadRequestException('Invalid directory data'); if(sql==='42501')throw new ForbiddenException();} throw error; }
+  catch(error) { directoryDbError(error); }
  }
  @Post('providers') createProvider(@CurrentIdentity() i:Identity,@Body() dto:ProviderInput){return this.write(i,'provider',randomUUID(),dto);}
  @Post('providers/:id') editProvider(@CurrentIdentity() i:Identity,@Param('id',ParseUUIDPipe) id:string,@Body() dto:ProviderInput){return this.write(i,'provider',id,dto);}
