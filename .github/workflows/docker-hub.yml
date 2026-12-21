@@ -3,7 +3,7 @@ name: Publish portal images to Docker Hub
 on:
   push:
     tags: ['v*']
-    branches: ['release/verified-containers', 'feature/privacy-regressions', 'feature/clinic-catalog']
+    branches: ['release/verified-containers', 'feature/privacy-regressions', 'feature/clinic-catalog', 'feature/realtime-clients']
   workflow_dispatch:
     inputs:
       image_tag:
@@ -55,7 +55,7 @@ jobs:
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/rollback.sql"
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/migration.sql"
       - run: npm test
-      - run: node --test apps/web/test/booking-helpers.test.mjs
+      - run: node --test apps/web/test/*.test.mjs
       - if: always()
         run: docker compose down --volumes
   verify-mobile:
@@ -74,7 +74,7 @@ jobs:
       - run: echo "$GITHUB_WORKSPACE/flutter-sdk/bin" >> "$GITHUB_PATH"
       - run: flutter pub get
         working-directory: apps/mobile
-      - run: flutter analyze --no-pub --no-fatal-infos lib/clinic_booking.dart lib/main.dart test/clinic_booking_test.dart
+      - run: flutter analyze --no-pub --no-fatal-infos lib/clinic_booking.dart lib/main.dart lib/realtime_notifications.dart test/clinic_booking_test.dart test/realtime_notifications_test.dart
         working-directory: apps/mobile
       - run: flutter test
         working-directory: apps/mobile

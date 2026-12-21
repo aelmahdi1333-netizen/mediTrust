@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import { watchNotifications } from "./realtime-notifications.js";
+import React, { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { SectionTitle, Stat } from "./workspace.jsx";
 
@@ -124,6 +125,7 @@ function defaultTargetPageForNotification(n) {
 }
 
 export function NotificationsBell({ api, onNavigate, onTaskChanged }) {
+  const active = useRef(true);
   const [open, setOpen] = useState(false);
   const [dismissedIds, setDismissedIds] = useState({});
   const [notifiedIds, setNotifiedIds] = useState({});
@@ -140,6 +142,7 @@ export function NotificationsBell({ api, onNavigate, onTaskChanged }) {
   const load = () => {
     api("/me/notifications")
       .then((res) => {
+        if (!active.current) return;
         const next = res ?? { items: [], unreadCount: 0, upcomingTasks: [], dueNowTasks: [] };
         setData(next);
         if (
@@ -153,7 +156,7 @@ export function NotificationsBell({ api, onNavigate, onTaskChanged }) {
               if (prev[task.id]) return prev;
               try {
                 const notif = new window.Notification("تذكير من mediTrust", {
-                  body: `${task.title} · ${dateTimeFmt(task.dueAt)}`,
+                  body: "افتح mediTrust لمراجعة التذكير.",
                 });
                 notif.onclick = () => {
                   window.focus();
@@ -170,9 +173,10 @@ export function NotificationsBell({ api, onNavigate, onTaskChanged }) {
   };
 
   useEffect(() => {
+    active.current = true;
     load();
-    const timer = setInterval(load, 30_000);
-    return () => clearInterval(timer);
+    const stop = watchNotifications(api, load);
+    return () => { active.current = false; stop(); };
   }, []);
 
   const dueNow = (data.dueNowTasks ?? []).filter((t) => !dismissedIds[t.id]);

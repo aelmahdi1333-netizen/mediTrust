@@ -16,6 +16,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'admin_panel.dart';
 import 'clinic_booking.dart';
+import 'realtime_notifications.dart';
 import 'doctor_panel.dart';
 import 'local_document_experiment.dart';
 import 'request_error.dart';
@@ -438,7 +439,11 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> {
+class _HomeState extends State<Home> with WidgetsBindingObserver {
+  final realtimeNotifications = RealtimeNotifications();
+  String? notificationAccount;
+  bool notificationLoading = false;
+  bool notificationsForeground = true;
   final api = PortalApi();
   final picker = ImagePicker();
   final qrKey = GlobalKey();
@@ -488,6 +493,7 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     run(() async {
       await api.restore();
       if (api.token != null) await refresh();
@@ -497,9 +503,51 @@ class _HomeState extends State<Home> {
 
   @override
   void dispose() {
+    realtimeNotifications.stop();
+    WidgetsBinding.instance.removeObserver(this);
     historySearch.dispose();
     aiQuestionInput.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    notificationsForeground = state == AppLifecycleState.resumed;
+    if (!notificationsForeground) {
+      realtimeNotifications.stop();
+      notificationAccount = null;
+    } else {
+      startNotificationUpdates();
+      refreshNotificationBadge();
+    }
+  }
+
+  void startNotificationUpdates() {
+    final id = account?['id']?.toString();
+    if (!notificationsForeground || id == null || id == notificationAccount || api.token == null) return;
+    notificationAccount = id;
+    realtimeNotifications.start(
+      () => api.json('/me/notifications/realtime-session'),
+      refreshNotificationBadge,
+    );
+  }
+
+  Future<void> refreshNotificationBadge() async {
+    if (!mounted || notificationLoading || !notificationsForeground || api.token == null || account == null) return;
+    final id = account!['id'];
+    notificationLoading = true;
+    try {
+      final notif = await api.json('/me/notifications');
+      if (!mounted || !notificationsForeground || account?['id'] != id || api.token == null || notif is! Map) return;
+      setState(() {
+        unreadNotifications = ((notif['unreadCount'] as int?) ?? 0) + ((notif['upcomingTasks'] as List?)?.length ?? 0);
+        dueNowTasks = (notif['dueNowTasks'] as List?) ?? [];
+      });
+    } catch (_) {
+      // The persistent inbox can still refresh at the next foreground interval.
+    } finally {
+      notificationLoading = false;
+    }
   }
 
   Future<void> refresh({String? companyCode}) async {
@@ -599,6 +647,7 @@ class _HomeState extends State<Home> {
         archivedNext = result[9]['next'] as String?;
       }
     });
+    startNotificationUpdates();
   }
 
   Future<({Set<DocumentProcessing> available, DocumentProcessing defaultMode})>
@@ -629,6 +678,8 @@ class _HomeState extends State<Home> {
   );
 
   void clear() {
+    realtimeNotifications.stop();
+    notificationAccount = null;
     account = null;
     card = null;
     entries = [];

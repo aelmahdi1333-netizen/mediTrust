@@ -2,6 +2,7 @@ import { Catch, HttpException, ValidationPipe, type ArgumentsHost, type Exceptio
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
+import { supabaseUrl } from './supabase-realtime.js';
 import { AppModule } from './app.js';
 import { maxDocumentBytes } from './storage.js';
 import { csrfAllowed, type WebRequest } from './web-auth.js';
@@ -61,7 +62,7 @@ export async function createApp(quiet = false) {
   app.use(helmet({
     contentSecurityPolicy: {
       directives: {
-        connectSrc: ["'self'"],
+        connectSrc: ["'self'", ...(process.env.SUPABASE_URL ? [supabaseUrl(process.env.SUPABASE_URL).origin.replace(/^https:/,'wss:')] : [])],
         frameAncestors: ["'none'"],
         frameSrc: ["'none'"],
         styleSrc: ["'self'", "'unsafe-inline'"],

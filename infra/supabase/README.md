@@ -18,5 +18,5 @@ record, appointment ID, name, category or message text is sent to Supabase.
 ## Acceptance
 Test two unrelated synthetic accounts, private topic isolation, reconnection, failure
 and retry, and refresh of the authenticated inbox. Test with actual Web/Flutter
-subscribers after client integration. The inbox continues to work without Supabase.
+subscribers. Web and foreground Flutter subscribe to private refresh signals and fall back to a 30-second authenticated inbox poll. They disconnect on sign-out or page/app suspension. The inbox continues to work without Supabase. No device OS push is claimed.
 Realtime is a live connection, not an Android/iOS background push provider.
