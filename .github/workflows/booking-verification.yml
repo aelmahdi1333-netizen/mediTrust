@@ -2,9 +2,9 @@ name: Booking and realtime verification
 
 on:
   push:
-    branches: ['recovery/meditrust-2026-12-21']
+    branches: ['recovery/meditrust-2026-12-21', 'feature/verified-account-claims']
   pull_request:
-    branches: ['main']
+    branches: ['main', 'feature/booking-ui']
   workflow_dispatch:
 
 permissions:

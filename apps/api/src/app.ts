@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   Body, ConflictException, Controller, ForbiddenException, Get, Header, Module, Param,
-  ParseUUIDPipe, Post, UseGuards,
+  ParseUUIDPipe, Post, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsIn, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
@@ -101,6 +101,7 @@ export class PortalController {
 
   @Post('individuals/register')
   async register(@CurrentIdentity() identity: Identity, @Body() body?: RegisterIndividualDto) {
+    if (identity.emailVerified !== true) throw new UnauthorizedException('Verified email required');
     return this.db.$transaction(async (tx) => {
       const existingBySubject = await tx.user.findUnique({ where: { subject: identity.subject } });
       if (existingBySubject) {
@@ -122,10 +123,11 @@ export class PortalController {
         if (!pending.subject.startsWith('pending:')) {
           throw new ConflictException('Identity requires verification by support');
         }
-        await tx.user.updateMany({
+        const claim = await tx.user.updateMany({
           where: { id: pending.id, subject: pending.subject, email: identity.email },
           data: { subject: identity.subject, ...(pending.displayName ? {} : identity.name ? { displayName: identity.name } : {}) },
         });
+        if (claim.count !== 1) throw new ConflictException('Account was claimed by another identity');
         const claimed = await tx.user.findUniqueOrThrow({ where: { id: pending.id } });
         this.accounts.requireActive(claimed, identity);
         await tx.patientProfile.createMany({ data: [{ userId: claimed.id }], skipDuplicates: true });
