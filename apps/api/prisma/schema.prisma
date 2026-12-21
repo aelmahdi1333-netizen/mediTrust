@@ -612,6 +612,8 @@ model DoctorProfile {
   title String?
   bioAr String?
   bioEn String?
+  qualifications String?
+  yearsOfExperience Int?
   languages String[] @default([])
   photoObjectKey String?
   active Boolean @default(true)

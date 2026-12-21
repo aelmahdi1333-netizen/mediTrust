@@ -43,3 +43,7 @@ MT31–MT36 cover directory/auth, availability/overlap, simultaneous booking and
 
 ## Interface notes
 Use dependentId, not dependantId. Every write uses existing activation and OIDC rules. Idempotency-Key is required only for creation; display the backend conflict messages. Dates are grouped Africa/Cairo; timestamps are ISO instants. Use the providerId delivered with the selected slot; pass dependentId when uploading for a family member. Do not infer fees.
+
+
+## Release v2.9.0 — addendum 3
+The booking API now follows provider → specialty → doctor. Use the provider-scoped specialty and doctor collection endpoints; doctor card and availability require providerId and also accept specialtyId. Only active doctor memberships contribute to specialty results. Card canBook is derived solely from open slots at the selected facility. Provider photoUrl/address aliases preserve previous fields. Doctor qualifications and yearsOfExperience are nullable, operator-managed values: no invented credentials. The new migration has a rollback that refuses to discard populated fields. Appointment creation requires specialtyId alongside previous providerId, doctorUserId and slotId; wrong facility returns SLOT_FACILITY_MISMATCH, wrong specialty returns SLOT_SPECIALTY_MISMATCH. Reschedule remains same-facility. MT37 exercises the hierarchy and lifecycle through the authenticated HTTP API. The separate interface worktree is not merged here.

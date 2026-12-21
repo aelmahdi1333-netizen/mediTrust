@@ -72,10 +72,10 @@ emergencySelection.required = ['ids', 'consent'];
 const nullableString = { ...string, nullable: true };
 const nullableUuid = { ...uuid, nullable: true };
 const providerType = { ...string, enum: ['HOSPITAL','CLINIC','LAB','RADIOLOGY'] };
-const directoryProvider = object({ id:uuid, companyId:uuid, name:string, type:providerType, area:string, addressLine:string, city:string, phone:nullableString, emergencyPhone:nullableString, open24Hours:{type:'boolean'}, photoPath:nullableString, specialtyIds:rows(uuid) });
+const directoryProvider = object({ id:uuid, companyId:uuid, name:string, type:providerType, area:string, addressLine:string, address:string, city:string, phone:nullableString, emergencyPhone:nullableString, open24Hours:{type:'boolean'}, photoPath:nullableString, photoUrl:nullableString, specialtyIds:rows(uuid) });
 const directorySpecialty = object({ id:uuid,nameAr:string,nameEn:string,doctorCount:count });
-const directoryDoctor = object({ doctorUserId:uuid,name:string,title:nullableString,specialtyId:nullableUuid,specialtyNameAr:nullableString,specialtyNameEn:nullableString,providerId:uuid,providerName:string,photoPath:nullableString,nextAvailableAt:nullableDate });
-const directoryDoctorDetail = object({...directoryDoctor.properties,bioAr:nullableString,bioEn:nullableString,languages:rows(string),providers:rows(object({id:uuid,name:string}))});
+const directoryDoctor = object({ doctorUserId:uuid,name:string,title:nullableString,specialtyId:nullableUuid,specialtyNameAr:nullableString,specialtyNameEn:nullableString,providerId:uuid,providerName:string,photoPath:nullableString,photoUrl:nullableString,canBook:{type:'boolean'},nextAvailableAt:nullableDate });
+const directoryDoctorDetail = object({...directoryDoctor.properties,bioAr:nullableString,bioEn:nullableString,qualifications:nullableString,yearsOfExperience:{type:'integer',nullable:true,minimum:0,maximum:100},languages:rows(string),providers:rows(object({id:uuid,name:string}))});
 const page = (item:object)=>object({items:rows(item),nextCursor:nullableString});
 const queryParam=(name:string,schema:object)=>({name,in:'query',required:false,schema});
 const listParams=[queryParam('limit',{type:'integer',minimum:1,maximum:50,default:20}),queryParam('cursor',string)];
@@ -84,8 +84,8 @@ const imageResponse=(id:string)=>({summary:'Read directory image',parameters:[pa
 const appointmentStatus={...string,enum:['CONFIRMED','CANCELLED_BY_PATIENT','CANCELLED_BY_PROVIDER','COMPLETED','NO_SHOW']};
 const bookedAppointment=object({id:uuid,status:appointmentStatus,scheduledFor:date,durationMinutes:{type:'integer',minimum:1},reason:nullableString,patientId:uuid,dependentId:nullableUuid,dependentName:nullableString,doctorUserId:uuid,doctorName:string,specialtyNameAr:nullableString,providerId:uuid,providerName:string,providerArea:string,createdAt:date,cancelledAt:nullableDate,cancelReason:nullableString});
 const appointmentResult=object({appointment:bookedAppointment});
-const bookingInput=object({doctorUserId:uuid,providerId:uuid,slotId:uuid,dependentId:nullableUuid,reason:{...nullableString,maxLength:280}});
-bookingInput.required=['doctorUserId','providerId','slotId'];
+const bookingInput=object({doctorUserId:uuid,providerId:uuid,specialtyId:uuid,slotId:uuid,dependentId:nullableUuid,reason:{...nullableString,maxLength:280}});
+bookingInput.required=['doctorUserId','providerId','specialtyId','slotId'];
 const cancelInput=object({reason:{...nullableString,maxLength:280}});cancelInput.required=[];
 const bookingSlot=object({slotId:uuid,providerId:uuid,startsAt:date,endsAt:date});
 const availabilityDay=object({date:{...string,format:'date'},slots:rows(bookingSlot)});
@@ -93,7 +93,7 @@ const homepage=object({nextAppointment:{...bookedAppointment,nullable:true},coun
 const savedDirectory=object({id:uuid});
 const providerInput=object({companyId:uuid,name:string,type:providerType,area:string,addressLine:string,city:string,phone:nullableString,emergencyPhone:nullableString,open24Hours:{type:'boolean'},active:{type:'boolean'},specialtyIds:rows(uuid)});providerInput.required=providerInput.required.filter(x=>x!=='phone'&&x!=='emergencyPhone');
 const specialtyInput=object({code:string,nameAr:string,nameEn:string,sortOrder:{type:'integer'},active:{type:'boolean'}});
-const doctorInput=object({userId:uuid,specialtyId:nullableUuid,title:nullableString,bioAr:nullableString,bioEn:nullableString,languages:rows(string),active:{type:'boolean'}});doctorInput.required=['userId','languages','active'];
+const doctorInput=object({userId:uuid,specialtyId:nullableUuid,title:nullableString,bioAr:nullableString,bioEn:nullableString,qualifications:nullableString,yearsOfExperience:{type:'integer',nullable:true,minimum:0,maximum:100},languages:rows(string),active:{type:'boolean'}});doctorInput.required=['userId','languages','active'];
 const slotInput=object({doctorUserId:uuid,providerId:uuid,startsAt:date,endsAt:date});
 const uploadPhoto={...operation('Upload directory image',savedDirectory,{params:['id'],created:true}),requestBody:{required:true,content:{'image/jpeg':{schema:{type:'string',format:'binary'}},'image/png':{schema:{type:'string',format:'binary'}}}}};
 
@@ -112,7 +112,7 @@ export const openApi = {
     },
   },
   paths: {
-    '/me/doctors/{doctorUserId}/availability': {get:{...operation('List open slots by day',object({days:rows(availabilityDay)})),parameters:[pathId('doctorUserId'),{...queryParam('from',{...string,format:'date'}),required:true},{...queryParam('to',{...string,format:'date'}),required:true}]}},
+    '/me/doctors/{doctorUserId}/availability': {get:{...operation('List open slots by day',object({days:rows(availabilityDay)})),parameters:[pathId('doctorUserId'),{...queryParam('providerId',uuid),required:true},queryParam('specialtyId',uuid),{...queryParam('from',{...string,format:'date'}),required:true},{...queryParam('to',{...string,format:'date'}),required:true}]}},
     '/me/appointments': {get:{...operation('List appointments',page(bookedAppointment)),parameters:[...listParams,queryParam('status',{...string,enum:['upcoming','past','cancelled']}),queryParam('dependentId',uuid)]},
       post:{...operation('Confirm a clinic appointment (409 SLOT_FACILITY_MISMATCH for a different slot provider)',appointmentResult,{body:bookingInput,created:true}),parameters:[{name:'Idempotency-Key',in:'header',required:true,schema:{...string,minLength:8,maxLength:128}}]}},
     '/me/appointments/{id}/cancel': {post:operation('Cancel appointment',appointmentResult,{body:cancelInput,params:['id']})},
@@ -129,10 +129,12 @@ export const openApi = {
     '/operations/directory/slots': {post:operation('Provider administrator or operator creates slot',savedDirectory,{body:slotInput,created:true})},
     '/me/providers': {get:{...operation('List active providers',page(directoryProvider)),parameters:[...listParams,queryParam('q',string),queryParam('area',string),queryParam('type',providerType),queryParam('specialtyId',uuid)]}},
     '/me/providers/{providerId}': {get:operation('Provider profile',object({provider:directoryProvider,specialties:rows(directorySpecialty),doctors:rows(directoryDoctor)}),{params:['providerId']})},
+    '/me/providers/{providerId}/specialties': {get:operation('Specialties with active doctors at the selected facility',page(directorySpecialty),{params:['providerId']})},
+    '/me/providers/{providerId}/specialties/{specialtyId}/doctors': {get:{...operation('Doctors of this specialty at the selected facility',page(directoryDoctor)),parameters:[pathId('providerId'),pathId('specialtyId'),...listParams]}},
     '/me/providers/{providerId}/photo': {get:imageResponse('providerId')},
     '/me/specialties': {get:operation('List active specialties',page(directorySpecialty))},
     '/me/doctors': {get:{...operation('List active doctors',page(directoryDoctor)),parameters:[...listParams,queryParam('q',string),queryParam('providerId',uuid),queryParam('specialtyId',uuid)]}},
-    '/me/doctors/{doctorUserId}': {get:operation('Doctor detail',object({doctor:directoryDoctorDetail}),{params:['doctorUserId']})},
+    '/me/doctors/{doctorUserId}': {get:{...operation('Doctor card at the selected facility',object({doctor:directoryDoctorDetail})),parameters:[pathId('doctorUserId'),{...queryParam('providerId',uuid),required:true},queryParam('specialtyId',uuid)]}},
     '/me/doctors/{doctorUserId}/photo': {get:imageResponse('doctorUserId')},
     '/health': { get: operation('API and database readiness', object({ status: { type: 'string', enum: ['ok'] } }), { public: true }) },
     '/auth/login': { get: { summary: 'Begin browser OIDC and PKCE sign-in', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors },

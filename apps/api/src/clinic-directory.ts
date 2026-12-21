@@ -13,7 +13,7 @@ type ProviderType = typeof providerTypes[number];
 type Provider = {id:string; companyId:string; name:string; type:ProviderType; area:string; addressLine:string; city:string; phone:string|null; emergencyPhone:string|null; open24Hours:boolean; photoPath:string|null; specialtyIds:string[]};
 type Specialty = {id:string; nameAr:string; nameEn:string; doctorCount:number};
 type DoctorSummary = {doctorUserId:string; name:string; title:string|null; specialtyId:string|null; specialtyNameAr:string|null; specialtyNameEn:string|null; providerId:string; providerName:string; photoPath:string|null; nextAvailableAt:Date|null};
-type DoctorRow = DoctorSummary & {bioAr:string|null; bioEn:string|null; languages:string[]};
+type DoctorRow = DoctorSummary & {bioAr:string|null; bioEn:string|null; languages:string[]; qualifications:string|null; yearsOfExperience:number|null};
 type Q = Db | Prisma.TransactionClient;
 const visibleProvider = Prisma.sql`p.active AND c.status = 'ACTIVE'`;
 const visibleDoctor = Prisma.sql`d.active AND u."disabledAt" IS NULL AND ${visibleProvider} AND EXISTS (
@@ -71,10 +71,16 @@ class DoctorInput {
  @IsOptional() @Transform(trim) @IsString() @MaxLength(160) title?:string|null;
  @IsOptional() @Transform(trim) @IsString() @MaxLength(2000) bioAr?:string|null;
  @IsOptional() @Transform(trim) @IsString() @MaxLength(2000) bioEn?:string|null;
+ @IsOptional() @Transform(trim) @IsString() @MaxLength(2000) qualifications?:string|null;
+ @IsOptional() @IsInt() @Min(0) @Max(100) yearsOfExperience?:number|null;
  @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsString({each:true}) @MaxLength(60,{each:true}) languages!:string[];
  @IsBoolean() active!:boolean;
 }
-class AvailabilityQuery {
+class DoctorCardQuery {
+ @IsUUID() providerId!:string;
+ @IsOptional() @IsUUID() specialtyId?:string;
+}
+class AvailabilityQuery extends DoctorCardQuery {
  @Matches(/^\d{4}-\d{2}-\d{2}$/) from!:string;
  @Matches(/^\d{4}-\d{2}-\d{2}$/) to!:string;
 }
@@ -113,7 +119,7 @@ function doctorFields(from:Date,to:Date) {return Prisma.sql`
  p.id AS "providerId", p.name AS "providerName",
  CASE WHEN d."photoObjectKey" IS NULL THEN NULL ELSE '/v1/me/doctors/'||d."userId"::text||'/photo' END AS "photoPath",
  (SELECT min(s."startsAt") FROM "AvailabilitySlot" s WHERE s."doctorProfileId"=d.id AND s."providerId"=p.id AND s.status='OPEN' AND s."startsAt">=${from} AND s."startsAt"<=${to}) AS "nextAvailableAt",
- d."bioAr",d."bioEn",d.languages`;
+ d."bioAr",d."bioEn",d.languages,d.qualifications,d."yearsOfExperience"`;
 }
 const doctorFrom=Prisma.sql`FROM "DoctorProfile" d JOIN "User" u ON u.id=d."userId"
  LEFT JOIN "Specialty" sp ON sp.id=d."specialtyId"
@@ -121,7 +127,8 @@ const doctorFrom=Prisma.sql`FROM "DoctorProfile" d JOIN "User" u ON u.id=d."user
 const providerFields=Prisma.sql`p.id,p."companyId",p.name,p.type::text AS type,p.area,p."addressLine",p.city,p.phone,p."emergencyPhone",p."open24Hours",
  CASE WHEN p."photoObjectKey" IS NULL THEN NULL ELSE '/v1/me/providers/'||p.id::text||'/photo' END AS "photoPath",
  ARRAY(SELECT ps."specialtyId" FROM "ProviderSpecialty" ps JOIN "Specialty" sp ON sp.id=ps."specialtyId" AND sp.active WHERE ps."providerId"=p.id ORDER BY sp."sortOrder",sp."nameAr",sp.id) AS "specialtyIds"`;
-function summary(row:DoctorRow):DoctorSummary {const {bioAr,bioEn,languages,...rest}=row;return rest;}
+function facility(row:Provider){return {...row,address:row.addressLine,photoUrl:row.photoPath};}
+function summary(row:DoctorRow) {const {bioAr,bioEn,languages,qualifications,yearsOfExperience,...rest}=row;return {...rest,photoUrl:row.photoPath,canBook:row.nextAvailableAt!==null};}
 @Injectable()
 export class ClinicDirectory {
  private readonly storage = new PrivateImages();
@@ -136,7 +143,7 @@ export class ClinicDirectory {
    ${q.specialtyId?Prisma.sql`AND EXISTS (SELECT 1 FROM "ProviderSpecialty" ps JOIN "Specialty" sp ON sp.id=ps."specialtyId" AND sp.active WHERE ps."providerId"=p.id AND ps."specialtyId"=${q.specialtyId}::uuid)`:Prisma.empty}
    ${after?Prisma.sql`AND (p.name,p.id)>(${after[0]},${after[1]}::uuid)`:Prisma.empty}
    ORDER BY p.name,p.id LIMIT ${limit+1}`;
-  const items=rows.slice(0,limit), last=items.at(-1);
+  const items=rows.slice(0,limit).map(facility), last=items.at(-1);
   return {items,nextCursor:rows.length>limit&&last?cursor([last.name,last.id]):null};
  }
  async specialties(providerId?:string,tx:Q=this.db,limit?:number) {
@@ -145,9 +152,8 @@ export class ClinicDirectory {
     CROSS JOIN "Provider" p JOIN "Company" c ON c.id=p."companyId"
     WHERE ${visibleDoctor} AND d."specialtyId"=sp.id ${providerId?Prisma.sql`AND p.id=${providerId}::uuid`:Prisma.empty}) AS "doctorCount"
    FROM "Specialty" sp WHERE sp.active
-   ${providerId?Prisma.sql`AND EXISTS(SELECT 1 FROM "ProviderSpecialty" ps WHERE ps."providerId"=${providerId}::uuid AND ps."specialtyId"=sp.id)`:Prisma.empty}
    ORDER BY sp."sortOrder",sp."nameAr",sp.id ${limit?Prisma.sql`LIMIT ${limit}`:Prisma.empty}`;
-  return {items:rows,nextCursor:null};
+  return {items:providerId?rows.filter(row=>row.doctorCount>0):rows,nextCursor:null};
  }
  async doctors(q:DoctorQuery={},tx:Q=this.db) {
   const limit=q.limit??20,after=decodeCursor(q.cursor,3),window=bookableWindow();
@@ -161,20 +167,26 @@ export class ClinicDirectory {
   const items=rows.slice(0,limit).map(summary),last=items.at(-1);
   return {items,nextCursor:rows.length>limit&&last?cursor([last.name,last.doctorUserId,last.providerId]):null};
  }
+ private async assertActiveProvider(id:string,tx:Q=this.db){
+  const found=await tx.$queryRaw<{id:string}[]>`SELECT p.id FROM "Provider" p JOIN "Company" c ON c.id=p."companyId" WHERE ${visibleProvider} AND p.id=${id}::uuid`;
+  if(!found.length)throw new NotFoundException('PROVIDER_NOT_ACTIVE');
+ }
+ async providerSpecialties(providerId:string){return this.db.$transaction(async tx=>{await this.assertActiveProvider(providerId,tx);return this.specialties(providerId,tx);});}
+ async providerDoctors(providerId:string,specialtyId:string,q:PageQuery){return this.db.$transaction(async tx=>{await this.assertActiveProvider(providerId,tx);return this.doctors({...q,providerId,specialtyId},tx);});}
  async provider(id:string) {
   return this.db.$transaction(async tx=>{
    const [provider]=await tx.$queryRaw<Provider[]>`SELECT ${providerFields} FROM "Provider" p JOIN "Company" c ON c.id=p."companyId" WHERE ${visibleProvider} AND p.id=${id}::uuid`;
    if(!provider)throw new NotFoundException('PROVIDER_NOT_ACTIVE');
    const specialties=(await this.specialties(id,tx)).items,doctors=(await this.doctors({providerId:id,limit:50},tx)).items;
-   return {provider,specialties,doctors};
+   return {provider:facility(provider),specialties,doctors};
   });
  }
- async doctor(userId:string) {
+ async doctor(userId:string,q:DoctorCardQuery) {
   const w=bookableWindow();
   const rows=await this.db.$queryRaw<DoctorRow[]>`SELECT ${doctorFields(w.from,w.to)} ${doctorFrom}
-   WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid ORDER BY p.name,p.id`;
+   WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid AND p.id=${q.providerId}::uuid ${q.specialtyId?Prisma.sql`AND d."specialtyId"=${q.specialtyId}::uuid`:Prisma.empty} ORDER BY p.name,p.id`;
   if(!rows.length)throw new NotFoundException('DOCTOR_NOT_FOUND');
-  return {doctor:{...rows[0],providers:rows.map(r=>({id:r.providerId,name:r.providerName}))}};
+  return {doctor:{...rows[0],photoUrl:rows[0].photoPath,canBook:rows[0].nextAvailableAt!==null,providers:rows.map(r=>({id:r.providerId,name:r.providerName}))}};
  }
  async availability(userId:string,q:AvailabilityQuery) {
   const from=isoDate(q.from),to=isoDate(q.to);
@@ -184,12 +196,12 @@ export class ClinicDirectory {
   const end=new Date(Math.min(w.to.getTime(),to.getTime()+86400000*2));
   // Slots are grouped by the Egyptian calendar day, not by the server's UTC day.
   const slots=await this.db.$transaction(async tx=>{
-   const doctors=await tx.$queryRaw<{id:string}[]>`SELECT d.id ${doctorFrom} WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid LIMIT 1`;
+   const doctors=await tx.$queryRaw<{id:string}[]>`SELECT d.id ${doctorFrom} WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid AND p.id=${q.providerId}::uuid ${q.specialtyId?Prisma.sql`AND d."specialtyId"=${q.specialtyId}::uuid`:Prisma.empty} LIMIT 1`;
    if(!doctors.length)throw new NotFoundException('DOCTOR_NOT_FOUND');
    if(end<start)return [];
    return tx.$queryRaw<{slotId:string;providerId:string;startsAt:Date;endsAt:Date}[]>`SELECT s.id AS "slotId",s."providerId",s."startsAt",s."endsAt"
      ${doctorFrom} JOIN "AvailabilitySlot" s ON s."doctorProfileId"=d.id AND s."providerId"=p.id
-     WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid AND s.status='OPEN'
+     WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid AND p.id=${q.providerId}::uuid ${q.specialtyId?Prisma.sql`AND d."specialtyId"=${q.specialtyId}::uuid`:Prisma.empty} AND s.status='OPEN'
      AND s."startsAt">=${start} AND s."startsAt"<=${end} ORDER BY s."startsAt",s.id`;
   });
   const days=new Map<string,typeof slots>();
@@ -213,10 +225,12 @@ export class ClinicDirectoryController {
  constructor(private readonly accounts:Accounts,private readonly directory:ClinicDirectory) {}
  @Get('providers') async providers(@CurrentIdentity() identity:Identity,@Query() q:ProviderQuery){await this.accounts.current(identity);return this.directory.providers(q);}
  @Get('providers/:id') async provider(@CurrentIdentity() identity:Identity,@Param('id',ParseUUIDPipe) id:string){await this.accounts.current(identity);return this.directory.provider(id);}
+ @Get('providers/:providerId/specialties') async providerSpecialties(@CurrentIdentity() identity:Identity,@Param('providerId',ParseUUIDPipe) providerId:string){await this.accounts.current(identity);return this.directory.providerSpecialties(providerId);}
+ @Get('providers/:providerId/specialties/:specialtyId/doctors') async providerDoctors(@CurrentIdentity() identity:Identity,@Param('providerId',ParseUUIDPipe) providerId:string,@Param('specialtyId',ParseUUIDPipe) specialtyId:string,@Query() q:PageQuery){await this.accounts.current(identity);return this.directory.providerDoctors(providerId,specialtyId,q);}
  @Get('providers/:id/photo') async providerPhoto(@CurrentIdentity() identity:Identity,@Param('id',ParseUUIDPipe) id:string){await this.accounts.current(identity);return this.directory.photo('provider',id);}
  @Get('specialties') async specialties(@CurrentIdentity() identity:Identity){await this.accounts.current(identity);return this.directory.specialties();}
  @Get('doctors') async doctors(@CurrentIdentity() identity:Identity,@Query() q:DoctorQuery){await this.accounts.current(identity);return this.directory.doctors(q);}
- @Get('doctors/:id') async doctor(@CurrentIdentity() identity:Identity,@Param('id',ParseUUIDPipe) id:string){await this.accounts.current(identity);return this.directory.doctor(id);}
+ @Get('doctors/:id') async doctor(@CurrentIdentity() identity:Identity,@Param('id',ParseUUIDPipe) id:string,@Query() q:DoctorCardQuery){await this.accounts.current(identity);return this.directory.doctor(id,q);}
  @Get('doctors/:id/availability') async availability(@CurrentIdentity() identity:Identity,@Param('id',ParseUUIDPipe) id:string,@Query() q:AvailabilityQuery){await this.accounts.current(identity);return this.directory.availability(id,q);}
  @Get('doctors/:id/photo') async doctorPhoto(@CurrentIdentity() identity:Identity,@Param('id',ParseUUIDPipe) id:string){await this.accounts.current(identity);return this.directory.photo('doctor',id);}
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import {bookingFixture} from './booking-fixture.mjs';
 test('MT33: concurrent slot booking has one winner; idempotency and dependent ownership enforced',async t=>{
- const f=await bookingFixture(t),slotId=await f.slot(),body={doctorUserId:f.doctor.id,providerId:f.provider.id,slotId};
+ const f=await bookingFixture(t),slotId=await f.slot(),body={doctorUserId:f.doctor.id,providerId:f.provider.id,specialtyId:f.doctorProfile.specialtyId,slotId};
  assert.deepEqual(await f.api('GET','/me/appointments',f.alice,200),{items:[],nextCursor:null});
  const gated=await f.api('POST','/me/appointments',f.guest,403,body,randomUUID());assert.equal(gated.error,'ACCOUNT_NOT_ACTIVATED');
  await f.api('POST','/me/appointments',f.alice,400,body);

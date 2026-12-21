@@ -33,10 +33,10 @@ jobs:
         run: |
           set -euo pipefail
           base=apps/api/prisma/migrations
-          for migration in 202612210012_provider_document_filter 202612210011_appointments 202612210010_provider_directory; do
+          for migration in 202612210013_doctor_card_fields 202612210012_provider_document_filter 202612210011_appointments 202612210010_provider_directory; do
             docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$base/$migration/rollback.sql"
           done
-          for migration in 202612210010_provider_directory 202612210011_appointments 202612210012_provider_document_filter; do
+          for migration in 202612210010_provider_directory 202612210011_appointments 202612210012_provider_document_filter 202612210013_doctor_card_fields; do
             docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$base/$migration/migration.sql"
           done
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal <<'SQL'

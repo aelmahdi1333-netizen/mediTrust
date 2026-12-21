@@ -65,7 +65,7 @@ test('MT31: signed directory reads, operator writes, membership and provider iso
  const detail=await api('GET','/me/providers/'+providerId,patient.token,200);
  assert.equal(detail.doctors[0].doctorUserId,doctor.u.id);
  assert.equal(detail.doctors[0].nextAvailableAt,null);assert.equal(detail.specialties[0].doctorCount,1);
- const doctorDetail=(await api('GET','/me/doctors/'+doctor.u.id,patient.token,200)).doctor;
+ const doctorDetail=(await api('GET','/me/doctors/'+doctor.u.id+'?providerId='+providerId,patient.token,200)).doctor;
  assert.deepEqual(doctorDetail.providers,[{id:providerId,name:pData.name}]);assert.equal(doctorDetail.photoPath,null);
  const photo=await fetch(base+'/me/doctors/'+doctor.u.id+'/photo',{headers:{Authorization:'Bearer '+patient.token}});assert.equal(photo.status,404);
  const tiny=await sharp({create:{width:2,height:2,channels:3,background:'#fff'}}).png().toBuffer();
@@ -74,7 +74,7 @@ test('MT31: signed directory reads, operator writes, membership and provider iso
  const image=await fetch(base+'/me/doctors/'+doctor.u.id+'/photo',{headers:{Authorization:'Bearer '+patient.token}});assert.equal(image.status,200);assert.equal(image.headers.get('content-type'),'image/jpeg');assert.equal(Buffer.from(await image.arrayBuffer()).subarray(0,3).toString('hex'),'ffd8ff');
  assert.equal((await fetch(base+'/me/doctors/'+doctor.u.id+'/photo')).status,401);
  await owner.membership.update({where:{id:member.id},data:{endedAt:new Date()}});
- await api('GET','/me/doctors/'+doctor.u.id,patient.token,404);
+ await api('GET','/me/doctors/'+doctor.u.id+'?providerId='+providerId,patient.token,404);
  await owner.company.update({where:{id:company.id},data:{status:'PENDING'}});
  assert.deepEqual(await api('GET','/me/providers?q='+tag,patient.token,200),{items:[],nextCursor:null});
 });
