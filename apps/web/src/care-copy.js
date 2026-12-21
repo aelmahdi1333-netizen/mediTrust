@@ -1,0 +1,197 @@
+// Centralized Arabic copy for mediTrust care flows (mirror of apps/mobile/lib/care_copy.dart).
+// Kept in one file per platform so React and Flutter render identical strings.
+
+export const CARE_COPY = {
+  // Navigation & screen titles
+  navHome: 'الرئيسية',
+  navProviders: 'المستشفيات والعيادات',
+  navSpecialties: 'التخصصات',
+  navDoctors: 'الأطباء',
+  navAppointments: 'المواعيد',
+  navDocuments: 'مركز المستندات',
+  navDependents: 'ملفات العائلة',
+
+  // Common actions
+  viewAll: 'عرض الكل',
+  back: 'رجوع',
+  retry: 'إعادة المحاولة',
+  search: 'بحث',
+  clearFilters: 'مسح التصفية',
+  cancel: 'إلغاء',
+  confirm: 'تأكيد',
+  close: 'إغلاق',
+  manageDependents: 'إدارة ملفات العائلة',
+  loading: 'جاري التحميل…',
+  loadErrorTitle: 'تعذّر تحميل البيانات',
+  loadErrorBody: 'تحقق من اتصال الإنترنت ثم أعد المحاولة.',
+  pendingActivationNotice:
+    'حسابك بانتظار التفعيل. لا يمكن حجز المواعيد أو تعديل السجل الطبي قبل تفعيل الحساب.',
+
+  // Home (7.1)
+  homeSubtitle: 'موعدك القادم والتقارير بانتظار المراجعة في مكان واحد.',
+  homeNextAppointment: 'موعدك القادم',
+  homeNoAppointmentTitle: 'لا يوجد موعد قادم',
+  homeNoAppointmentBody: 'يمكنك اختيار تخصص أو طبيب وحجز موعدك القادم مباشرة.',
+  homeBookAction: 'احجز موعدًا',
+  homeReportsWaiting: 'تقارير بانتظار المراجعة',
+  homeUnreadNotifications: 'إشعارات غير مقروءة',
+  homeUpcomingCount: 'مواعيد قادمة',
+  homeOpenDocuments: 'فتح المستندات',
+  homeProvidersSection: 'مقدمو الخدمة',
+  homeSpecialtiesSection: 'التخصصات الطبية',
+
+  // Providers (7.2 & 7.3)
+  providersSubtitle: 'ابحث عن المستشفيات والعيادات والمعامل ومراكز الأشعة.',
+  providersSearchPlaceholder: 'ابحث باسم مقدم الخدمة أو المنطقة',
+  providersAreaLabel: 'المنطقة',
+  providersAreaAll: 'كل المناطق',
+  providersTypeLabel: 'نوع الخدمة',
+  providersTypeAll: 'كل الأنواع',
+  providerTypes: {
+    HOSPITAL: 'مستشفى',
+    CLINIC: 'عيادة',
+    LAB: 'معمل تحاليل',
+    RADIOLOGY: 'مركز أشعة',
+  },
+  providerOpen24: 'يعمل 24 ساعة',
+  providerEmergencyCall: 'اتصال بالطوارئ',
+  providerSeeDoctors: 'عرض الأطباء',
+  providerPhoneLabel: 'الهاتف',
+  providerAddressLabel: 'العنوان',
+  providerSpecialtiesLabel: 'التخصصات المتاحة',
+  providerDoctorsLabel: 'الأطباء',
+  providersEmptyTitle: 'لا توجد جهات طبية متاحة حاليًا',
+  providersEmptyBody: 'جرّب تغيير كلمات البحث أو مسح عوامل التصفية، أو عد لاحقًا عند تفعيل جهات جديدة.',
+
+  // Specialties (7.4)
+  specialtiesSubtitle: 'اختر التخصص الطبي لاستعراض الأطباء المتاحين.',
+  specialtiesSearchPlaceholder: 'ابحث باسم التخصص',
+  specialtiesDoctorCount: (count) => `${count} طبيب`,
+  specialtiesEmptyTitle: 'لا توجد تخصصات مطابقة',
+  specialtiesEmptyBody: 'جرّب البحث باسم آخر أو امسح مربع البحث لعرض جميع التخصصات.',
+
+  // Doctors (7.5 & 7.6)
+  doctorsSubtitle: 'تصفّح الأطباء المتاحين واختر الوقت المناسب لك.',
+  doctorsSearchPlaceholder: 'ابحث باسم الطبيب',
+  doctorsNextAvailable: 'أقرب موعد متاح',
+  doctorsNoSlotYet: 'لا توجد مواعيد متاحة حاليًا',
+  doctorsBookButton: 'احجز موعدًا',
+  doctorsBioLabel: 'نبذة عن الطبيب',
+  doctorsLanguagesLabel: 'اللغات',
+  doctorsProvidersLabel: 'الجهات الطبية',
+  doctorsEmptyTitle: 'لا يوجد أطباء مطابقون',
+  doctorsEmptyBody: 'جرّب إزالة التصفية بالتخصص أو الجهة الطبية لعرض قائمة الأطباء المتاحين.',
+
+  // Booking (7.7)
+  bookingTitle: 'حجز موعد',
+  bookingPickDay: 'اختر اليوم',
+  bookingPickSlot: 'اختر الوقت المتاح',
+  bookingNoSlotsTitle: 'لا توجد أوقات متاحة في هذه الفترة',
+  bookingNoSlotsBody: 'اختر يومًا آخر أو تصفّح طبيبًا آخر في نفس التخصص.',
+  bookingForWhom: 'الموعد لصالح',
+  bookingSelf: 'أنا (صاحب الحساب)',
+  bookingReasonLabel: 'سبب الزيارة (اختياري)',
+  bookingReasonHint: 'حتى 280 حرفًا بدون تفاصيل حساسة.',
+  bookingCutoffNotice:
+    'يمكن إلغاء أو تعديل الموعد قبل موعده بـ 120 دقيقة على الأقل.',
+  bookingConfirmButton: 'تأكيد الحجز',
+  bookingConfirmedTitle: 'تم تأكيد موعدك',
+  bookingConfirmedBody: 'يمكنك متابعة تفاصيل الموعد أو تعديله من قسم المواعيد.',
+  bookingViewAppointments: 'عرض مواعيدي',
+  bookingSelectSlotFirst: 'يرجى اختيار وقت متاح قبل التأكيد.',
+  bookingReasonTooLong: 'سبب الزيارة يجب ألا يتجاوز 280 حرفًا.',
+
+  // Appointments (7.8)
+  appointmentsSubtitle: 'تابع مواعيدك القادمة والسابقة والملغاة.',
+  appointmentsTabUpcoming: 'القادمة',
+  appointmentsTabPast: 'السابقة',
+  appointmentsTabCancelled: 'الملغاة',
+  appointmentsEmptyUpcomingTitle: 'لا توجد مواعيد قادمة',
+  appointmentsEmptyUpcomingBody: 'ابدأ باختيار طبيب وحجز موعدك الأول.',
+  appointmentsEmptyPastTitle: 'لا توجد مواعيد سابقة',
+  appointmentsEmptyPastBody: 'ستظهر زياراتك المكتملة هنا بعد انتهائها.',
+  appointmentsEmptyCancelledTitle: 'لا توجد مواعيد ملغاة',
+  appointmentsEmptyCancelledBody: 'ستظهر هنا أي مواعيد تم إلغاؤها مع سبب الإلغاء.',
+  appointmentStatuses: {
+    CONFIRMED: 'مؤكّد',
+    CANCELLED_BY_PATIENT: 'ملغى من المريض',
+    CANCELLED_BY_PROVIDER: 'ملغى من الجهة الطبية',
+    COMPLETED: 'مكتمل',
+    NO_SHOW: 'لم يحضر',
+  },
+  appointmentCancelButton: 'إلغاء الموعد',
+  appointmentRescheduleButton: 'تعديل الموعد',
+  appointmentCancelTitle: 'تأكيد إلغاء الموعد',
+  appointmentCancelReasonLabel: 'سبب الإلغاء (اختياري)',
+  appointmentCancelConfirm: 'تأكيد الإلغاء',
+  appointmentRescheduleTitle: 'اختيار موعد جديد',
+  appointmentRescheduleConfirm: 'تأكيد التعديل',
+  appointmentMinutesLabel: (mins) => `${mins} دقيقة`,
+
+  // Documents filter (7.9)
+  documentsProviderFilter: 'الجهة الطبية',
+  documentsProviderAll: 'كل الجهات',
+
+  // Dependents switcher (7.10)
+  dependentSwitcherLabel: 'عرض بيانات',
+  dependentAll: 'الكل',
+
+  // Contract error codes (A3 & A6)
+  errors: {
+    SLOT_UNAVAILABLE: 'هذا الموعد لم يعد متاحًا. يرجى اختيار وقت آخر.',
+    APPOINTMENT_NOT_CANCELLABLE:
+      'لا يمكن إلغاء أو تعديل هذا الموعد بعد انتهاء المهلة المسموحة أو بعد تغيّر حالته.',
+    DEPENDENT_NOT_OWNED: 'ملف العائلة المحدد غير مرتبط بحسابك.',
+    DOCTOR_NOT_FOUND: 'لم يتم العثور على بيانات هذا الطبيب.',
+    PROVIDER_NOT_ACTIVE: 'هذه الجهة الطبية غير نشطة حاليًا.',
+    IDEMPOTENCY_KEY_REUSED: 'تم إرسال طلب مطابق ببيانات مختلفة. يرجى المحاولة من جديد.',
+    ACCOUNT_NOT_ACTIVATED:
+      'حسابك بانتظار التفعيل. لا يمكن تنفيذ هذه العملية قبل تفعيل الحساب.',
+  },
+};
+
+export function careErrorMessage(err) {
+  const code = err?.code || err?.error || err?.message;
+  if (typeof code === 'string' && CARE_COPY.errors[code]) {
+    return CARE_COPY.errors[code];
+  }
+  if (typeof err?.message === 'string' && CARE_COPY.errors[err.message]) {
+    return CARE_COPY.errors[err.message];
+  }
+  return err?.message || CARE_COPY.loadErrorBody;
+}
+
+// Match the repository's existing date formatting convention (dd/MM/yyyy HH:mm, ar-EG Latin numerals).
+export const careNumber = new Intl.NumberFormat('ar-EG-u-nu-latn');
+
+export function formatCareDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+export function formatCareTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${min}`;
+}
+
+export function formatCareDateTime(iso) {
+  if (!iso) return '—';
+  return `${formatCareDate(iso)} ${formatCareTime(iso)}`;
+}
+
+export function getInitials(name) {
+  if (!name || typeof name !== 'string') return 'ط';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'ط';
+  if (parts.length === 1) return parts[0].slice(0, 2);
+  return `${parts[0][0]}${parts[1][0]}`;
+}

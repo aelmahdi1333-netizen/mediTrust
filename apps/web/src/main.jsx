@@ -15,6 +15,20 @@ import {
 } from "./v2-pages.jsx";
 import "./styles.css";
 import "./workspace.css";
+import "./care.css";
+import { createCareApi } from "./care-api.js";
+import { CARE_COPY } from "./care-copy.js";
+import { MtDependentSwitcher, MtFormField } from "./care-components.jsx";
+import {
+  AppointmentsPage,
+  BookingPage,
+  CareHomePage,
+  DoctorProfilePage,
+  DoctorsPage,
+  ProviderDetailPage,
+  ProvidersPage,
+  SpecialtiesPage,
+} from "./care-pages.jsx";
 import {
   Activity,
   PersonalOverview,
@@ -3036,7 +3050,15 @@ function Portal() {
       : null;
   const [mode, setMode] = useState(explicitMode ?? "individual");
   const target = query.get("page");
-  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && ["timeline", "emergency"].includes(target)) ? target : "overview");
+  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && ["timeline", "emergency", "providers", "specialties", "doctors", "appointments"].includes(target)) ? target : "overview");
+  const [careProviderId, setCareProviderId] = useState(null);
+  const [careSpecialtyId, setCareSpecialtyId] = useState(null);
+  const [careDoctorId, setCareDoctorId] = useState(null);
+  const [careBookingDoctor, setCareBookingDoctor] = useState(null);
+  const [careDependentId, setCareDependentId] = useState("");
+  const [careDependents, setCareDependents] = useState([]);
+  const [careDocProviderId, setCareDocProviderId] = useState("");
+  const [careProvidersList, setCareProvidersList] = useState([]);
   const [user, setUser] = useState(undefined);
   const [entries, setEntries] = useState([]);
   const [next, setNext] = useState(null);
@@ -3191,6 +3213,24 @@ function Portal() {
   useEffect(() => {
     loadAccount();
   }, []);
+  useEffect(() => {
+    if (!user || mode !== "individual") return;
+    const care = createCareApi(api);
+    care.dependents()
+      .then((res) => setCareDependents(Array.isArray(res) ? res : (res?.items || [])))
+      .catch(() => {});
+    care.providers({ limit: 50 })
+      .then((res) => setCareProvidersList(Array.isArray(res?.items) ? res.items : []))
+      .catch(() => {});
+  }, [user, mode]);
+  useEffect(() => {
+    if (!user || mode !== "individual" || page !== "documents") return;
+    if (!careDocProviderId && !careDependentId) return;
+    const care = createCareApi(api);
+    care.documentsFiltered({ providerId: careDocProviderId, dependentId: careDependentId })
+      .then((docs) => { if (Array.isArray(docs)) setDocuments(docs); })
+      .catch(() => {});
+  }, [careDocProviderId, careDependentId, page, user, mode]);
   const pending = documents.some(
     (doc) => doc.status === "QUEUED" || doc.status === "PROCESSING",
   );
@@ -3480,13 +3520,101 @@ function Portal() {
       ) : (
         <>
           {page === "overview" && (
-            <PersonalOverview
-              stats={stats}
-              entries={entries}
-              tasks={tasks.open}
-              card={card}
+            <CareHomePage
+              api={api}
               navigate={navigate}
-              labels={label}
+              dependents={careDependents}
+              selectedDependent={careDependentId}
+              onSelectDependent={setCareDependentId}
+              onOpenProvider={(id) => {
+                setCareProviderId(id);
+                navigate("provider-detail");
+              }}
+              onOpenSpecialty={(id) => {
+                setCareSpecialtyId(id);
+                setCareProviderId(null);
+                navigate("doctors");
+              }}
+            />
+          )}
+          {page === "providers" && (
+            <ProvidersPage
+              api={api}
+              onOpenProvider={(id) => {
+                setCareProviderId(id);
+                navigate("provider-detail");
+              }}
+            />
+          )}
+          {page === "provider-detail" && (
+            <ProviderDetailPage
+              api={api}
+              providerId={careProviderId}
+              onBack={() => navigate("providers")}
+              onOpenDoctor={(id) => {
+                setCareDoctorId(id);
+                navigate("doctor-detail");
+              }}
+              onSeeDoctors={(id) => {
+                setCareProviderId(id);
+                setCareSpecialtyId(null);
+                navigate("doctors");
+              }}
+            />
+          )}
+          {page === "specialties" && (
+            <SpecialtiesPage
+              api={api}
+              onOpenSpecialty={(id) => {
+                setCareSpecialtyId(id);
+                setCareProviderId(null);
+                navigate("doctors");
+              }}
+            />
+          )}
+          {page === "doctors" && (
+            <DoctorsPage
+              api={api}
+              specialtyId={careSpecialtyId}
+              providerId={careProviderId}
+              onClearFilter={() => {
+                setCareSpecialtyId(null);
+                setCareProviderId(null);
+              }}
+              onOpenDoctor={(id) => {
+                setCareDoctorId(id);
+                navigate("doctor-detail");
+              }}
+            />
+          )}
+          {page === "doctor-detail" && (
+            <DoctorProfilePage
+              api={api}
+              doctorUserId={careDoctorId}
+              onBack={() => navigate("doctors")}
+              onBook={(doc) => {
+                setCareBookingDoctor(doc);
+                navigate("booking");
+              }}
+            />
+          )}
+          {page === "booking" && (
+            <BookingPage
+              api={api}
+              doctor={careBookingDoctor}
+              dependents={careDependents}
+              activated={user.activatedAt !== null && !user.isGuest}
+              onBack={() => navigate("doctor-detail")}
+              onViewAppointments={() => navigate("appointments")}
+            />
+          )}
+          {page === "appointments" && (
+            <AppointmentsPage
+              api={api}
+              dependents={careDependents}
+              selectedDependent={careDependentId}
+              onSelectDependent={setCareDependentId}
+              navigate={navigate}
             />
           )}
           {page === "activity" && (
@@ -3772,6 +3900,34 @@ function Portal() {
                 <div className="two-col">
                   <section className="panel">
                     <h2>مستنداتي</h2>
+                    <div className="mt-docs-filter">
+                      <MtDependentSwitcher
+                        dependents={careDependents}
+                        value={careDependentId}
+                        onChange={(val) => {
+                          setCareDependentId(val);
+                          if (!val && !careDocProviderId) api("/me/documents").then(setDocuments).catch(() => {});
+                        }}
+                        onManage={() => navigate("dependents")}
+                      />
+                      <MtFormField id="mt-doc-provider" label={CARE_COPY.documentsProviderFilter}>
+                        <select
+                          id="mt-doc-provider"
+                          className="mt-select"
+                          value={careDocProviderId}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCareDocProviderId(val);
+                            if (!val && !careDependentId) api("/me/documents").then(setDocuments).catch(() => {});
+                          }}
+                        >
+                          <option value="">{CARE_COPY.documentsProviderAll}</option>
+                          {careProvidersList.map((p) => (
+                            <option key={p.id} value={p.id}>{p.name}</option>
+                          ))}
+                        </select>
+                      </MtFormField>
+                    </div>
                     <div className="segmented" aria-label="حالة المستند">
                       {[
                         ["all", "الكل"],

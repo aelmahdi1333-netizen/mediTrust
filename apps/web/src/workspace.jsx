@@ -89,6 +89,10 @@ const taskNames = {
 const navigation = {
   individual: [
     ["overview", "◈", "نظرة عامة"],
+    ["providers", "✚", "المستشفيات والعيادات"],
+    ["specialties", "▦", "التخصصات"],
+    ["doctors", "◎", "الأطباء"],
+    ["appointments", "◷", "المواعيد"],
     ["timeline", "▤", "السجل الطبي"],
     ["documents", "▧", "مركز المستندات"],
     ["reviews", "🎧", "مراجعة الكول سنتر والطبيب"],

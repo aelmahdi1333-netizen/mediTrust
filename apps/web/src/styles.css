@@ -12,6 +12,90 @@
   --primary-soft: #bcd4fa;
   --pale: #e2ecfb;
   --line: #cfdddd;
+
+  /* mediTrust design system extension (--mt-* role-based tokens; existing tokens above preserved) */
+  /* Colour — contrast checked against WCAG AA */
+  --mt-action-primary: var(--primary);          /* #163569 on #ffffff => 11.4:1 (AAA) */
+  --mt-action-primary-hover: var(--primary-hover);
+  --mt-action-raised: #1d57b8;                  /* single raised action per screen; #ffffff on #1d57b8 => 6.6:1 (AA+) */
+  --mt-action-raised-hover: #164491;
+  --mt-brand-accent: #8a6108;                   /* single commercial CTA text/border; #8a6108 on #fdf6e3 => 5.1:1 (AA) */
+  --mt-brand-accent-surface: #fdf6e3;           /* restrained gold tint background */
+  --mt-surface-ground: #edf3f3;                 /* page ground; #102632 on #edf3f3 => 13.7:1 (AAA) */
+  --mt-surface-card: #ffffff;                   /* card surface; #435b64 muted text => 6.7:1 (AA+) */
+  --mt-surface-subtle: #f4f8fb;                 /* chip / slot idle surface */
+  --mt-surface-selected: var(--pale);           /* selected chip / row */
+  --mt-ink-primary: var(--navy);                /* primary ink */
+  --mt-ink-muted: var(--muted);                 /* secondary ink */
+  --mt-ink-on-action: #ffffff;
+  --mt-border-hairline: var(--line);            /* single hairline */
+  --mt-danger: #a61b1b;                         /* emergency & destructive; #ffffff on #a61b1b => 6.8:1 (AA+) */
+  --mt-danger-surface: #fdf2f2;                 /* emergency badge tint; #a61b1b on #fdf2f2 => 6.3:1 (AA+) */
+  --mt-success: #0e6045;                        /* confirmed status; #0e6045 on #e8f5ef => 6.9:1 (AA+) */
+  --mt-success-surface: #e8f5ef;
+  --mt-warning: #7a4b00;                        /* pending / cutoff notice; #7a4b00 on #fff7e6 => 6.3:1 (AA+) */
+  --mt-warning-surface: #fff7e6;
+
+  /* Spacing (4px base) */
+  --mt-space-1: 4px;
+  --mt-space-2: 8px;
+  --mt-space-3: 12px;
+  --mt-space-4: 16px;
+  --mt-space-5: 20px;
+  --mt-space-6: 24px;
+  --mt-space-8: 32px;
+  --mt-space-10: 40px;
+
+  /* Layout */
+  --mt-page-margin: var(--mt-space-4);
+  --mt-content-max: 1120px;
+
+  /* Radii */
+  --mt-radius-card: 16px;
+  --mt-radius-control: 10px;
+  --mt-radius-pill: 999px;
+
+  /* Elevation — reserved strictly for the single raised action */
+  --mt-elevation-raised: 0 6px 16px rgba(29, 87, 184, 0.24);
+
+  /* Type scale (Arabic-first; zero tracking on Arabic, line-height 1.6-1.75) */
+  --mt-type-screen-title-size: 1.5rem;          /* 24px */
+  --mt-type-screen-title-lh: 1.6;
+  --mt-type-section-head-size: 1.125rem;        /* 18px */
+  --mt-type-section-head-lh: 1.6;
+  --mt-type-row-title-size: 1rem;               /* 16px */
+  --mt-type-row-title-lh: 1.65;
+  --mt-type-row-subtitle-size: 0.875rem;        /* 14px */
+  --mt-type-row-subtitle-lh: 1.7;
+  --mt-type-label-size: 0.8125rem;              /* 13px */
+  --mt-type-label-lh: 1.6;
+  --mt-type-eyebrow-size: 0.75rem;              /* 12px */
+  --mt-type-eyebrow-lh: 1.6;
+
+  /* Motion */
+  --mt-duration-fast: 140ms;
+  --mt-duration-normal: 200ms;
+  --mt-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (min-width: 769px) {
+  :root {
+    --mt-page-margin: var(--mt-space-6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --mt-duration-fast: 0ms;
+    --mt-duration-normal: 0ms;
+  }
+  .mt-transition,
+  .mt-chip,
+  .mt-slot-btn,
+  .mt-list-row,
+  .mt-btn {
+    transition: none !important;
+  }
 }
 * {
   box-sizing: border-box;

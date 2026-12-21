@@ -1,0 +1,867 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { createCareApi, createIdempotencyKey } from './care-api.js';
+import { CARE_COPY, careErrorMessage, careNumber, formatCareDateTime } from './care-copy.js';
+import {
+  MtAppBar,
+  MtAppointmentCard,
+  MtAvatar,
+  MtButton,
+  MtCard,
+  MtChip,
+  MtDependentSwitcher,
+  MtEmptyState,
+  MtErrorState,
+  MtFormField,
+  MtIcon,
+  MtListRow,
+  MtLoadingState,
+  MtScreenTitle,
+  MtSectionHead,
+  MtSlotPicker,
+  MtStatusChip,
+} from './care-components.jsx';
+
+function toDateInput(d) {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function defaultRange() {
+  const from = new Date();
+  const to = new Date(from.getTime() + 14 * 86_400_000);
+  return { from: toDateInput(from), to: toDateInput(to) };
+}
+
+// 7.1 Home — single call to GET /v1/me/home, no carousel.
+export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, dependents = [], selectedDependent, onSelectDependent }) {
+  const care = useMemo(() => createCareApi(api), [api]);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    care.home()
+      .then((res) => setData(res))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, [api]);
+
+  if (loading) return <MtLoadingState />;
+  if (error) return <MtErrorState message={error} onRetry={load} />;
+
+  const counts = data?.counts || { documentsReadyForReview: 0, unreadNotifications: 0, upcomingAppointments: 0 };
+  const providers = data?.providers || [];
+  const specialties = data?.specialties || [];
+
+  return (
+    <div className="mt-page">
+      <MtScreenTitle
+        title={CARE_COPY.navHome}
+        subtitle={CARE_COPY.homeSubtitle}
+        action={(
+          <MtButton variant="raised" onClick={() => navigate('doctors')}>
+            {CARE_COPY.homeBookAction}
+          </MtButton>
+        )}
+      />
+
+      <MtDependentSwitcher
+        dependents={dependents}
+        value={selectedDependent}
+        onChange={onSelectDependent}
+        onManage={() => navigate('dependents')}
+      />
+
+      <MtSectionHead
+        label={CARE_COPY.homeNextAppointment}
+        onViewAll={() => navigate('appointments')}
+      />
+      {data?.nextAppointment ? (
+        <MtAppointmentCard appointment={data.nextAppointment} />
+      ) : (
+        <MtEmptyState
+          icon="calendar"
+          title={CARE_COPY.homeNoAppointmentTitle}
+          body={CARE_COPY.homeNoAppointmentBody}
+          actionLabel={CARE_COPY.homeBookAction}
+          onAction={() => navigate('doctors')}
+        />
+      )}
+
+      <div className="mt-home-stats">
+        <MtCard>
+          <span className="mt-eyebrow">{CARE_COPY.homeReportsWaiting}</span>
+          <strong className="mt-row-title" style={{ fontSize: '1.5rem' }}>
+            {careNumber.format(counts.documentsReadyForReview || 0)}
+          </strong>
+          <button type="button" className="quiet" onClick={() => navigate('documents')}>
+            {CARE_COPY.homeOpenDocuments}
+          </button>
+        </MtCard>
+        <MtCard>
+          <span className="mt-eyebrow">{CARE_COPY.homeUnreadNotifications}</span>
+          <strong className="mt-row-title" style={{ fontSize: '1.5rem' }}>
+            {careNumber.format(counts.unreadNotifications || 0)}
+          </strong>
+        </MtCard>
+        <MtCard>
+          <span className="mt-eyebrow">{CARE_COPY.homeUpcomingCount}</span>
+          <strong className="mt-row-title" style={{ fontSize: '1.5rem' }}>
+            {careNumber.format(counts.upcomingAppointments || 0)}
+          </strong>
+          <button type="button" className="quiet" onClick={() => navigate('appointments')}>
+            {CARE_COPY.bookingViewAppointments}
+          </button>
+        </MtCard>
+      </div>
+
+      <MtSectionHead
+        label={CARE_COPY.homeProvidersSection}
+        onViewAll={() => navigate('providers')}
+      />
+      {providers.length ? (
+        <div className="mt-list">
+          {providers.map((p) => (
+            <MtListRow
+              key={p.id}
+              leading={<MtAvatar src={p.photoPath ? `/v1/me/providers/${p.id}/photo` : null} name={p.name} />}
+              title={p.name}
+              subtitle={[CARE_COPY.providerTypes[p.type] || p.type, p.area].filter(Boolean).join(' · ')}
+              badge={p.open24Hours ? <MtStatusChip status="OPEN24" label={CARE_COPY.providerOpen24} /> : null}
+              onClick={() => onOpenProvider(p.id)}
+            />
+          ))}
+        </div>
+      ) : (
+        <MtEmptyState
+          icon="hospital"
+          title={CARE_COPY.providersEmptyTitle}
+          body={CARE_COPY.providersEmptyBody}
+        />
+      )}
+
+      <MtSectionHead
+        label={CARE_COPY.homeSpecialtiesSection}
+        onViewAll={() => navigate('specialties')}
+      />
+      {specialties.length ? (
+        <div className="mt-grid">
+          {specialties.map((s) => (
+            <MtListRow
+              key={s.id}
+              title={s.nameAr}
+              subtitle={CARE_COPY.specialtiesDoctorCount(careNumber.format(s.doctorCount || 0))}
+              onClick={() => onOpenSpecialty(s.id)}
+            />
+          ))}
+        </div>
+      ) : (
+        <MtEmptyState
+          icon="hospital"
+          title={CARE_COPY.specialtiesEmptyTitle}
+          body={CARE_COPY.specialtiesEmptyBody}
+        />
+      )}
+    </div>
+  );
+}
+
+// 7.2 Providers Directory
+export function ProvidersPage({ api, onOpenProvider }) {
+  const care = useMemo(() => createCareApi(api), [api]);
+  const [items, setItems] = useState([]);
+  const [q, setQ] = useState('');
+  const [area, setArea] = useState('');
+  const [type, setType] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    care.providers({ q, area, type })
+      .then((res) => setItems(res?.items || []))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, [api, area, type]);
+
+  const areas = useMemo(() => [...new Set(items.map((p) => p.area).filter(Boolean))], [items]);
+
+  return (
+    <div className="mt-page">
+      <MtScreenTitle title={CARE_COPY.navProviders} subtitle={CARE_COPY.providersSubtitle} />
+
+      <form
+        className="mt-card mt-filters"
+        onSubmit={(e) => { e.preventDefault(); load(); }}
+      >
+        <MtFormField id="mt-provider-q" label={CARE_COPY.search}>
+          <input
+            id="mt-provider-q"
+            className="mt-field-input"
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={CARE_COPY.providersSearchPlaceholder}
+          />
+        </MtFormField>
+        <MtFormField id="mt-provider-area" label={CARE_COPY.providersAreaLabel}>
+          <select
+            id="mt-provider-area"
+            className="mt-field-input"
+            value={area}
+            onChange={(e) => setArea(e.target.value)}
+          >
+            <option value="">{CARE_COPY.providersAreaAll}</option>
+            {areas.map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+        </MtFormField>
+        <MtFormField id="mt-provider-type" label={CARE_COPY.providersTypeLabel}>
+          <select
+            id="mt-provider-type"
+            className="mt-field-input"
+            value={type}
+            onChange={(e) => setType(e.target.value)}
+          >
+            <option value="">{CARE_COPY.providersTypeAll}</option>
+            {Object.entries(CARE_COPY.providerTypes).map(([k, v]) => (
+              <option key={k} value={k}>{v}</option>
+            ))}
+          </select>
+        </MtFormField>
+        <MtButton type="submit">{CARE_COPY.search}</MtButton>
+      </form>
+
+      {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={load} /> : !items.length ? (
+        <MtEmptyState
+          icon="hospital"
+          title={CARE_COPY.providersEmptyTitle}
+          body={CARE_COPY.providersEmptyBody}
+          actionLabel={(q || area || type) ? CARE_COPY.clearFilters : undefined}
+          onAction={() => { setQ(''); setArea(''); setType(''); }}
+        />
+      ) : (
+        <div className="mt-list">
+          {items.map((p) => (
+            <MtCard key={p.id}>
+              <MtListRow
+                leading={<MtAvatar src={p.photoPath ? `/v1/me/providers/${p.id}/photo` : null} name={p.name} />}
+                title={p.name}
+                subtitle={[CARE_COPY.providerTypes[p.type] || p.type, p.area, p.city].filter(Boolean).join(' · ')}
+                badge={p.open24Hours ? <MtStatusChip status="OPEN24" label={CARE_COPY.providerOpen24} /> : null}
+                onClick={() => onOpenProvider(p.id)}
+              />
+              {p.emergencyPhone && (
+                <div className="mt-actions-wrap">
+                  <a className="mt-btn mt-btn-danger" href={`tel:${p.emergencyPhone}`}>
+                    <MtIcon name="phone" />
+                    <span>{CARE_COPY.providerEmergencyCall}: <bdi dir="ltr">{p.emergencyPhone}</bdi></span>
+                  </a>
+                </div>
+              )}
+            </MtCard>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 7.3 Provider Detail
+export function ProviderDetailPage({ api, providerId, onBack, onOpenDoctor, onSeeDoctors }) {
+  const care = useMemo(() => createCareApi(api), [api]);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    care.providerDetail(providerId)
+      .then((res) => setData(res))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { if (providerId) load(); }, [api, providerId]);
+
+  if (loading) return <MtLoadingState />;
+  if (error) return <MtErrorState message={error} onRetry={load} />;
+  const p = data?.provider;
+  if (!p) return <MtEmptyState icon="hospital" title={CARE_COPY.providersEmptyTitle} />;
+
+  return (
+    <div className="mt-page">
+      <MtAppBar title={p.name} onBack={onBack} />
+      <MtCard>
+        <div className="mt-actions-wrap" style={{ alignItems: 'center' }}>
+          <MtAvatar src={p.photoPath ? `/v1/me/providers/${p.id}/photo` : null} name={p.name} large />
+          <div className="mt-list-row-body">
+            <span className="mt-row-title">{p.name}</span>
+            <span className="mt-row-subtitle">
+              {[CARE_COPY.providerTypes[p.type] || p.type, p.area, p.city].filter(Boolean).join(' · ')}
+            </span>
+            {p.addressLine && <span className="mt-row-subtitle">{CARE_COPY.providerAddressLabel}: {p.addressLine}</span>}
+            {p.phone && <span className="mt-row-subtitle">{CARE_COPY.providerPhoneLabel}: <bdi dir="ltr">{p.phone}</bdi></span>}
+          </div>
+          {p.open24Hours && <MtStatusChip status="OPEN24" label={CARE_COPY.providerOpen24} />}
+        </div>
+        <div className="mt-actions-wrap">
+          <MtButton variant="primary" onClick={() => onSeeDoctors(p.id)}>
+            {CARE_COPY.providerSeeDoctors}
+          </MtButton>
+          {p.emergencyPhone && (
+            <a className="mt-btn mt-btn-danger" href={`tel:${p.emergencyPhone}`}>
+              <MtIcon name="phone" />
+              <span>{CARE_COPY.providerEmergencyCall}: <bdi dir="ltr">{p.emergencyPhone}</bdi></span>
+            </a>
+          )}
+        </div>
+      </MtCard>
+
+      <MtSectionHead label={CARE_COPY.providerSpecialtiesLabel} />
+      {data.specialties?.length ? (
+        <div className="mt-chip-row">
+          {data.specialties.map((s) => (
+            <MtStatusChip key={s.id} status="neutral" label={`${s.nameAr} (${careNumber.format(s.doctorCount || 0)})`} />
+          ))}
+        </div>
+      ) : (
+        <MtEmptyState icon="hospital" title={CARE_COPY.specialtiesEmptyTitle} />
+      )}
+
+      <MtSectionHead label={CARE_COPY.providerDoctorsLabel} />
+      {data.doctors?.length ? (
+        <div className="mt-list">
+          {data.doctors.map((d) => (
+            <MtListRow
+              key={d.doctorUserId}
+              leading={<MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} />}
+              title={[d.title, d.name].filter(Boolean).join(' ')}
+              subtitle={[d.specialtyNameAr, d.nextAvailableAt ? `${CARE_COPY.doctorsNextAvailable}: ${formatCareDateTime(d.nextAvailableAt)}` : CARE_COPY.doctorsNoSlotYet].filter(Boolean).join(' · ')}
+              onClick={() => onOpenDoctor(d.doctorUserId)}
+            />
+          ))}
+        </div>
+      ) : (
+        <MtEmptyState icon="hospital" title={CARE_COPY.doctorsEmptyTitle} body={CARE_COPY.doctorsEmptyBody} />
+      )}
+    </div>
+  );
+}
+
+// 7.4 Specialties Grid
+export function SpecialtiesPage({ api, onOpenSpecialty }) {
+  const care = useMemo(() => createCareApi(api), [api]);
+  const [items, setItems] = useState([]);
+  const [q, setQ] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    care.specialties()
+      .then((res) => setItems(res?.items || []))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, [api]);
+
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return items;
+    return items.filter((s) =>
+      (s.nameAr || '').toLowerCase().includes(needle) || (s.nameEn || '').toLowerCase().includes(needle),
+    );
+  }, [items, q]);
+
+  return (
+    <div className="mt-page">
+      <MtScreenTitle title={CARE_COPY.navSpecialties} subtitle={CARE_COPY.specialtiesSubtitle} />
+      <MtCard>
+        <MtFormField id="mt-spec-q" label={CARE_COPY.search}>
+          <input
+            id="mt-spec-q"
+            className="mt-field-input"
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={CARE_COPY.specialtiesSearchPlaceholder}
+          />
+        </MtFormField>
+      </MtCard>
+
+      {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={load} /> : !filtered.length ? (
+        <MtEmptyState
+          icon="hospital"
+          title={CARE_COPY.specialtiesEmptyTitle}
+          body={CARE_COPY.specialtiesEmptyBody}
+          actionLabel={q ? CARE_COPY.clearFilters : undefined}
+          onAction={() => setQ('')}
+        />
+      ) : (
+        <div className="mt-grid">
+          {filtered.map((s) => (
+            <MtListRow
+              key={s.id}
+              title={s.nameAr}
+              subtitle={CARE_COPY.specialtiesDoctorCount(careNumber.format(s.doctorCount || 0))}
+              onClick={() => onOpenSpecialty(s.id)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 7.5 Doctors List
+export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpenDoctor }) {
+  const care = useMemo(() => createCareApi(api), [api]);
+  const [items, setItems] = useState([]);
+  const [q, setQ] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    care.doctors({ specialtyId, providerId, q })
+      .then((res) => setItems(res?.items || []))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, [api, specialtyId, providerId]);
+
+  return (
+    <div className="mt-page">
+      <MtScreenTitle
+        title={CARE_COPY.navDoctors}
+        subtitle={CARE_COPY.doctorsSubtitle}
+        action={(specialtyId || providerId) ? (
+          <MtButton variant="ghost" onClick={onClearFilter}>{CARE_COPY.clearFilters}</MtButton>
+        ) : undefined}
+      />
+
+      <form className="mt-card mt-filters" onSubmit={(e) => { e.preventDefault(); load(); }}>
+        <MtFormField id="mt-doc-q" label={CARE_COPY.search}>
+          <input
+            id="mt-doc-q"
+            className="mt-field-input"
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={CARE_COPY.doctorsSearchPlaceholder}
+          />
+        </MtFormField>
+        <MtButton type="submit">{CARE_COPY.search}</MtButton>
+      </form>
+
+      {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={load} /> : !items.length ? (
+        <MtEmptyState
+          icon="hospital"
+          title={CARE_COPY.doctorsEmptyTitle}
+          body={CARE_COPY.doctorsEmptyBody}
+          actionLabel={(q || specialtyId || providerId) ? CARE_COPY.clearFilters : undefined}
+          onAction={() => { setQ(''); onClearFilter?.(); }}
+        />
+      ) : (
+        <div className="mt-list">
+          {items.map((d) => (
+            <MtListRow
+              key={d.doctorUserId}
+              leading={<MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} />}
+              title={[d.title, d.name].filter(Boolean).join(' ')}
+              subtitle={[
+                d.specialtyNameAr,
+                d.providerName,
+                d.nextAvailableAt ? `${CARE_COPY.doctorsNextAvailable}: ${formatCareDateTime(d.nextAvailableAt)}` : CARE_COPY.doctorsNoSlotYet,
+              ].filter(Boolean).join(' · ')}
+              onClick={() => onOpenDoctor(d.doctorUserId)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 7.6 Doctor Profile
+export function DoctorProfilePage({ api, doctorUserId, onBack, onBook }) {
+  const care = useMemo(() => createCareApi(api), [api]);
+  const [doctor, setDoctor] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    care.doctorDetail(doctorUserId)
+      .then((res) => setDoctor(res?.doctor || null))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { if (doctorUserId) load(); }, [api, doctorUserId]);
+
+  if (loading) return <MtLoadingState />;
+  if (error) return <MtErrorState message={error} onRetry={load} />;
+  if (!doctor) return <MtEmptyState icon="hospital" title={CARE_COPY.doctorsEmptyTitle} />;
+
+  return (
+    <div className="mt-page">
+      <MtAppBar title={doctor.name} onBack={onBack} />
+      <MtCard>
+        <div className="mt-actions-wrap" style={{ alignItems: 'center' }}>
+          <MtAvatar src={doctor.photoPath ? `/v1/me/doctors/${doctor.doctorUserId}/photo` : null} name={doctor.name} large />
+          <div className="mt-list-row-body">
+            <span className="mt-row-title">{[doctor.title, doctor.name].filter(Boolean).join(' ')}</span>
+            <span className="mt-row-subtitle">{[doctor.specialtyNameAr, doctor.providerName].filter(Boolean).join(' · ')}</span>
+            <span className="mt-row-subtitle">
+              {doctor.nextAvailableAt ? `${CARE_COPY.doctorsNextAvailable}: ${formatCareDateTime(doctor.nextAvailableAt)}` : CARE_COPY.doctorsNoSlotYet}
+            </span>
+          </div>
+        </div>
+
+        <MtButton variant="raised" onClick={() => onBook(doctor)}>
+          {CARE_COPY.doctorsBookButton}
+        </MtButton>
+
+        {doctor.bioAr && (
+          <div>
+            <div className="mt-eyebrow">{CARE_COPY.doctorsBioLabel}</div>
+            <p className="mt-row-subtitle" style={{ margin: '4px 0 0' }}>{doctor.bioAr}</p>
+          </div>
+        )}
+        {doctor.languages?.length > 0 && (
+          <div>
+            <div className="mt-eyebrow">{CARE_COPY.doctorsLanguagesLabel}</div>
+            <div className="mt-chip-row">
+              {doctor.languages.map((lang) => <MtStatusChip key={lang} status="neutral" label={lang} />)}
+            </div>
+          </div>
+        )}
+        {doctor.providers?.length > 0 && (
+          <div>
+            <div className="mt-eyebrow">{CARE_COPY.doctorsProvidersLabel}</div>
+            <div className="mt-chip-row">
+              {doctor.providers.map((p) => <MtStatusChip key={p.id} status="neutral" label={p.name} />)}
+            </div>
+          </div>
+        )}
+      </MtCard>
+    </div>
+  );
+}
+
+// 7.7 Booking Flow
+export function BookingPage({ api, doctor, dependents = [], activated = true, onBack, onViewAppointments }) {
+  const care = useMemo(() => createCareApi(api), [api]);
+  const [days, setDays] = useState([]);
+  const [selectedDate, setSelectedDate] = useState('');
+  const [selectedSlot, setSelectedSlot] = useState(null);
+  const [dependentId, setDependentId] = useState('self');
+  const [reason, setReason] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [formError, setFormError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmed, setConfirmed] = useState(null);
+
+  const load = () => {
+    const { from, to } = defaultRange();
+    setLoading(true);
+    setError(null);
+    care.doctorAvailability(doctor.doctorUserId, from, to)
+      .then((res) => {
+        const list = res?.days || [];
+        setDays(list);
+        if (list.length) setSelectedDate(list[0].date);
+      })
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { if (doctor?.doctorUserId) load(); }, [api, doctor?.doctorUserId]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!activated) {
+      setFormError(CARE_COPY.pendingActivationNotice);
+      return;
+    }
+    if (!selectedSlot) {
+      setFormError(CARE_COPY.bookingSelectSlotFirst);
+      return;
+    }
+    if (reason.trim().length > 280) {
+      setFormError(CARE_COPY.bookingReasonTooLong);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await care.createAppointment(
+        {
+          doctorUserId: doctor.doctorUserId,
+          slotId: selectedSlot.slotId,
+          dependentId: dependentId === 'self' ? null : dependentId,
+          reason: reason.trim() || null,
+        },
+        createIdempotencyKey(),
+      );
+      setConfirmed(res?.appointment || null);
+    } catch (err) {
+      setFormError(careErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (confirmed) {
+    return (
+      <div className="mt-page">
+        <MtScreenTitle title={CARE_COPY.bookingConfirmedTitle} subtitle={CARE_COPY.bookingConfirmedBody} />
+        <MtAppointmentCard appointment={confirmed} />
+        <MtActionsRow>
+          <MtButton variant="primary" onClick={onViewAppointments}>{CARE_COPY.bookingViewAppointments}</MtButton>
+        </MtActionsRow>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-page">
+      <MtAppBar title={`${CARE_COPY.bookingTitle} · ${doctor?.name || ''}`} onBack={onBack} />
+      {!activated && <div className="mt-notice-warning" role="status">{CARE_COPY.pendingActivationNotice}</div>}
+
+      <form className="mt-card" onSubmit={submit}>
+        {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={load} /> : (
+          <MtSlotPicker
+            days={days}
+            selectedDate={selectedDate}
+            onSelectDate={(d) => { setSelectedDate(d); setSelectedSlot(null); }}
+            selectedSlotId={selectedSlot?.slotId}
+            onSelectSlot={setSelectedSlot}
+          />
+        )}
+
+        {dependents.length > 0 && (
+          <MtDependentSwitcher
+            dependents={dependents}
+            value={dependentId}
+            onChange={setDependentId}
+            label={CARE_COPY.bookingForWhom}
+          />
+        )}
+
+        <MtFormField
+          id="mt-booking-reason"
+          label={CARE_COPY.bookingReasonLabel}
+          hint={CARE_COPY.bookingReasonHint}
+          error={formError}
+        >
+          <textarea
+            id="mt-booking-reason"
+            className="mt-field-input"
+            rows={3}
+            maxLength={280}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </MtFormField>
+
+        <div className="mt-notice-warning">{CARE_COPY.bookingCutoffNotice}</div>
+
+        <MtButton type="submit" variant="raised" disabled={submitting || !activated || !selectedSlot}>
+          {submitting ? CARE_COPY.loading : CARE_COPY.bookingConfirmButton}
+        </MtButton>
+      </form>
+    </div>
+  );
+}
+
+function MtActionsRow({ children }) {
+  return <div className="mt-actions-wrap">{children}</div>;
+}
+
+// 7.8 Appointments (upcoming, past, cancelled + cancel/reschedule)
+export function AppointmentsPage({ api, dependents = [], selectedDependent, onSelectDependent, navigate }) {
+  const care = useMemo(() => createCareApi(api), [api]);
+  const [status, setStatus] = useState('upcoming');
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [actionError, setActionError] = useState(null);
+  const [cancelling, setCancelling] = useState(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [rescheduling, setRescheduling] = useState(null);
+  const [availDays, setAvailDays] = useState([]);
+  const [newDate, setNewDate] = useState('');
+  const [newSlot, setNewSlot] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const dependentId = selectedDependent && selectedDependent !== 'self' ? selectedDependent : '';
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    care.appointments({ status, dependentId })
+      .then((res) => setItems(res?.items || []))
+      .catch((err) => setError(careErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, [api, status, dependentId]);
+
+  const startReschedule = (appt) => {
+    setRescheduling(appt);
+    setCancelling(null);
+    setNewSlot(null);
+    setActionError(null);
+    const { from, to } = defaultRange();
+    care.doctorAvailability(appt.doctorUserId, from, to)
+      .then((res) => {
+        const list = res?.days || [];
+        setAvailDays(list);
+        if (list.length) setNewDate(list[0].date);
+      })
+      .catch((err) => setActionError(careErrorMessage(err)));
+  };
+
+  const confirmCancel = async (e) => {
+    e.preventDefault();
+    if (!cancelling) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      await care.cancelAppointment(cancelling.id, cancelReason.trim() || null);
+      setCancelling(null);
+      setCancelReason('');
+      load();
+    } catch (err) {
+      setActionError(careErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmReschedule = async () => {
+    if (!rescheduling || !newSlot) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      await care.rescheduleAppointment(rescheduling.id, newSlot.slotId);
+      setRescheduling(null);
+      setNewSlot(null);
+      load();
+    } catch (err) {
+      setActionError(careErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const emptyMeta = status === 'upcoming'
+    ? { title: CARE_COPY.appointmentsEmptyUpcomingTitle, body: CARE_COPY.appointmentsEmptyUpcomingBody, action: CARE_COPY.homeBookAction }
+    : status === 'past'
+      ? { title: CARE_COPY.appointmentsEmptyPastTitle, body: CARE_COPY.appointmentsEmptyPastBody }
+      : { title: CARE_COPY.appointmentsEmptyCancelledTitle, body: CARE_COPY.appointmentsEmptyCancelledBody };
+
+  return (
+    <div className="mt-page">
+      <MtScreenTitle
+        title={CARE_COPY.navAppointments}
+        subtitle={CARE_COPY.appointmentsSubtitle}
+        action={<MtButton variant="raised" onClick={() => navigate('doctors')}>{CARE_COPY.homeBookAction}</MtButton>}
+      />
+
+      <div className="mt-chip-row" role="tablist" aria-label={CARE_COPY.navAppointments}>
+        <MtChip selected={status === 'upcoming'} onClick={() => setStatus('upcoming')}>{CARE_COPY.appointmentsTabUpcoming}</MtChip>
+        <MtChip selected={status === 'past'} onClick={() => setStatus('past')}>{CARE_COPY.appointmentsTabPast}</MtChip>
+        <MtChip selected={status === 'cancelled'} onClick={() => setStatus('cancelled')}>{CARE_COPY.appointmentsTabCancelled}</MtChip>
+      </div>
+
+      <MtDependentSwitcher
+        dependents={dependents}
+        value={selectedDependent}
+        onChange={onSelectDependent}
+        includeAll
+        onManage={() => navigate('dependents')}
+      />
+
+      {actionError && <MtErrorState message={actionError} />}
+
+      {cancelling && (
+        <form className="mt-card" onSubmit={confirmCancel}>
+          <MtSectionHead label={CARE_COPY.appointmentCancelTitle} />
+          <p className="mt-row-subtitle">{cancelling.doctorName} · <bdi dir="ltr">{formatCareDateTime(cancelling.scheduledFor)}</bdi></p>
+          <MtFormField id="mt-cancel-reason" label={CARE_COPY.appointmentCancelReasonLabel}>
+            <input
+              id="mt-cancel-reason"
+              className="mt-field-input"
+              maxLength={280}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+            />
+          </MtFormField>
+          <MtActionsRow>
+            <MtButton type="submit" variant="danger" disabled={busy}>{CARE_COPY.appointmentCancelConfirm}</MtButton>
+            <MtButton variant="ghost" onClick={() => setCancelling(null)}>{CARE_COPY.cancel}</MtButton>
+          </MtActionsRow>
+        </form>
+      )}
+
+      {rescheduling && (
+        <MtCard>
+          <MtSectionHead label={CARE_COPY.appointmentRescheduleTitle} />
+          <MtSlotPicker
+            days={availDays}
+            selectedDate={newDate}
+            onSelectDate={(d) => { setNewDate(d); setNewSlot(null); }}
+            selectedSlotId={newSlot?.slotId}
+            onSelectSlot={setNewSlot}
+          />
+          <MtActionsRow>
+            <MtButton variant="primary" disabled={busy || !newSlot} onClick={confirmReschedule}>
+              {CARE_COPY.appointmentRescheduleConfirm}
+            </MtButton>
+            <MtButton variant="ghost" onClick={() => setRescheduling(null)}>{CARE_COPY.cancel}</MtButton>
+          </MtActionsRow>
+        </MtCard>
+      )}
+
+      {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={load} /> : !items.length ? (
+        <MtEmptyState
+          icon="calendar"
+          title={emptyMeta.title}
+          body={emptyMeta.body}
+          actionLabel={emptyMeta.action}
+          onAction={emptyMeta.action ? () => navigate('doctors') : undefined}
+        />
+      ) : (
+        <div className="mt-list">
+          {items.map((appt) => (
+            <MtAppointmentCard
+              key={appt.id}
+              appointment={appt}
+              onCancel={(a) => { setCancelling(a); setRescheduling(null); setActionError(null); }}
+              onReschedule={startReschedule}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

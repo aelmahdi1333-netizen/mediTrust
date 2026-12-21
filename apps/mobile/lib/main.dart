@@ -21,6 +21,8 @@ import 'request_error.dart';
 export 'request_error.dart';
 import 'personal_record.dart';
 import 'v2_panels.dart';
+import 'care_screens.dart';
+import 'care_theme.dart';
 
 const apiOrigin = String.fromEnvironment('PORTAL_API_ORIGIN');
 const oidcIssuer = String.fromEnvironment('PORTAL_OIDC_ISSUER');
@@ -98,14 +100,7 @@ class MedicalPortal extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'mediTrust',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: brandBlue,
-        primary: brandBlue,
-        secondary: const Color(0xff102a55),
-      ),
-    ),
+    theme: MtTokens.buildTheme(),
     builder: (_, child) =>
         Directionality(textDirection: TextDirection.rtl, child: child!),
     home: const Home(),
@@ -2270,6 +2265,39 @@ class _HomeState extends State<Home> {
         final cursor = showArchived ? archivedNext : next;
         return [
           Text('ملفك الطبي', style: Theme.of(context).textTheme.headlineMedium),
+          CareHomeCard(
+            api: CareApi(origin: apiOrigin, token: api.token),
+            onOpenAppointments: () => setState(() => tab = 4),
+            onOpenDocuments: () => setState(() => tab = 1),
+            onOpenProviders: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => ProvidersScreen(
+                  api: CareApi(origin: apiOrigin, token: api.token),
+                  activated: account?['activatedAt'] != null &&
+                      account?['isGuest'] != true,
+                ),
+              ),
+            ),
+            onOpenSpecialties: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => SpecialtiesScreen(
+                  api: CareApi(origin: apiOrigin, token: api.token),
+                  activated: account?['activatedAt'] != null &&
+                      account?['isGuest'] != true,
+                ),
+              ),
+            ),
+            onOpenDoctors: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => DoctorsScreen(
+                  api: CareApi(origin: apiOrigin, token: api.token),
+                  activated: account?['activatedAt'] != null &&
+                      account?['isGuest'] != true,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -2476,6 +2504,8 @@ class _HomeState extends State<Home> {
   List<Widget> taskBody() {
     final rows = showCompleted ? completedTasks : openTasks;
     return [
+      AppointmentsSection(api: CareApi(origin: apiOrigin, token: api.token)),
+      const SizedBox(height: 16),
       Text(
         'المواعيد وتنبيهات الأدوية',
         style: Theme.of(context).textTheme.headlineMedium,
