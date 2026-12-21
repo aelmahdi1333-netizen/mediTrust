@@ -432,7 +432,9 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     await api('POST', `${routeB}/settings`, adminB, 400, { ...branding, accentColor: 'transparent' });
     await api('POST', `${routeB}/settings`, adminB, 201, branding);
     const organization = await api('GET', `${routeB}/overview`, adminB, 200);
-    assert.equal(organization.active, 1);
+    assert.equal(organization.active, 2); // active memberships include the administrator
+    const activeMembers = (await api('GET', routeB + '/memberships', adminB, 200)).filter(row => !row.endedAt);
+    assert.deepEqual(activeMembers.map(row => row.user.email).sort(), [bob.email, member.email].sort());
     assert.equal(organization.company.portalLabel, branding.portalLabel);
     assert.ok(organization.activity.some((event) => event.action === 'company.settings.updated'));
     assert.equal((await api('GET', '/me', person, 200)).membership.company.supportEmail, branding.supportEmail);
