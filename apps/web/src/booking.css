@@ -1,0 +1,25 @@
+.booking-page{display:grid;gap:1rem;min-width:0;color:var(--navy)}
+.booking-title{font-size:clamp(1.5rem,3vw,2rem)}
+.booking-flex{display:flex;align-items:center;justify-content:space-between;gap:.85rem;flex-wrap:wrap}
+.booking-toggle{display:flex;gap:.5rem;flex-wrap:wrap}
+.booking-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:.75rem}
+.booking-choice{background:#fff;color:var(--navy);border:1px solid var(--line);min-height:100px;display:grid;place-content:center;gap:.5rem;text-align:center;padding:1rem;overflow-wrap:anywhere}
+.booking-choice:hover{background:var(--pale);border-color:var(--primary);color:var(--primary)}
+.booking-choice img,.booking-avatar{width:52px;height:52px;object-fit:contain;border-radius:8px;justify-self:center}
+.booking-stack,.booking-card{display:grid;gap:.85rem}
+.booking-card .booking-schedules{list-style:none;padding:0;margin:0;display:grid;gap:.5rem}
+.booking-schedules li{display:flex;flex-wrap:wrap;gap:.4rem .85rem;align-items:center;padding:.5rem 0;border-block-end:1px solid var(--line)}
+.booking-schedules small{color:var(--muted);margin-inline-start:auto}
+.booking-status{background:var(--pale);color:var(--primary);border-radius:8px;padding:.3rem .6rem;font-size:.85rem}
+.booking-dialog{width:min(calc(100vw - 1.25rem),680px);max-height:calc(100dvh - 2rem);padding:1.1rem;border:1px solid var(--line);border-radius:14px;background:white;color:var(--navy);overflow:auto}
+.booking-dialog::backdrop{background:rgba(16,38,50,.6)}
+.booking-date-tabs{display:flex;gap:.45rem;overflow-x:auto;padding:.75rem 0;scrollbar-width:thin}
+.booking-date-tabs button{flex:0 0 auto;white-space:nowrap}
+.booking-time-group{display:grid;gap:.55rem;border-block-start:1px solid var(--line);padding:.75rem 0}
+.booking-slot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.5rem}
+.booking-slot-grid button{display:grid;gap:.15rem;justify-items:center}
+.booking-summary{background:var(--pale);display:grid;gap:.3rem;padding:.9rem;border-radius:8px}
+.booking-form{display:grid;gap:.8rem;grid-template-columns:1fr}
+.booking-form label{min-width:0}
+.booking-submit{grid-column:1/-1}
+@media(min-width:650px){.booking-form{grid-template-columns:repeat(2,minmax(0,1fr))}.booking-card>button{justify-self:end}}

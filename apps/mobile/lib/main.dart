@@ -15,6 +15,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'admin_panel.dart';
+import 'clinic_booking.dart';
 import 'doctor_panel.dart';
 import 'local_document_experiment.dart';
 import 'request_error.dart';
@@ -276,12 +277,14 @@ class PortalApi {
     Object? body,
     String type = 'application/json',
     bool retried = false,
+    String? patientProfile,
   }) async {
     final request = http.Request(body == null ? 'GET' : 'POST', uri(path))
       ..followRedirects = false;
     if (token case final access?) {
       request.headers['Authorization'] = 'Bearer $access';
     }
+    if (patientProfile != null) request.headers['X-Patient-Profile'] = patientProfile;
     if (body != null) {
       request.headers['Content-Type'] = type;
       request.bodyBytes = body is Uint8List
@@ -297,7 +300,7 @@ class PortalApi {
       if (response.statusCode == 401 && !retried && token != null) {
         final ok = await tryRefresh();
         if (ok) {
-          return await send(path, body: body, type: type, retried: true);
+          return await send(path, body: body, type: type, retried: true, patientProfile: patientProfile);
         }
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -378,8 +381,8 @@ class PortalApi {
     }
   }
 
-  Future<dynamic> json(String path, {Object? body}) async =>
-      jsonDecode(utf8.decode((await send(path, body: body)).bodyBytes));
+  Future<dynamic> json(String path, {Object? body, String? patientProfile}) async =>
+      jsonDecode(utf8.decode((await send(path, body: body, patientProfile: patientProfile)).bodyBytes));
 
   Future<Map<String, dynamic>> account({String? companyCode}) async {
     try {
@@ -2284,6 +2287,15 @@ class _HomeState extends State<Home> {
                   MaterialPageRoute(
                     builder: (_) =>
                         LabTrendsAndInteractionsPage(request: api.json),
+                  ),
+                ),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.calendar_month_outlined, size: 18),
+                label: const Text('حجز العيادات'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => ClinicBookingScreen(request: api.json, profileId: null),
                   ),
                 ),
               ),

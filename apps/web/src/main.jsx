@@ -1,3 +1,4 @@
+import { BookingPage } from "./booking.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
@@ -175,10 +176,12 @@ async function api(
     body,
     type = "application/json",
     method = body === undefined ? "GET" : "POST",
+    patientProfile,
     _retried = false,
   } = {},
 ) {
   const headers = { "X-Portal-Request": "1" };
+  if (patientProfile) headers["X-Patient-Profile"] = patientProfile;
   if (body !== undefined) headers["Content-Type"] = type;
   const response = await fetch(`/v1${path}`, {
     method,
@@ -191,7 +194,7 @@ async function api(
   if (response.status === 401 && !_retried && !path.startsWith("/auth/")) {
     const refreshed = await tryRefreshSession();
     if (refreshed) {
-      return api(path, { body, type, method, _retried: true });
+      return api(path, { body, type, method, patientProfile, _retried: true });
     }
   }
   let result = {};
@@ -3026,7 +3029,7 @@ function Portal() {
       : null;
   const [mode, setMode] = useState(explicitMode ?? "individual");
   const target = query.get("page");
-  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && ["timeline", "emergency"].includes(target)) ? target : "overview");
+  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && ["timeline", "emergency", "booking"].includes(target)) ? target : "overview");
   const [user, setUser] = useState(undefined);
   const [entries, setEntries] = useState([]);
   const [next, setNext] = useState(null);
@@ -3896,6 +3899,7 @@ function Portal() {
               initialDocumentId={reviewDocId}
             />
           )}
+          {page === "booking" && <BookingPage api={api} user={user} />}
           {page === "dependents" && (
             <DependentsPage api={api} run={run} saving={saving} />
           )}
