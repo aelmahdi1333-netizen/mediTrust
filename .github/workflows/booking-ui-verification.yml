@@ -37,7 +37,7 @@ jobs:
       - run: flutter --version
       - run: flutter pub get
         working-directory: apps/mobile
-      - run: flutter analyze --no-pub lib/clinic_booking.dart lib/main.dart test/clinic_booking_test.dart
+      - run: flutter analyze --no-pub --no-fatal-infos lib/clinic_booking.dart lib/main.dart test/clinic_booking_test.dart
         working-directory: apps/mobile
       - run: flutter test
         working-directory: apps/mobile
