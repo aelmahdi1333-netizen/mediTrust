@@ -114,7 +114,7 @@ class MedicalPortal extends StatelessWidget {
 
 
 
-enum SignInMethod { password, registration }
+enum SignInMethod { password, registration, google }
 
 enum DocumentProcessing {
   manual('إدخال يدوي بعد الرفع'),
@@ -213,6 +213,7 @@ class PortalApi {
         ],
         additionalParameters: {
           if (fresh) ...{'acr_values': mfaAcr, 'max_age': '0'},
+          if (method == SignInMethod.google) 'kc_idp_hint': 'google',
         },
       ),
     );
@@ -478,6 +479,7 @@ class _HomeState extends State<Home> {
   bool externalProcessingConsent = false;
   String? error, next, archivedNext;
   bool busy = false;
+  bool googleAvailable = false;
   int tab = 0;
 
   @override
@@ -486,6 +488,7 @@ class _HomeState extends State<Home> {
     run(() async {
       await api.restore();
       if (api.token != null) await refresh();
+      await loadSignInOptions();
     });
   }
 
@@ -1524,12 +1527,24 @@ class _HomeState extends State<Home> {
     return code.trim();
   }
 
+  Future<void> loadSignInOptions() async {
+    try {
+      final options = await api.json('/auth/options').timeout(const Duration(seconds: 8));
+      if (mounted) setState(() => googleAvailable = options is Map && options['google'] == true);
+    } catch (_) {
+      if (mounted) setState(() => googleAvailable = false);
+    }
+  }
+
   Future<void> signIn(SignInMethod method) async {
     await run(() async {
-      if (method == SignInMethod.registration) {
+      if (method == SignInMethod.registration || method == SignInMethod.google) {
         final options = await api
             .json('/auth/options')
             .timeout(const Duration(seconds: 8));
+        if (method == SignInMethod.google && (options is! Map || options['google'] != true)) {
+          throw const RequestError(503, 'تسجيل الدخول باستخدام Google غير متاح حاليًا.');
+        }
         if (options is Map && options['selfService'] == false) {
           throw const RequestError(503, 'تواصل مع الإدارة لإنشاء حساب.');
         }
@@ -1659,6 +1674,8 @@ class _HomeState extends State<Home> {
         SignInView(
           onIndividual: busy ? null : () => signIn(SignInMethod.password),
           onRegister: busy ? null : () => signIn(SignInMethod.registration),
+          googleAvailable: googleAvailable,
+          onGoogle: busy ? null : () => signIn(SignInMethod.google),
           onRecover: busy ? null : () => openPortal('/v1/auth/recover'),
           onCompany: busy ? null : () => openPortal('/login?mode=company'),
         ),
@@ -3206,8 +3223,12 @@ class SignInView extends StatelessWidget {
     required this.onRegister,
     required this.onRecover,
     required this.onCompany,
+    this.googleAvailable = false,
+    this.onGoogle,
   });
 
+  final bool googleAvailable;
+  final VoidCallback? onGoogle;
   final VoidCallback? onIndividual;
   final VoidCallback? onRegister;
   final VoidCallback? onRecover;
@@ -3265,6 +3286,12 @@ class SignInView extends StatelessWidget {
               icon: const Icon(Icons.person_outline),
               label: const Text('دخول الأفراد'),
             ),
+            if (googleAvailable)
+              OutlinedButton.icon(
+                onPressed: onGoogle,
+                icon: const Icon(Icons.login),
+                label: const Text('الدخول باستخدام Google'),
+              ),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               children: [

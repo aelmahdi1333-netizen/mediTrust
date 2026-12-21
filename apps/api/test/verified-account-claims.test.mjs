@@ -21,3 +21,21 @@ test('a concurrent pending account claim cannot return another identity account'
   }, {}, {});
   await assert.rejects(() => controller.register(identity), { status: 409 });
 });
+
+test('sensitive operations reject stale MFA and invalid configuration cannot disable expiry', async () => {
+  const { requireMfa } = await import('../../../dist/auth.js');
+  const previous = process.env.MFA_RECENT_SECONDS;
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const fresh = {...identity, mfa: true, authTime: now};
+    const stale = {...fresh, authTime: now-400};
+    delete process.env.MFA_RECENT_SECONDS;
+    assert.doesNotThrow(() => requireMfa(fresh, true));
+    assert.throws(() => requireMfa(stale, true), {status:403});
+    process.env.MFA_RECENT_SECONDS='not-a-number';
+    assert.throws(() => requireMfa(stale, true), {status:403});
+  } finally {
+    if (previous === undefined) delete process.env.MFA_RECENT_SECONDS;
+    else process.env.MFA_RECENT_SECONDS=previous;
+  }
+});

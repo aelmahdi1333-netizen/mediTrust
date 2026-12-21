@@ -556,6 +556,11 @@ function UnifiedLoginPage({ error: initialError, onSignedIn }) {
           </button>
         </form>
 
+        {signInOptions?.google === true && (
+          <a className="secondary" href="/v1/auth/google" onClick={handleGoogleClick}>
+            <GoogleMark /> الدخول باستخدام Google
+          </a>
+        )}
         <div className="simple-login-links">
           {signInOptions?.selfService !== false && (
             <>

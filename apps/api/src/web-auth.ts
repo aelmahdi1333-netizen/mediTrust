@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import {
-  Body, Controller, ForbiddenException, Get, GoneException, NotFoundException, Optional, Post, Req, Res,
+  Body, Controller, ForbiddenException, Get, NotFoundException, Optional, Post, Req, Res,
   ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
@@ -159,7 +159,7 @@ export class BrowserAuth {
   @Get('options')
   options() {
     const selfService = process.env.IDENTITY_SMTP_PROVIDER !== 'disabled';
-    return { google: false, selfService };
+    return { google: selfService && process.env.WEB_OIDC_GOOGLE_ENABLED === 'true', selfService };
   }
 
   @Post('verify-company-code')
@@ -258,8 +258,8 @@ export class BrowserAuth {
   }
 
   @Get('google')
-  google() {
-    throw new GoneException('Google sign-in is disabled; use company invitation or join code');
+  google(@Req() request: WebRequest, @Res() response: WebResponse) {
+    return this.begin(request, response, 'google');
   }
 
   @Get('password')
@@ -334,7 +334,7 @@ export class BrowserAuth {
       url.searchParams.set('max_age', '0');
     }
     const allowedReturnPages = [
-      'account', 'support', 'timeline', 'emergency',
+      'account', 'support', 'timeline', 'emergency', 'booking',
       'platform-models', 'platform-accounts', 'platform-companies', 'platform-support', 'platform-analytics',
     ];
     const requestedPage = typeof request.query.page === 'string' ? request.query.page : '';
@@ -376,7 +376,7 @@ export class BrowserAuth {
       }
       response.setHeader('Set-Cookie', setCookies);
       const allowedReturnPages = [
-        'account', 'support', 'timeline', 'emergency',
+        'account', 'support', 'timeline', 'emergency', 'booking',
         'platform-models', 'platform-accounts', 'platform-companies', 'platform-support', 'platform-analytics',
       ];
       const next = allowedReturnPages.includes(page) ? page : timeline === true ? 'timeline' : '';
