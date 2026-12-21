@@ -83,7 +83,8 @@ export const CurrentIdentity = createParamDecorator(
 export function requireMfa(identity: Identity, recent = false) {
   const now = Math.floor(Date.now() / 1000);
   const { authTime } = identity;
-  const recentWindow = Math.max(300, Number(process.env.MFA_RECENT_SECONDS || 3600));
+  const configuredWindow = Number(process.env.MFA_RECENT_SECONDS || 300);
+  const recentWindow = Number.isFinite(configuredWindow) ? Math.max(300, Math.min(3600, configuredWindow)) : 300;
   if (!identity.mfa || (recent && (typeof authTime !== 'number' || !Number.isFinite(authTime) || authTime > now + 5 || now - authTime > recentWindow))) {
     throw new ForbiddenException(recent ? 'Recent MFA required' : 'MFA required');
   }

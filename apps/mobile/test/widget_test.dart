@@ -96,11 +96,22 @@ void main() {
     expect(signIn, findsOneWidget);
     expect(find.text('إنشاء حساب'), findsOneWidget);
     expect(find.text('نسيت كلمة المرور؟'), findsOneWidget);
-    expect(find.text('الدخول باستخدام Google'), findsOneWidget);
+    expect(find.text('الدخول باستخدام Google'), findsNothing);
     expect(find.text('ملفي الصحي على الجهاز'), findsOneWidget);
     expect(find.text('دخول الشركات في المتصفح'), findsOneWidget);
     expect(Directionality.of(tester.element(signIn)), TextDirection.rtl);
     expect(find.byType(NavigationBar), findsNothing);
+  });
+
+  testWidgets('Google sign-in is shown only when the provider is enabled', (tester) async {
+    var opened = false;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: SignInView(onIndividual: null, onRegister: null, onRecover: null, onCompany: null,
+        googleAvailable: true, onGoogle: () => opened = true),
+    ))));
+    await tester.ensureVisible(find.text('الدخول باستخدام Google'));
+    await tester.tap(find.text('الدخول باستخدام Google'));
+    expect(opened, isTrue);
   });
 
   testWidgets('local records can be created and reopened while signed out', (

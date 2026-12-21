@@ -1,9 +1,9 @@
 name: Booking UI verification
 on:
   push:
-    branches: ['feature/booking-ui']
+    branches: ['feature/booking-ui', 'feature/verified-account-claims']
   pull_request:
-    branches: ['recovery/meditrust-2026-12-21', 'main']
+    branches: ['recovery/meditrust-2026-12-21', 'main', 'feature/booking-ui']
 permissions:
   contents: read
 jobs:
