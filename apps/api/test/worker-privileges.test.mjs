@@ -7,10 +7,11 @@ test('extraction role can read queue columns without reading stored drafts', asy
   context.after(() => worker.$disconnect());
   const [privileges] = await worker.$queryRaw`
     SELECT has_column_privilege('public."Document"', 'objectKey', 'SELECT') AS "readQueue",
+           has_column_privilege('public."Document"', 'forcedDocumentType', 'SELECT') AS "readForcedType",
            has_column_privilege('public."Document"', 'draft', 'UPDATE') AS "writeDraft",
            has_column_privilege('public."Document"', 'draft', 'SELECT') AS "readDraft",
            has_column_privilege('public."Document"', 'patientId', 'SELECT') AS "readPatient",
            has_table_privilege('public."Document"', 'SELECT') AS "readAll"
   `;
-  assert.deepEqual(privileges, { readQueue: true, writeDraft: true, readDraft: false, readPatient: false, readAll: false });
+  assert.deepEqual(privileges, { readQueue: true, readForcedType: true, writeDraft: true, readDraft: false, readPatient: false, readAll: false });
 });

@@ -460,6 +460,7 @@ export class PatientData {
         data: isManual
           ? {
               status: 'REVIEW',
+              forcedDocumentType: null,
               requestedProvider: 'manual',
               externalConsentAt: null,
               provider: 'manual',
@@ -476,6 +477,7 @@ export class PatientData {
               attempts: 0,
               availableAt: new Date(),
               draft: Prisma.JsonNull,
+              forcedDocumentType: null,
               version: { increment: 1 },
             },
       });
@@ -517,12 +519,14 @@ export class PatientData {
               status: 'QUEUED',
               attempts: 0,
               availableAt: new Date(),
+              forcedDocumentType: confirmedType,
               draft: { requestedType: confirmedType, previousDetectedType: existingDraft.detectedType ?? null } as Prisma.InputJsonValue,
               version: { increment: 1 },
             }
           : {
               kind: nextKind,
               status: 'REVIEW',
+              forcedDocumentType: null,
               draft: { ...existingDraft, detectedType: confirmedType, typeConfirmed: true } as Prisma.InputJsonValue,
               version: { increment: 1 },
             },
