@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {ran
 test('MT35: notification and persistent reminder follow lifecycle without exposing patient data',async t=>{
  const f=await bookingFixture(t),first=await f.slot(),second=await f.slot(120);
  const home=await f.api('GET','/me/home',f.alice,200);assert.equal(home.nextAppointment,null);assert.equal(home.counts.upcomingAppointments,0);assert.ok(home.providers.length<=3&&home.specialties.length<=6);
- const key=randomUUID(),body={doctorUserId:f.doctor.id,slotId:first,dependentId:f.dependent.id,reason:'TEST private reason'};
+ const key=randomUUID(),body={doctorUserId:f.doctor.id,providerId:f.provider.id,slotId:first,dependentId:f.dependent.id,reason:'TEST private reason'};
  const a=(await f.api('POST','/me/appointments',f.alice,201,body,key)).appointment;
  await f.api('POST','/me/appointments',f.alice,201,body,key);
  const bookedHome=await f.api('GET','/me/home',f.alice,200);assert.equal(bookedHome.nextAppointment.id,a.id);assert.equal(bookedHome.counts.upcomingAppointments,1);assert.equal(bookedHome.counts.unreadNotifications,1);

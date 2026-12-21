@@ -11,6 +11,7 @@ import { appointmentLimits,bookableWindow,ClinicDirectory } from './clinic-direc
 const trim=({value}:{value:unknown})=>typeof value==='string'?value.trim():value;
 class BookingInput {
  @IsUUID() doctorUserId!:string;
+ @IsUUID() providerId!:string;
  @IsUUID() slotId!:string;
  @IsOptional() @IsUUID() dependentId?:string|null;
  @IsOptional() @Transform(trim) @IsString() @MaxLength(280) reason?:string|null;
@@ -36,7 +37,7 @@ function serialize(a:Row){
  providerId:a.provider.id,providerName:a.provider.name,providerArea:a.provider.area,createdAt:a.createdAt,cancelledAt:a.cancelledAt,cancelReason:a.cancelReason};
 }
 type Tx=Prisma.TransactionClient;
-type SlotRow={id:string;doctorProfileId:string;providerId:string;startsAt:Date;endsAt:Date};
+type SlotRow={id:string;doctorProfileId:string;providerId:string;startsAt:Date;endsAt:Date;status:string};
 function unavailable():never{throw new ConflictException('SLOT_UNAVAILABLE');}
 function notCancellable():never{throw new ConflictException('APPOINTMENT_NOT_CANCELLABLE (cutoff '+appointmentLimits().cutoffMinutes+' minutes)');}
 async function verifyDependent(tx:Tx,patientId:string,dependentId:string|null|undefined){
@@ -45,19 +46,19 @@ async function verifyDependent(tx:Tx,patientId:string,dependentId:string|null|un
 async function appointment(tx:Tx,patientId:string,id:string){
  const row=await tx.appointment.findFirst({where:{id,patientId},select:appointmentSelect});if(!row)throw new NotFoundException();return serialize(row);
 }
-async function lockSlot(tx:Tx,id:string,doctorUserId:string,providerId?:string):Promise<SlotRow>{
- const w=bookableWindow();
- const [slot]=await tx.$queryRaw<SlotRow[]>`SELECT s.id,s."doctorProfileId",s."providerId",s."startsAt",s."endsAt"
+async function lockSlot(tx:Tx,id:string,doctorUserId:string,providerId:string):Promise<SlotRow>{
+ const [slot]=await tx.$queryRaw<SlotRow[]>`SELECT s.id,s."doctorProfileId",s."providerId",s."startsAt",s."endsAt",s.status::text AS status
  FROM "AvailabilitySlot" s JOIN "DoctorProfile" d ON d.id=s."doctorProfileId"
  JOIN "User" u ON u.id=d."userId" JOIN "Provider" p ON p.id=s."providerId" JOIN "Company" c ON c.id=p."companyId"
  LEFT JOIN "Specialty" sp ON sp.id=d."specialtyId"
- WHERE s.id=${id}::uuid AND s.status='OPEN' AND d."userId"=${doctorUserId}::uuid
+ WHERE s.id=${id}::uuid AND d."userId"=${doctorUserId}::uuid
  AND d.active AND u."disabledAt" IS NULL AND p.active AND c.status='ACTIVE' AND (d."specialtyId" IS NULL OR sp.active)
  AND EXISTS(SELECT 1 FROM "Membership" m WHERE m."userId"=d."userId" AND m."companyId"=p."companyId" AND m.role='DOCTOR' AND m."endedAt" IS NULL)
- AND s."startsAt">=${w.from} AND s."startsAt"<=${w.to}
- ${providerId?Prisma.sql`AND p.id=${providerId}::uuid`:Prisma.empty}
+
  FOR UPDATE OF s`;
  if(!slot)unavailable();
+ if(slot.providerId!==providerId.toLowerCase())throw new ConflictException('SLOT_FACILITY_MISMATCH');
+ if(slot.status!=='OPEN')unavailable();
  const now=bookableWindow();
  if(slot.startsAt<now.from||slot.startsAt>now.to||slot.startsAt<=new Date())unavailable();
  const changed=await tx.availabilitySlot.updateMany({where:{id,status:'OPEN'},data:{status:'BOOKED'}});
@@ -93,13 +94,13 @@ export class AppointmentService {
  async create(userId:string,key:unknown,dto:BookingInput){
   if(typeof key!=='string'||key.length<8||key.length>128||/[\x00-\x1f\x7f]/.test(key))throw new BadRequestException('Idempotency-Key must be 8 to 128 characters');
   const dependentId=dto.dependentId??null,reason=dto.reason??null;
-  const hash=createHash('sha256').update(JSON.stringify({doctorUserId:dto.doctorUserId,slotId:dto.slotId,dependentId,reason})).digest('hex');
+  const hash=createHash('sha256').update(JSON.stringify({doctorUserId:dto.doctorUserId,providerId:dto.providerId.toLowerCase(),slotId:dto.slotId,dependentId,reason})).digest('hex');
   return this.patients.scoped(userId,async(tx,patientId)=>{
    await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(${userId+':'+key},73))) AS lock`;
    const replay=await tx.idempotencyKey.findUnique({where:{userId_key:{userId,key}},select:{requestHash:true,appointmentId:true}});
    if(replay){if(replay.requestHash!==hash)throw new ConflictException('IDEMPOTENCY_KEY_REUSED');return {appointment:await appointment(tx,patientId,replay.appointmentId)};}
    await verifyDependent(tx,patientId,dependentId);
-   const slot=await lockSlot(tx,dto.slotId,dto.doctorUserId);
+   const slot=await lockSlot(tx,dto.slotId,dto.doctorUserId,dto.providerId);
    const id=randomUUID();
    await tx.appointment.create({data:{id,patientId,dependentId,doctorProfileId:slot.doctorProfileId,providerId:slot.providerId,slotId:slot.id,scheduledFor:slot.startsAt,durationMinutes:(slot.endsAt.getTime()-slot.startsAt.getTime())/60000,reason,createdByUserId:userId},select:{id:true}});
    await tx.idempotencyKey.create({data:{userId,key,requestHash:hash,appointmentId:id},select:{id:true}});

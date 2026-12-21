@@ -1,4 +1,4 @@
-# Booking services — Shared Contract v1 + addendum
+# Booking services — Shared Contract v1 + addenda 1 and 2
 
 ## Migrations added
 - `202612210010_provider_directory`: directory tables and operator-only security-definer writes.
@@ -33,13 +33,13 @@ OpenAPI documents these. Existing /me/dependents and /me/doctors-directory shape
 One independently provisioned Provider per Company (unique companyId); active company and active DOCTOR membership are required. No automatic conversion or invented directory data.
 
 ## Contract limitations
-C8 supplies only slot ID/time, not provider; doctor availability can span providers. Appointment response identifies actual provider; do not assume location from a doctor card. Rescheduling preserves provider. A provider-specific prebooking selector would require a shared-contract amendment. C14 supports dependent filtering; assigning uploaded documents to dependents is not an existing API operation and was not invented. New doctor-origin documents associate the registered provider; historical unlinked documents remain unlinked. Provider cancel/completion/no-show operations and recurring schedule generation are not defined by this contract.
+Addendum 2: availability includes providerId per slot. Booking requires doctorUserId, providerId and slotId (the existing identifier of the specific slot start); a different facility yields 409 SLOT_FACILITY_MISMATCH. Idempotency includes providerId. Rescheduling preserves provider. Document upload accepts an optional dependentId query parameter and returns 404 for a nonexistent or foreign dependent. Omitting it targets self; responses retain their old fields. Account-wide image deduplication remains in place; duplicate uploads targeting a different profile return 409 rather than silently relabeling data. New doctor-origin documents associate the registered provider; historical unlinked documents remain unlinked. Provider cancel/completion/no-show operations and recurring schedule generation are not defined by this contract.
 
 ## Deviations
 Dependent deletion returns conflict if linked medical records/bookings exist, preventing data loss or relabeling; account purge removes bookings and releases slots before dependent deletion. The existing activation error is ACCOUNT_NOT_ACTIVATED. Reminders reuse persistent PersonalTask and TASK_REMINDER with generic text, not new external delivery infrastructure. Tests use isolated loopback ports, matching the existing parallel harness. No web/mobile/infra/dependency modifications.
 
 ## Tests added and npm test
-MT31–MT36 cover directory/auth, availability/overlap, simultaneous booking and idempotency, lifecycle and deletion, persistent notifications, and document filter compatibility. Existing MT24 extended for new deletion dependencies. Last verified full suite: 111 passed, 0 failed; reversible migrations applied and reapplied in disposable PostgreSQL. Final head must pass the same CI before merge.
+MT31–MT36 cover directory/auth, availability/overlap, simultaneous booking and idempotency, lifecycle and deletion, persistent notifications, and document filter compatibility. Existing MT24 extended for new deletion dependencies. Pre-addendum-2 full suite: 111 passed, 0 failed; reversible migrations applied and reapplied in disposable PostgreSQL. Final head must pass the same CI before merge.
 
 ## Interface notes
-Use dependentId, not dependantId. Every write uses existing activation and OIDC rules. Idempotency-Key is required only for creation; display the backend conflict messages. Dates are grouped Africa/Cairo; timestamps are ISO instants. Do not infer fees, location per slot or profile document assignment from the contract.
+Use dependentId, not dependantId. Every write uses existing activation and OIDC rules. Idempotency-Key is required only for creation; display the backend conflict messages. Dates are grouped Africa/Cairo; timestamps are ISO instants. Use the providerId delivered with the selected slot; pass dependentId when uploading for a family member. Do not infer fees.

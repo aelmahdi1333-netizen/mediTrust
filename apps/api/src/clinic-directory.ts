@@ -187,7 +187,7 @@ export class ClinicDirectory {
    const doctors=await tx.$queryRaw<{id:string}[]>`SELECT d.id ${doctorFrom} WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid LIMIT 1`;
    if(!doctors.length)throw new NotFoundException('DOCTOR_NOT_FOUND');
    if(end<start)return [];
-   return tx.$queryRaw<{slotId:string;startsAt:Date;endsAt:Date}[]>`SELECT s.id AS "slotId",s."startsAt",s."endsAt"
+   return tx.$queryRaw<{slotId:string;providerId:string;startsAt:Date;endsAt:Date}[]>`SELECT s.id AS "slotId",s."providerId",s."startsAt",s."endsAt"
      ${doctorFrom} JOIN "AvailabilitySlot" s ON s."doctorProfileId"=d.id AND s."providerId"=p.id
      WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid AND s.status='OPEN'
      AND s."startsAt">=${start} AND s."startsAt"<=${end} ORDER BY s."startsAt",s.id`;

@@ -20,7 +20,7 @@ export async function bookingFixture(t){
  const issuer='http://127.0.0.1:'+jwks.address().port,dir=await mkdtemp(join(tmpdir(),'mt-booking-')),tag=randomUUID();
  Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:runtimeUrl,OIDC_ISSUER:issuer,OIDC_AUDIENCE:'medical-api',OIDC_JWKS_URL:issuer+'/jwks',OIDC_MFA_ACR:'mfa',SMTP_URL:'smtp://127.0.0.1:9',SMTP_FROM:'test@example.test',WEB_SESSION_KEY:'29'.repeat(32),WEB_OIDC_CLIENT_ID:'test-web',EMERGENCY_KEY:'17'.repeat(32),PRIVATE_UPLOAD_DIR:dir,APPOINTMENT_MIN_LEAD_MINUTES:'60',APPOINTMENT_MAX_DAYS_AHEAD:'30',APPOINTMENT_CANCEL_CUTOFF_MINUTES:'120'});
  const users=[],patientIds=[];
- let company,provider,specialty,doctorProfile,app;
+ let company,provider,specialty,doctorProfile,app,secondCompany,secondProvider;
  t.after(async()=>{
   if(app)await app.close();
   await owner.idempotencyKey.deleteMany({where:{userId:{in:users}}});
@@ -31,6 +31,8 @@ export async function bookingFixture(t){
   await owner.notification.deleteMany({where:{userId:{in:users}}});
   await owner.auditEvent.deleteMany({where:{actorId:{in:users}}});
   if(doctorProfile){await owner.availabilitySlot.deleteMany({where:{doctorProfileId:doctorProfile.id}});await owner.doctorProfile.deleteMany({where:{id:doctorProfile.id}});}
+  if(secondProvider)await owner.provider.deleteMany({where:{id:secondProvider.id}});
+  if(secondCompany){await owner.membership.deleteMany({where:{companyId:secondCompany.id}});await owner.company.deleteMany({where:{id:secondCompany.id}});}
   if(provider)await owner.provider.deleteMany({where:{id:provider.id}});
   if(specialty)await owner.specialty.deleteMany({where:{id:specialty.id}});
   if(company){await owner.membership.deleteMany({where:{companyId:company.id}});await owner.company.deleteMany({where:{id:company.id}});}
@@ -61,5 +63,13 @@ export async function bookingFixture(t){
  const startBase=Math.ceil((Date.now()+4*86400000)/60000)*60000;
  function slotBody(minutes=0,duration=30){return {doctorUserId:doctor.id,providerId:provider.id,startsAt:new Date(startBase+minutes*60000).toISOString(),endsAt:new Date(startBase+(minutes+duration)*60000).toISOString()};}
  async function slot(minutes=0,duration=30){return (await api('POST','/operations/directory/slots',operator,201,slotBody(minutes,duration))).id;}
- return {owner,runtime,operator,alice,bob,doctor,guest,dependent,otherDependent,provider,doctorProfile,company,tag,api,request,slot,slotBody};
+ async function secondFacility(){
+  if(secondProvider)return secondProvider;
+  secondCompany=await owner.company.create({data:{name:'TEST second company '+tag,type:'HOSPITAL',status:'ACTIVE',requesterId:operator.id,activatedAt:new Date()}});
+  await owner.membership.create({data:{companyId:secondCompany.id,userId:doctor.id,role:'DOCTOR'}});
+  secondProvider=await owner.provider.create({data:{companyId:secondCompany.id,name:'TEST second provider '+tag,type:'HOSPITAL',area:'TEST',city:'TEST',addressLine:'TEST'}});
+  await owner.providerSpecialty.create({data:{providerId:secondProvider.id,specialtyId:specialty.id}});
+  return secondProvider;
+ }
+ return {base,secondFacility,owner,runtime,operator,alice,bob,doctor,guest,dependent,otherDependent,provider,doctorProfile,company,tag,api,request,slot,slotBody};
 }

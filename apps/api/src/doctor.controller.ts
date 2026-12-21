@@ -178,8 +178,9 @@ export class DoctorController {
       const directoryProvider=await tx.provider.findFirst({where:{companyId:hospital.id,active:true},select:{id:true}});
       const existing = await tx.document.findUnique({
         where: { patientId_kind_sha256: { patientId, kind: query.kind, sha256: digest } },
-        select: { id: true, status: true },
+        select: { id: true, status: true, dependentId: true },
       });
+      if (existing?.dependentId) throw new ConflictException('This image is already registered for a different patient profile');
       if (existing && existing.status !== 'FAILED' && existing.status !== 'REJECTED') {
         throw new ConflictException('This exact image already exists in the patient record');
       }

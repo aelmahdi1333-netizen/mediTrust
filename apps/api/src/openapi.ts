@@ -84,10 +84,10 @@ const imageResponse=(id:string)=>({summary:'Read directory image',parameters:[pa
 const appointmentStatus={...string,enum:['CONFIRMED','CANCELLED_BY_PATIENT','CANCELLED_BY_PROVIDER','COMPLETED','NO_SHOW']};
 const bookedAppointment=object({id:uuid,status:appointmentStatus,scheduledFor:date,durationMinutes:{type:'integer',minimum:1},reason:nullableString,patientId:uuid,dependentId:nullableUuid,dependentName:nullableString,doctorUserId:uuid,doctorName:string,specialtyNameAr:nullableString,providerId:uuid,providerName:string,providerArea:string,createdAt:date,cancelledAt:nullableDate,cancelReason:nullableString});
 const appointmentResult=object({appointment:bookedAppointment});
-const bookingInput=object({doctorUserId:uuid,slotId:uuid,dependentId:nullableUuid,reason:{...nullableString,maxLength:280}});
-bookingInput.required=['doctorUserId','slotId'];
+const bookingInput=object({doctorUserId:uuid,providerId:uuid,slotId:uuid,dependentId:nullableUuid,reason:{...nullableString,maxLength:280}});
+bookingInput.required=['doctorUserId','providerId','slotId'];
 const cancelInput=object({reason:{...nullableString,maxLength:280}});cancelInput.required=[];
-const bookingSlot=object({slotId:uuid,startsAt:date,endsAt:date});
+const bookingSlot=object({slotId:uuid,providerId:uuid,startsAt:date,endsAt:date});
 const availabilityDay=object({date:{...string,format:'date'},slots:rows(bookingSlot)});
 const homepage=object({nextAppointment:{...bookedAppointment,nullable:true},counts:object({documentsReadyForReview:count,unreadNotifications:count,upcomingAppointments:count}),providers:rows(directoryProvider),specialties:rows(directorySpecialty)});
 const savedDirectory=object({id:uuid});
@@ -114,7 +114,7 @@ export const openApi = {
   paths: {
     '/me/doctors/{doctorUserId}/availability': {get:{...operation('List open slots by day',object({days:rows(availabilityDay)})),parameters:[pathId('doctorUserId'),{...queryParam('from',{...string,format:'date'}),required:true},{...queryParam('to',{...string,format:'date'}),required:true}]}},
     '/me/appointments': {get:{...operation('List appointments',page(bookedAppointment)),parameters:[...listParams,queryParam('status',{...string,enum:['upcoming','past','cancelled']}),queryParam('dependentId',uuid)]},
-      post:{...operation('Confirm a clinic appointment',appointmentResult,{body:bookingInput,created:true}),parameters:[{name:'Idempotency-Key',in:'header',required:true,schema:{...string,minLength:8,maxLength:128}}]}},
+      post:{...operation('Confirm a clinic appointment (409 SLOT_FACILITY_MISMATCH for a different slot provider)',appointmentResult,{body:bookingInput,created:true}),parameters:[{name:'Idempotency-Key',in:'header',required:true,schema:{...string,minLength:8,maxLength:128}}]}},
     '/me/appointments/{id}/cancel': {post:operation('Cancel appointment',appointmentResult,{body:cancelInput,params:['id']})},
     '/me/appointments/{id}/reschedule': {post:operation('Reschedule appointment',appointmentResult,{body:object({slotId:uuid}),params:['id']})},
     '/me/home': {get:operation('Patient booking home summary',homepage)},
@@ -265,6 +265,7 @@ export const openApi = {
       get: {...operation('List private documents and extraction drafts', rows(document)),parameters:[queryParam('providerId',uuid),queryParam('dependentId',uuid),queryParam('limit',{type:'integer',minimum:1,maximum:50,default:50})]},
       post: { ...operation('Upload a prescription or lab image', document, { created: true }),
         parameters: [{ name: 'kind', in: 'query', required: true, schema: { ...string, enum: ['PRESCRIPTION', 'LAB_REPORT'] } },
+          { name: 'dependentId', in: 'query', schema: uuid, description: 'Optional owned family dependent; 404 if not owned. Omit for self.' },
           { name: 'provider', in: 'query', schema: processingProvider },
           { name: 'consent', in: 'query', description: 'Required when provider is OpenAI or Claude. Authorizes external processing of this image.',
             schema: { ...string, enum: ['1'] } }],

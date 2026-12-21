@@ -315,13 +315,15 @@ export class PatientData {
     });
   }
 
-  async upload(userId: string, kind: DocumentKind, bytes: unknown, contentType: string, selection: OcrSelection) {
+  async upload(userId: string, kind: DocumentKind, bytes: unknown, contentType: string, selection: OcrSelection, dependentId?: string | null) {
+    const targetDependentId = dependentId?.toLowerCase() ?? null;
     const { bytes: normalized, mimeType, ext } = await safeDocument(bytes, contentType);
     const digest = sha256(normalized);
     const precheck = await this.scoped(userId, async (tx, patientId) => {
+      if (targetDependentId && !await tx.familyDependent.findFirst({ where: { id: targetDependentId, patientId }, select: { id: true } })) throw new NotFoundException();
       const existing = await tx.document.findUnique({
         where: { patientId_kind_sha256: { patientId, kind, sha256: digest } },
-        select: docSelect,
+        select: { ...docSelect, dependentId: true },
       });
       if (!existing) {
         const quota = await this.quotaFor(tx, userId, patientId);
@@ -329,6 +331,7 @@ export class PatientData {
           throw new HttpException('Daily document upload limit reached', HttpStatus.TOO_MANY_REQUESTS);
         }
       }
+      if (existing && (existing.dependentId ?? null) !== targetDependentId) throw new ConflictException('This image is already registered for a different patient profile');
       return { objectKey: `${patientId}/${kind}/${digest}.${ext}`, existing };
     });
     if (precheck.existing) {
@@ -355,14 +358,19 @@ export class PatientData {
       if (selection.explicit && (precheck.existing.requestedProvider ?? 'manual') !== selection.provider) {
         throw new ConflictException('This image is already registered with a different processing provider');
       }
-      return precheck.existing;
+      const { dependentId: _dependentId, ...document } = precheck.existing;
+      return document;
     }
     await this.storage.save(precheck.objectKey, normalized);
     return this.scoped(userId, async (tx, patientId) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${patientId}))`;
+      if (targetDependentId) {
+        const owned = await tx.$queryRaw<{id:string}[]>`SELECT id FROM "FamilyDependent" WHERE id=${targetDependentId}::uuid AND "patientId"=${patientId}::uuid FOR KEY SHARE`;
+        if (!owned.length) throw new NotFoundException();
+      }
       const existing = await tx.document.findUnique({
         where: { patientId_kind_sha256: { patientId, kind, sha256: digest } },
-        select: docSelect,
+        select: { ...docSelect, dependentId: true },
       });
       if (!existing) {
         const quota = await this.quotaFor(tx, userId, patientId);
@@ -371,15 +379,17 @@ export class PatientData {
         }
       }
       const inserted = await tx.$executeRaw`INSERT INTO "Document"
-        (id, "patientId", kind, "mimeType", "objectKey", sha256, "requestedProvider", "externalConsentAt")
-        VALUES (${randomUUID()}::uuid, ${patientId}::uuid, ${kind}::"DocumentKind", ${mimeType}, ${precheck.objectKey}, ${digest},
+        (id, "patientId", "dependentId", kind, "mimeType", "objectKey", sha256, "requestedProvider", "externalConsentAt")
+        VALUES (${randomUUID()}::uuid, ${patientId}::uuid, ${targetDependentId}::uuid, ${kind}::"DocumentKind", ${mimeType}, ${precheck.objectKey}, ${digest},
           ${selection.provider}::"OcrProvider", ${selection.externalConsentAt}) ON CONFLICT DO NOTHING`;
-      const doc = await tx.document.findUniqueOrThrow({ where: { patientId_kind_sha256: { patientId, kind, sha256: digest } }, select: docSelect });
+      const doc = await tx.document.findUniqueOrThrow({ where: { patientId_kind_sha256: { patientId, kind, sha256: digest } }, select: { ...docSelect, dependentId: true } });
+      if (doc.dependentId !== targetDependentId) throw new ConflictException('This image is already registered for a different patient profile');
       if (!inserted && selection.explicit && (doc.requestedProvider ?? 'manual') !== selection.provider) {
         throw new ConflictException('This image is already registered with a different processing provider');
       }
       if (inserted) await patientAudit(tx, userId, doc.id, 'medical.document.created');
-      return doc;
+      const { dependentId: _dependentId, ...document } = doc;
+      return document;
     });
   }
 
@@ -724,8 +734,9 @@ export class PatientData {
     return this.scoped(userId, async (tx, patientId) => {
       const existing = await tx.document.findUnique({
         where: { patientId_kind_sha256: { patientId, kind: share.kind, sha256: share.sha256 } },
-        select: docSelect,
+        select: { ...docSelect, dependentId: true },
       });
+      if (existing?.dependentId) throw new ConflictException('This image is already registered for a different patient profile');
       const doc = existing ?? await tx.document.create({
         data: {
           patientId,
@@ -738,11 +749,12 @@ export class PatientData {
           provider: senderLabel,
           draft: share.draft ?? { rows: [], notes: ['SHARED_DOCUMENT', ...(share.note ? [share.note] : [])] },
         },
-        select: docSelect,
+        select: { ...docSelect, dependentId: true },
       });
       await tx.documentShare.update({ where: { id: share.id }, data: { acceptedAt: new Date() } });
       await patientAudit(tx, userId, doc.id, 'medical.document.shared_accepted');
-      return doc;
+      const { dependentId: _dependentId, ...document } = doc;
+      return document;
     });
   }
 

@@ -5,7 +5,12 @@ test('MT32: available slots are authenticated, grouped, bounded, and cannot over
  await f.api('POST','/operations/directory/slots',f.alice,403,body);
  const id=await f.slot();
  const rows=(await f.api('GET',url,f.alice,200)).days.flatMap(d=>d.slots);
- assert.deepEqual(rows,[{slotId:id,startsAt:body.startsAt,endsAt:body.endsAt}]);
+ assert.deepEqual(rows,[{slotId:id,providerId:f.provider.id,startsAt:body.startsAt,endsAt:body.endsAt}]);
+ const other=await f.secondFacility(),otherBody={...f.slotBody(90),providerId:other.id};
+ const otherId=(await f.api('POST','/operations/directory/slots',f.operator,201,otherBody)).id;
+ const all=(await f.api('GET',url,f.alice,200)).days.flatMap(d=>d.slots);
+ assert.deepEqual(all.map(({slotId,providerId})=>({slotId,providerId})),[{slotId:id,providerId:f.provider.id},{slotId:otherId,providerId:other.id}]);
+ await f.api('POST','/operations/directory/slots',f.operator,409,{...f.slotBody(5,30),providerId:other.id});
  await f.api('POST','/operations/directory/slots',f.operator,409,f.slotBody(5,30));
  await f.api('GET','/me/doctors/'+f.doctor.id+'/availability?from=2026-02-30&to=2026-03-01',f.alice,400);
 });

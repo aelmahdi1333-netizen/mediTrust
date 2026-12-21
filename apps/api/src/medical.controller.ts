@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, Get, Header, Headers, Param, ParseUUIDPipe, Post,
+  BadRequestException, Body, Controller, Get, Header, Headers, NotFoundException, Param, ParseUUIDPipe, Post,
   Query, StreamableFile, UseGuards,
 } from '@nestjs/common';
 import { Transform, Type } from 'class-transformer';
@@ -75,6 +75,7 @@ class ApprovalDto extends VersionDto {
 }
 
 class DocumentUploadQuery {
+  @IsOptional() @IsUUID() dependentId?: string;
   @IsIn(['PRESCRIPTION', 'LAB_REPORT']) kind!: DocumentKind;
   @IsOptional() @IsString() provider?: string;
   @IsOptional() @Equals('1') consent?: '1';
@@ -315,13 +316,14 @@ export class MedicalController {
     if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
     const plan = await resolveEffectivePlan(this.db, user.id);
     const { start, end } = currentMonthWindow();
-    const docsUsed = await this.patients.scoped(user.id, (tx, patientId) =>
-      tx.document.count({ where: { patientId, createdAt: { gte: start, lt: end } } }),
-    );
+    const docsUsed = await this.patients.scoped(user.id, async (tx, patientId) => {
+      if (query.dependentId && !await tx.familyDependent.findFirst({ where: { id: query.dependentId, patientId }, select: { id: true } })) throw new NotFoundException();
+      return tx.document.count({ where: { patientId, createdAt: { gte: start, lt: end } } });
+    });
     await enforceMonthlyQuota('document', docsUsed, plan);
     const models = await this.enabledServerModels();
     return this.patients.upload(user.id, query.kind, body, type.split(';', 1)[0],
-      selectOcrProvider(query.provider, query.consent, models.map((item) => item.provider!).filter(Boolean)));
+      selectOcrProvider(query.provider, query.consent, models.map((item) => item.provider!).filter(Boolean)), query.dependentId);
   }
 
   @Get('documents/:id/image')
