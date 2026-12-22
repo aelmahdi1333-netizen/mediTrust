@@ -57,6 +57,7 @@ class CareCopy {
     'RADIOLOGY': 'مركز أشعة',
   };
   static const providerOpen24 = 'يعمل 24 ساعة';
+  static const providerHoursByAppointment = 'مواعيد العمل حسب الحجز';
   static const providerEmergencyCall = 'اتصال بالطوارئ';
   static const providerSeeDoctors = 'عرض الأطباء';
   static const providerPhoneLabel = 'الهاتف';
@@ -109,6 +110,8 @@ class CareCopy {
   static const doctorFacilityLabel = 'المنشأة الطبية';
   static const doctorNoSlotsAtFacility =
       'لا توجد مواعيد متاحة لهذا الطبيب في هذه المنشأة حاليًا.';
+  static const doctorNoSpecialtyCannotBook =
+      'لا يمكن حجز موعد مع هذا الطبيب حاليًا لعدم تسجيل تخصص طبي له.';
   static const bookingPickDay = 'اختر اليوم';
   static const bookingPickSlot = 'اختر الوقت المتاح';
   static const bookingNoSlotsTitle = 'لا توجد أوقات متاحة في هذه الفترة';

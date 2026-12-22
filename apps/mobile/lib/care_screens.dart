@@ -1269,31 +1269,41 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                       ),
                     ],
                     const SizedBox(height: MtTokens.space4),
+                    if (((widget.specialtyId ?? doc['specialtyId'])?.toString() ?? '').isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: MtTokens.space2),
+                        child: Text(
+                          CareCopy.doctorNoSpecialtyCannotBook,
+                          style: MtTokens.eyebrow.copyWith(color: MtTokens.warning),
+                        ),
+                      ),
                     MtButton(
                       label: CareCopy.doctorsBookButton,
                       variant: MtButtonVariant.raised,
-                      onPressed: () {
-                        final provId = (widget.providerId ?? doc['providerId'])?.toString() ?? '';
-                        final specId = (widget.specialtyId ?? doc['specialtyId'])?.toString() ?? '';
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => BookingFlowDoctorCardScreen(
-                              api: widget.api,
-                              facility: {
-                                'id': provId,
-                                'name': doc['providerName']?.toString() ?? '',
-                              },
-                              specialty: {
-                                'id': specId,
-                                'nameAr': doc['specialtyNameAr']?.toString() ?? '',
-                                'nameEn': doc['specialtyNameEn']?.toString() ?? '',
-                              },
-                              doctorSummary: doc,
-                              activated: widget.activated,
-                            ),
-                          ),
-                        );
-                      },
+                      onPressed: ((widget.specialtyId ?? doc['specialtyId'])?.toString() ?? '').isEmpty
+                          ? null
+                          : () {
+                              final provId = (widget.providerId ?? doc['providerId'])?.toString() ?? '';
+                              final specId = (widget.specialtyId ?? doc['specialtyId']).toString();
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => BookingFlowDoctorCardScreen(
+                                    api: widget.api,
+                                    facility: {
+                                      'id': provId,
+                                      'name': doc['providerName']?.toString() ?? '',
+                                    },
+                                    specialty: {
+                                      'id': specId,
+                                      'nameAr': doc['specialtyNameAr']?.toString() ?? '',
+                                      'nameEn': doc['specialtyNameEn']?.toString() ?? '',
+                                    },
+                                    doctorSummary: doc,
+                                    activated: widget.activated,
+                                  ),
+                                ),
+                              );
+                            },
                     ),
                   ],
                 ),
@@ -2226,6 +2236,10 @@ class _BookingFlowDoctorCardScreenState
     final qualifications = doc['qualifications'];
     final years = doc['yearsOfExperience'] as num?;
 
+    final effectiveSpecId =
+        (doc['specialtyId'] ?? widget.specialty['id'])?.toString() ?? '';
+    final hasSpecialty = effectiveSpecId.isNotEmpty;
+
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -2241,7 +2255,15 @@ class _BookingFlowDoctorCardScreenState
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!_loading && _error == null && !_hasSlots)
+                if (!_loading && _error == null && !hasSpecialty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MtTokens.space2),
+                    child: Text(
+                      CareCopy.doctorNoSpecialtyCannotBook,
+                      style: MtTokens.eyebrow.copyWith(color: MtTokens.warning),
+                    ),
+                  )
+                else if (!_loading && _error == null && !_hasSlots)
                   Padding(
                     padding: const EdgeInsets.only(bottom: MtTokens.space2),
                     child: Text(
@@ -2252,7 +2274,8 @@ class _BookingFlowDoctorCardScreenState
                 MtButton(
                   label: CareCopy.doctorsBookButton,
                   variant: MtButtonVariant.raised,
-                  onPressed: (!_loading && _error == null && _hasSlots)
+                  onPressed:
+                      (!_loading && _error == null && hasSpecialty && _hasSlots)
                       ? () => Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) => BookingScreen(

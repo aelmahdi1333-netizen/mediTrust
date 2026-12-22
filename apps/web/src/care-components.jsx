@@ -449,7 +449,7 @@ export function MtFacilityCard({ facility, onSelect }) {
   const photoSrc = facility.photoUrl || (facility.photoPath ? `/v1/me/providers/${encodeURIComponent(facility.id)}/photo` : null);
   const showPhoto = Boolean(photoSrc) && !imgFailed;
   const areaText = [facility.area, facility.city].filter(Boolean).join(' · ');
-  const hoursText = facility.open24Hours ? CARE_COPY.providerOpen24 : '';
+  const hoursText = facility.open24Hours ? CARE_COPY.providerOpen24 : CARE_COPY.providerHoursByAppointment;
 
   return (
     <div

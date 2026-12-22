@@ -972,8 +972,7 @@ class MtFacilityCard extends StatelessWidget {
         .join(' · ');
     final hours = facility['open24Hours'] == true
         ? CareCopy.providerOpen24
-        : (facility['hours'] ?? facility['address'] ?? facility['addressLine'] ?? '')
-            .toString();
+        : CareCopy.providerHoursByAppointment;
     final emergencyPhone = facility['emergencyPhone']?.toString() ?? '';
 
     final placeholder = AspectRatio(

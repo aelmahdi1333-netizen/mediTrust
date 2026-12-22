@@ -568,7 +568,10 @@ export function DoctorProfilePage({ api, doctorUserId, providerId, specialtyId, 
           </div>
         </div>
 
-        <MtButton variant="raised" onClick={() => onBook(doctor)}>
+        {!doctor.specialtyId && (
+          <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSpecialtyCannotBook}</div>
+        )}
+        <MtButton variant="raised" disabled={!doctor.specialtyId} onClick={() => onBook(doctor)}>
           {CARE_COPY.doctorsBookButton}
         </MtButton>
 
@@ -796,7 +799,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
 // Step 3: Doctor at facility & specialty (GET /v1/me/providers/:providerId/specialties/:specialtyId/doctors)
 // Step 4: Doctor card (GET /v1/me/doctors/:doctorUserId + availability check scoped to providerId; pinned Book button, NO slot list on card)
 // Step 5: Slot picker & booking confirmation (POST /v1/me/appointments with providerId, doctorUserId, specialtyId, slotStart)
-export function BookingFlowPage({ api, dependents = [], activated = true, initialDoctor = null, onViewAppointments }) {
+export function BookingFlowPage({ api, dependents = [], activated = true, initialDoctor = null, onSeedConsumed, onViewAppointments }) {
   const care = useMemo(() => createCareApi(api), [api]);
   const [step, setStep] = useState('facility');
   const [facility, setFacility] = useState(null);
@@ -830,14 +833,22 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
       .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
   };
 
+  const seedHandledRef = useRef(false);
+
   useEffect(() => {
-    if (initialDoctor?.doctorUserId && initialDoctor?.providerId && initialDoctor?.specialtyId) {
+    if (seedHandledRef.current) return;
+    if (initialDoctor?.doctorUserId && initialDoctor?.providerId) {
+      seedHandledRef.current = true;
+      onSeedConsumed?.();
       const seededFac = { id: initialDoctor.providerId, name: initialDoctor.providerName || '' };
-      const seededSpec = {
-        id: initialDoctor.specialtyId,
-        nameAr: initialDoctor.specialtyNameAr || '',
-        nameEn: initialDoctor.specialtyNameEn || '',
-      };
+      const hasSpec = Boolean(initialDoctor.specialtyId);
+      const seededSpec = hasSpec
+        ? {
+            id: initialDoctor.specialtyId,
+            nameAr: initialDoctor.specialtyNameAr || '',
+            nameEn: initialDoctor.specialtyNameEn || '',
+          }
+        : null;
       setFacility(seededFac);
       setSpecialty(seededSpec);
       setDoctorSummary(initialDoctor);
@@ -846,24 +857,34 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
       const { from, to } = defaultRange();
       setLoading(true);
       setError(null);
+      // Load parent lists in parallel so back/breadcrumb navigation never dead-ends on false empty states.
       Promise.all([
-        care.doctorDetail(initialDoctor.doctorUserId, seededFac.id, seededSpec.id),
-        care.doctorAvailability(initialDoctor.doctorUserId, from, to, seededFac.id, seededSpec.id),
+        care.doctorDetail(initialDoctor.doctorUserId, seededFac.id, seededSpec?.id),
+        care.doctorAvailability(initialDoctor.doctorUserId, from, to, seededFac.id, seededSpec?.id),
+        fetchAllPages((p) => care.providers(p)).catch(() => []),
+        care.providerSpecialties(seededFac.id).then((res) => (Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []))).catch(() => []),
+        hasSpec
+          ? fetchAllPages((p) => care.providerSpecialtyDoctors(seededFac.id, seededSpec.id, p)).catch(() => [])
+          : Promise.resolve([]),
       ])
-        .then(([detailRes, availRes]) => {
+        .then(([detailRes, availRes, facList, specList, docList]) => {
           if (seq !== reqSeqRef.current) return;
           setDoctorDetail(detailRes?.doctor || detailRes || initialDoctor);
           const list = availRes?.days || [];
           setDays(list);
           if (list.length) setSelectedDate(list[0].date);
           setHasSlots(list.some((d) => Array.isArray(d.slots) && d.slots.length > 0));
+          setFacilities(facList);
+          setSpecialties(specList);
+          setDoctors(docList);
         })
         .catch((err) => { if (seq === reqSeqRef.current) setError(careErrorMessage(err)); })
         .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
       return;
     }
+    seedHandledRef.current = true;
     loadFacilities();
-  }, [api, initialDoctor]);
+  }, [api]);
 
   const pickFacility = (p) => {
     const seq = ++reqSeqRef.current;
@@ -976,13 +997,28 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
 
   const breadcrumb = (
     <nav className="mt-breadcrumb" aria-label="مسار الحجز">
-      <button type="button" onClick={() => { setStep('facility'); setSpecialty(null); setDoctorSummary(null); }}>
+      <button
+        type="button"
+        onClick={() => {
+          setSpecialty(null);
+          setDoctorSummary(null);
+          setStep('facility');
+          if (!facilities.length) loadFacilities();
+        }}
+      >
         {facility ? facility.name : CARE_COPY.hierarchyStepFacility}
       </button>
       {specialty && (
         <>
           <span aria-hidden="true">›</span>
-          <button type="button" onClick={() => { setStep('specialty'); setDoctorSummary(null); }}>
+          <button
+            type="button"
+            onClick={() => {
+              setDoctorSummary(null);
+              if (!specialties.length && facility) pickFacility(facility);
+              else setStep('specialty');
+            }}
+          >
             {specialty.nameAr || specialty.nameEn}
           </button>
         </>
@@ -990,7 +1026,14 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
       {doctorSummary && (step === 'card' || step === 'slots') && (
         <>
           <span aria-hidden="true">›</span>
-          <button type="button" onClick={() => setStep('doctor')}>
+          <button
+            type="button"
+            onClick={() => {
+              if (!doctors.length && specialty && facility) pickSpecialty(specialty);
+              else if (!specialty && facility) pickFacility(facility);
+              else setStep('doctor');
+            }}
+          >
             {doctorSummary.name}
           </button>
         </>
@@ -1093,11 +1136,18 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
         </>
       )}
 
-      {step === 'card' && facility && specialty && doctorSummary && (
+      {step === 'card' && facility && doctorSummary && (
         <>
-          <MtAppBar title={doctorSummary.name} onBack={() => setStep('doctor')} />
+          <MtAppBar
+            title={doctorSummary.name}
+            onBack={() => {
+              if (specialty) setStep('doctor');
+              else setStep('specialty');
+            }}
+          />
           {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={() => pickDoctor(doctorSummary)} /> : (() => {
             const doc = doctorDetail || doctorSummary;
+            const effectiveSpecId = doc.specialtyId || specialty?.id || null;
             const photoSrc = doc.photoUrl || (doc.photoPath ? `/v1/me/doctors/${encodeURIComponent(doc.doctorUserId)}/photo` : null);
             return (
               <>
@@ -1107,7 +1157,7 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
                     <div className="mt-doctor-header-body">
                       <div className="mt-screen-title"><h1>{doc.name}</h1></div>
                       <div className="mt-row-subtitle">
-                        {[doc.specialtyNameAr || specialty.nameAr, doc.specialtyNameEn || specialty.nameEn].filter(Boolean).join(' · ')}
+                        {[doc.specialtyNameAr || specialty?.nameAr, doc.specialtyNameEn || specialty?.nameEn].filter(Boolean).join(' · ')}
                       </div>
                       <div className="mt-eyebrow">{CARE_COPY.doctorFacilityLabel}: {facility.name}</div>
                     </div>
@@ -1140,12 +1190,14 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
                   )}
                 </MtCard>
                 <div className="mt-pinned-cta">
-                  {!hasSlots && (
+                  {!effectiveSpecId ? (
+                    <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSpecialtyCannotBook}</div>
+                  ) : !hasSlots ? (
                     <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSlotsAtFacility}</div>
-                  )}
+                  ) : null}
                   <MtButton
                     variant="raised"
-                    disabled={!hasSlots}
+                    disabled={!effectiveSpecId || !hasSlots}
                     onClick={() => setStep('slots')}
                   >
                     {CARE_COPY.doctorsBookButton}

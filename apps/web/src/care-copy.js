@@ -54,6 +54,7 @@ export const CARE_COPY = {
     RADIOLOGY: 'مركز أشعة',
   },
   providerOpen24: 'يعمل 24 ساعة',
+  providerHoursByAppointment: 'مواعيد العمل حسب الحجز',
   providerEmergencyCall: 'اتصال بالطوارئ',
   providerSeeDoctors: 'عرض الأطباء',
   providerPhoneLabel: 'الهاتف',
@@ -98,6 +99,8 @@ export const CARE_COPY = {
   doctorExperienceYears: (years) => `${years} سنة خبرة`,
   doctorFacilityLabel: 'المنشأة الطبية',
   doctorNoSlotsAtFacility: 'لا توجد مواعيد متاحة لهذا الطبيب في هذه المنشأة حاليًا.',
+  doctorNoSpecialtyCannotBook:
+    'لا يمكن حجز موعد مع هذا الطبيب حاليًا لعدم تسجيل تخصص طبي له.',
   bookingPickDay: 'اختر اليوم',
   bookingPickSlot: 'اختر الوقت المتاح',
   bookingNoSlotsTitle: 'لا توجد أوقات متاحة في هذه الفترة',

@@ -3096,6 +3096,7 @@ function Portal() {
     setReview(null);
     setEditingEntry(null);
     setNote("");
+    if (target !== "booking-flow") setCareBookingDoctor(null);
   };
   const startSearch = () => {
     navigate("timeline");
@@ -3624,6 +3625,7 @@ function Portal() {
               dependents={careDependents}
               activated={user.activatedAt !== null && !user.isGuest}
               initialDoctor={careBookingDoctor}
+              onSeedConsumed={() => setCareBookingDoctor(null)}
               onViewAppointments={() => navigate("appointments")}
             />
           )}
