@@ -1592,7 +1592,7 @@ function DependentQrPreview({ url, name }) {
   );
 }
 
-export function DependentsPage({ api, run, saving }) {
+export function DependentsPage({ api, run, saving, onChanged }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
@@ -1610,7 +1610,9 @@ export function DependentsPage({ api, run, saving }) {
   const load = async () => {
     setLoading(true);
     try {
-      setItems(await api("/me/dependents"));
+      const list = await api("/me/dependents");
+      setItems(list);
+      onChanged?.(list);
     } finally {
       setLoading(false);
     }

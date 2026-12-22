@@ -583,10 +583,12 @@ export function DoctorProfilePage({ api, doctorUserId, providerId, specialtyId, 
           </div>
         </div>
 
-        {!doctor.specialtyId && (
+        {!doctor.specialtyId ? (
           <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSpecialtyCannotBook}</div>
-        )}
-        <MtButton variant="raised" disabled={!doctor.specialtyId} onClick={() => onBook(doctor)}>
+        ) : doctor.canBook === false ? (
+          <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSlotsAtFacility}</div>
+        ) : null}
+        <MtButton variant="raised" disabled={!doctor.specialtyId || doctor.canBook === false} onClick={() => onBook(doctor)}>
           {CARE_COPY.doctorsBookButton}
         </MtButton>
 
@@ -823,23 +825,23 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
 // Step 3: Doctor at facility & specialty (GET /v1/me/providers/:providerId/specialties/:specialtyId/doctors)
 // Step 4: Doctor card (GET /v1/me/doctors/:doctorUserId + availability check scoped to providerId; pinned Book button, NO slot list on card)
 // Step 5: Slot picker & booking confirmation (POST /v1/me/appointments with providerId, doctorUserId, specialtyId, slotStart)
-export function BookingFlowPage({ api, dependents = [], activated = true, initialDoctor = null, onSeedConsumed, onManageDependents, onViewAppointments }) {
+export function BookingFlowPage({ api, dependents = [], activated = true, initialDoctor = null, initialDraft = null, onSeedConsumed, onDraftConsumed, onManageDependents, onViewAppointments }) {
   const care = useMemo(() => createCareApi(api), [api]);
-  const [step, setStep] = useState('facility');
-  const [facility, setFacility] = useState(null);
-  const [specialty, setSpecialty] = useState(null);
-  const [doctorSummary, setDoctorSummary] = useState(null);
-  const [doctorDetail, setDoctorDetail] = useState(null);
-  const [facilities, setFacilities] = useState([]);
-  const [specialties, setSpecialties] = useState([]);
-  const [doctors, setDoctors] = useState([]);
-  const [hasSlots, setHasSlots] = useState(false);
-  const [days, setDays] = useState([]);
-  const [selectedDate, setSelectedDate] = useState('');
-  const [selectedSlot, setSelectedSlot] = useState(null);
-  const [dependentId, setDependentId] = useState('self');
-  const [reason, setReason] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [step, setStep] = useState(initialDraft?.step || 'facility');
+  const [facility, setFacility] = useState(initialDraft?.facility || null);
+  const [specialty, setSpecialty] = useState(initialDraft?.specialty || null);
+  const [doctorSummary, setDoctorSummary] = useState(initialDraft?.doctorSummary || null);
+  const [doctorDetail, setDoctorDetail] = useState(initialDraft?.doctorDetail || null);
+  const [facilities, setFacilities] = useState(initialDraft?.facilities || []);
+  const [specialties, setSpecialties] = useState(initialDraft?.specialties || []);
+  const [doctors, setDoctors] = useState(initialDraft?.doctors || []);
+  const [hasSlots, setHasSlots] = useState(initialDraft?.hasSlots || false);
+  const [days, setDays] = useState(initialDraft?.days || []);
+  const [selectedDate, setSelectedDate] = useState(initialDraft?.selectedDate || '');
+  const [selectedSlot, setSelectedSlot] = useState(initialDraft?.selectedSlot || null);
+  const [dependentId, setDependentId] = useState(initialDraft?.dependentId || 'self');
+  const [reason, setReason] = useState(initialDraft?.reason || '');
+  const [loading, setLoading] = useState(!initialDraft);
   const [error, setError] = useState(null);
   const [formError, setFormError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -861,6 +863,11 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
 
   useEffect(() => {
     if (seedHandledRef.current) return;
+    if (initialDraft) {
+      seedHandledRef.current = true;
+      onDraftConsumed?.();
+      return;
+    }
     if (initialDoctor?.doctorUserId && initialDoctor?.providerId) {
       seedHandledRef.current = true;
       onSeedConsumed?.();
@@ -1017,6 +1024,25 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const openManageDependents = () => {
+    onManageDependents?.({
+      step,
+      facility,
+      specialty,
+      doctorSummary,
+      doctorDetail,
+      facilities,
+      specialties,
+      doctors,
+      hasSlots,
+      days,
+      selectedDate,
+      selectedSlot,
+      dependentId,
+      reason,
+    });
   };
 
   const breadcrumb = (
@@ -1219,7 +1245,7 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
                     value={dependentId}
                     onChange={setDependentId}
                     label={CARE_COPY.bookingForWhom}
-                    onManage={onManageDependents}
+                    onManage={onManageDependents ? openManageDependents : undefined}
                   />
                 </div>
                 <div className="mt-pinned-cta">
@@ -1245,42 +1271,50 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
       {step === 'slots' && facility && specialty && doctorSummary && (
         <>
           <MtAppBar title={`${CARE_COPY.bookingTitle} · ${doctorSummary.name}`} onBack={() => setStep('card')} />
-          {!activated && <div className="mt-notice-warning" role="status">{CARE_COPY.pendingActivationNotice}</div>}
-          <form className="mt-card" onSubmit={submitBooking}>
-            <MtSlotPicker
-              days={days}
-              selectedDate={selectedDate}
-              onSelectDate={(d) => { setSelectedDate(d); setSelectedSlot(null); }}
-              selectedSlotId={selectedSlot?.slotId}
-              onSelectSlot={setSelectedSlot}
-            />
-            <MtDependentSwitcher
-              dependents={dependents}
-              value={dependentId}
-              onChange={setDependentId}
-              label={CARE_COPY.bookingForWhom}
-              onManage={onManageDependents}
-            />
-            <MtFormField
-              id="mt-flow-reason"
-              label={CARE_COPY.bookingReasonLabel}
-              hint={CARE_COPY.bookingReasonHint}
-              error={formError}
-            >
-              <textarea
-                id="mt-flow-reason"
-                className="mt-field-input"
-                rows={3}
-                maxLength={280}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </MtFormField>
-            <div className="mt-notice-warning">{CARE_COPY.bookingCutoffNotice}</div>
-            <MtButton type="submit" variant="raised" disabled={submitting || !activated || !selectedSlot}>
-              {submitting ? CARE_COPY.loading : CARE_COPY.bookingConfirmButton}
-            </MtButton>
-          </form>
+          {loading ? (
+            <MtLoadingState />
+          ) : error ? (
+            <MtErrorState message={error} onRetry={() => pickDoctor(doctorSummary)} />
+          ) : (
+            <>
+              {!activated && <div className="mt-notice-warning" role="status">{CARE_COPY.pendingActivationNotice}</div>}
+              <form className="mt-card" onSubmit={submitBooking}>
+                <MtSlotPicker
+                  days={days}
+                  selectedDate={selectedDate}
+                  onSelectDate={(d) => { setSelectedDate(d); setSelectedSlot(null); }}
+                  selectedSlotId={selectedSlot?.slotId}
+                  onSelectSlot={setSelectedSlot}
+                />
+                <MtDependentSwitcher
+                  dependents={dependents}
+                  value={dependentId}
+                  onChange={setDependentId}
+                  label={CARE_COPY.bookingForWhom}
+                  onManage={onManageDependents ? openManageDependents : undefined}
+                />
+                <MtFormField
+                  id="mt-flow-reason"
+                  label={CARE_COPY.bookingReasonLabel}
+                  hint={CARE_COPY.bookingReasonHint}
+                  error={formError}
+                >
+                  <textarea
+                    id="mt-flow-reason"
+                    className="mt-field-input"
+                    rows={3}
+                    maxLength={280}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                  />
+                </MtFormField>
+                <div className="mt-notice-warning">{CARE_COPY.bookingCutoffNotice}</div>
+                <MtButton type="submit" variant="raised" disabled={submitting || !activated || !selectedSlot}>
+                  {submitting ? CARE_COPY.loading : CARE_COPY.bookingConfirmButton}
+                </MtButton>
+              </form>
+            </>
+          )}
         </>
       )}
     </div>

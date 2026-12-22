@@ -3056,6 +3056,7 @@ function Portal() {
   const [careSpecialtyId, setCareSpecialtyId] = useState(null);
   const [careDoctorId, setCareDoctorId] = useState(null);
   const [careBookingDoctor, setCareBookingDoctor] = useState(null);
+  const [careBookingDraft, setCareBookingDraft] = useState(null);
   const [careDependentId, setCareDependentId] = useState("");
   const [careDependents, setCareDependents] = useState([]);
   const [careDocProviderId, setCareDocProviderId] = useState("");
@@ -3091,12 +3092,15 @@ function Portal() {
   const [error, setError] = useState(null);
   const filterPath = (filter, cursor) =>
     `/me/medical-entries?${new URLSearchParams({ ...filter, ...(cursor ? { after: cursor } : {}) })}`;
-  const navigate = (target) => {
+  const navigate = (target, options = {}) => {
     setPage(target);
     setReview(null);
     setEditingEntry(null);
     setNote("");
-    if (target !== "booking-flow") setCareBookingDoctor(null);
+    if (target !== "booking-flow") {
+      setCareBookingDoctor(null);
+      if (!options.preserveBookingDraft) setCareBookingDraft(null);
+    }
     if (typeof window !== "undefined") window.scrollTo?.({ top: 0, behavior: "auto" });
   };
   const startSearch = () => {
@@ -3216,12 +3220,16 @@ function Portal() {
   useEffect(() => {
     loadAccount();
   }, []);
-  useEffect(() => {
-    if (!user || mode !== "individual") return;
+  const refreshCareDependents = () => {
     const care = createCareApi(api);
-    care.dependents()
+    return care.dependents()
       .then((res) => setCareDependents(Array.isArray(res) ? res : (res?.items || [])))
       .catch(() => {});
+  };
+  useEffect(() => {
+    if (!user || mode !== "individual") return;
+    refreshCareDependents();
+    const care = createCareApi(api);
     care.providers({ limit: 50 })
       .then((res) => setCareProvidersList(Array.isArray(res?.items) ? res.items : []))
       .catch(() => {});
@@ -3626,8 +3634,13 @@ function Portal() {
               dependents={careDependents}
               activated={user.activatedAt !== null && !user.isGuest}
               initialDoctor={careBookingDoctor}
+              initialDraft={careBookingDraft}
               onSeedConsumed={() => setCareBookingDoctor(null)}
-              onManageDependents={() => navigate("dependents")}
+              onDraftConsumed={() => setCareBookingDraft(null)}
+              onManageDependents={(draft) => {
+                setCareBookingDraft(draft);
+                navigate("dependents", { preserveBookingDraft: true });
+              }}
               onViewAppointments={() => navigate("appointments")}
             />
           )}
@@ -4101,7 +4114,25 @@ function Portal() {
             />
           )}
           {page === "dependents" && (
-            <DependentsPage api={api} run={run} saving={saving} />
+            <>
+              {careBookingDraft && (
+                <div style={{ marginBottom: "0.75rem" }}>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => navigate("booking-flow")}
+                  >
+                    العودة إلى إكمال الحجز
+                  </button>
+                </div>
+              )}
+              <DependentsPage
+                api={api}
+                run={run}
+                saving={saving}
+                onChanged={refreshCareDependents}
+              />
+            </>
           )}
           {page === "emergency" && (
             <>
