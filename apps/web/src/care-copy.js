@@ -54,7 +54,7 @@ export const CARE_COPY = {
     RADIOLOGY: 'مركز أشعة',
   },
   providerOpen24: 'يعمل 24 ساعة',
-  providerHoursByAppointment: 'مواعيد العمل حسب الحجز',
+  providerHoursByAppointment: 'غير مفتوح 24 ساعة',
   providerEmergencyCall: 'اتصال بالطوارئ',
   providerSeeDoctors: 'عرض الأطباء',
   providerPhoneLabel: 'الهاتف',

@@ -57,7 +57,7 @@ class CareCopy {
     'RADIOLOGY': 'مركز أشعة',
   };
   static const providerOpen24 = 'يعمل 24 ساعة';
-  static const providerHoursByAppointment = 'مواعيد العمل حسب الحجز';
+  static const providerHoursByAppointment = 'غير مفتوح 24 ساعة';
   static const providerEmergencyCall = 'اتصال بالطوارئ';
   static const providerSeeDoctors = 'عرض الأطباء';
   static const providerPhoneLabel = 'الهاتف';

@@ -861,10 +861,10 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
       Promise.all([
         care.doctorDetail(initialDoctor.doctorUserId, seededFac.id, seededSpec?.id),
         care.doctorAvailability(initialDoctor.doctorUserId, from, to, seededFac.id, seededSpec?.id),
-        fetchAllPages((p) => care.providers(p)).catch(() => []),
-        care.providerSpecialties(seededFac.id).then((res) => (Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []))).catch(() => []),
+        fetchAllPages((p) => care.providers(p)),
+        care.providerSpecialties(seededFac.id).then((res) => (Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []))),
         hasSpec
-          ? fetchAllPages((p) => care.providerSpecialtyDoctors(seededFac.id, seededSpec.id, p)).catch(() => [])
+          ? fetchAllPages((p) => care.providerSpecialtyDoctors(seededFac.id, seededSpec.id, p))
           : Promise.resolve([]),
       ])
         .then(([detailRes, availRes, facList, specList, docList]) => {
