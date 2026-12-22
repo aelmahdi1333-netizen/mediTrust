@@ -30,6 +30,7 @@ export async function bookingFixture(t){
   await owner.aiQuestion.deleteMany({where:{patientId:{in:patientIds}}});
   await owner.clinicAccessPass.deleteMany({where:{patientId:{in:patientIds}}});
   await owner.prescriptionReviewRequest.deleteMany({where:{patientId:{in:patientIds}}});
+  await owner.doctorSubmission.deleteMany({where:{OR:[{patientUserId:{in:users}},{doctorUserId:{in:users}}]}});
   await owner.medicalEntry.deleteMany({where:{patientId:{in:patientIds}}});
   await owner.document.deleteMany({where:{patientId:{in:patientIds}}});
   await owner.familyDependent.deleteMany({where:{patientId:{in:patientIds}}});

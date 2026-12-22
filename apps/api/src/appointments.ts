@@ -55,19 +55,21 @@ async function lockSlot(tx:Tx,id:string,doctorUserId:string,providerId:string,sp
  WHERE s.id=${id}::uuid AND d."userId"=${doctorUserId}::uuid
  AND d.active AND u."disabledAt" IS NULL AND p.active AND c.status='ACTIVE' AND (d."specialtyId" IS NULL OR sp.active)
  AND EXISTS(SELECT 1 FROM "Membership" m WHERE m."userId"=d."userId" AND m."companyId"=p."companyId" AND m.role='DOCTOR' AND m."endedAt" IS NULL)
-
- FOR UPDATE OF s`;
+`;
  if(!slot)unavailable();
  if(slot.providerId!==providerId.toLowerCase())throw new ConflictException('SLOT_FACILITY_MISMATCH');
  if(slot.specialtyId!==specialtyId.toLowerCase())throw new ConflictException('SLOT_SPECIALTY_MISMATCH');
+ const [locked]=await tx.$queryRaw<{status:string|null}[]>`SELECT public.medical_lock_booking_slot(${id}::uuid) AS status`;
+ if(locked?.status!=='OPEN')unavailable();
  const [relationship]=await tx.$queryRaw<{active:boolean}[]>`SELECT public.medical_lock_booking_relationship(${slot.doctorProfileId}::uuid,${slot.providerId}::uuid,${specialtyId}::uuid) AS active`;
  if(!relationship?.active)unavailable();
- if(slot.status!=='OPEN')unavailable();
  const now=bookableWindow();
  if(slot.startsAt<now.from||slot.startsAt>now.to||slot.startsAt<=new Date())unavailable();
+ return slot;
+}
+async function bookSlot(tx:Tx,id:string){
  const changed=await tx.availabilitySlot.updateMany({where:{id,status:'OPEN'},data:{status:'BOOKED'}});
  if(changed.count!==1)unavailable();
- return slot;
 }
 async function releaseSlot(tx:Tx,slotId:string|null){
  if(!slotId)return;
@@ -111,6 +113,7 @@ export class AppointmentService {
    const slot=await lockSlot(tx,dto.slotId,dto.doctorUserId,dto.providerId,dto.specialtyId);
    const id=randomUUID();
    await tx.appointment.create({data:{id,patientId,dependentId,doctorProfileId:slot.doctorProfileId,providerId:slot.providerId,specialtyId:dto.specialtyId,slotId:slot.id,scheduledFor:slot.startsAt,durationMinutes:(slot.endsAt.getTime()-slot.startsAt.getTime())/60000,reason,createdByUserId:userId},select:{id:true}});
+   await bookSlot(tx,slot.id);
    await tx.idempotencyKey.create({data:{userId,key,requestHash:hash,appointmentId:id},select:{id:true}});
    await tx.personalTask.create({data:{id,patientId,kind:'APPOINTMENT',title:'موعد طبي',dueAt:reminderTime(slot)},select:{id:true}});
    await alert(tx,userId,'created',id);
@@ -132,8 +135,8 @@ export class AppointmentService {
   return this.patients.scoped(userId,async(tx,patientId)=>{
    await lockBookingPatient(tx,patientId,userId);
    const a=await lockAppointment(tx,patientId,id);
-   await tx.appointment.update({where:{id},data:{status:'CANCELLED_BY_PATIENT',cancelledAt:new Date(),cancelReason:reason??null,version:{increment:1}},select:{id:true}});
    await releaseSlot(tx,a.slotId);
+   await tx.appointment.update({where:{id},data:{status:'CANCELLED_BY_PATIENT',cancelledAt:new Date(),cancelReason:reason??null,version:{increment:1}},select:{id:true}});
    await tx.personalTask.updateMany({where:{id,patientId},data:{completedAt:new Date()}});
    await alert(tx,userId,'cancelled',id);
    return {appointment:await appointment(tx,patientId,id)};
@@ -145,8 +148,9 @@ export class AppointmentService {
    const a=await lockAppointment(tx,patientId,id);
    if(!a.specialtyId)throw new ConflictException('SLOT_SPECIALTY_MISMATCH');
    const slot=await lockSlot(tx,slotId,a.doctorUserId,a.providerId,a.specialtyId);
-   await tx.appointment.update({where:{id},data:{slotId:slot.id,scheduledFor:slot.startsAt,durationMinutes:(slot.endsAt.getTime()-slot.startsAt.getTime())/60000,version:{increment:1}},select:{id:true}});
    await releaseSlot(tx,a.slotId);
+   await tx.appointment.update({where:{id},data:{slotId:slot.id,scheduledFor:slot.startsAt,durationMinutes:(slot.endsAt.getTime()-slot.startsAt.getTime())/60000,version:{increment:1}},select:{id:true}});
+   await bookSlot(tx,slot.id);
    await tx.personalTask.deleteMany({where:{id,patientId}});
    await tx.personalTask.create({data:{id,patientId,kind:'APPOINTMENT',title:'موعد طبي',dueAt:reminderTime(slot)},select:{id:true}});
    await alert(tx,userId,'rescheduled',id);

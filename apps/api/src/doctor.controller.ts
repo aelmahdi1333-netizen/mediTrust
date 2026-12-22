@@ -9,9 +9,9 @@ import {
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireActivated, type Identity } from './auth.js';
 import { Db } from './db.js';
-import type { DocumentKind, EntryKind } from './generated/prisma/client.js';
+import type { Prisma, DocumentKind, EntryKind } from './generated/prisma/client.js';
 import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from './ocr-policy.js';
-import { validatedDetails } from './patient-data.js';
+import { validatedDetails, lockBookingPatient } from './patient-data.js';
 import { PrivateImages, safeDocument, sha256 } from './storage.js';
 import { createUserNotification } from './v2-helpers.js';
 
@@ -73,6 +73,13 @@ export class DoctorController {
       : memberships[0];
     if (!selected) throw new ForbiddenException('Not authorized as a doctor for this hospital');
     return { doctor, memberships, hospital: selected.company };
+  }
+
+  private async requirePatientRelationship(tx:Prisma.TransactionClient, patientId:string, patientUserId:string, doctorUserId:string, companyId:string) {
+    await lockBookingPatient(tx,patientId);
+    await tx.$queryRaw`SELECT set_config('medical.patient_id', ${patientId}, true)`;
+    const [access]=await tx.$queryRaw<{allowed:boolean}[]>`SELECT public.medical_lock_doctor_patient_access(${doctorUserId}::uuid,${patientUserId}::uuid,${companyId}::uuid) AS allowed`;
+    if(!access?.allowed) throw new ForbiddenException('Patient is not associated with this hospital');
   }
 
   private async enabledServerProviders() {
@@ -161,21 +168,17 @@ export class DoctorController {
       select: { id: true, disabledAt: true, displayName: true, email: true, patientProfile: { select: { id: true } } },
     });
     if (!patient || patient.disabledAt) throw new NotFoundException('Patient account not found');
-    let patientId = patient.patientProfile?.id;
-    if (!patientId) {
-      await this.db.patientProfile.createMany({ data: [{ userId: patient.id }], skipDuplicates: true });
-      patientId = (await this.db.patientProfile.findUniqueOrThrow({ where: { userId: patient.id }, select: { id: true } })).id;
-    }
+    const patientId = patient.patientProfile?.id;
+    if (!patientId) throw new NotFoundException('Patient profile not found');
 
     const objectKey = `${patientId}/${query.kind}/${digest}.${ext}`;
-    await this.storage.save(objectKey, normalized);
 
     const doctorLabel = `د. ${doctor.displayName || doctor.email} (${hospital.name})`;
     const title = query.title || (query.kind === 'PRESCRIPTION' ? 'روشتة من الطبيب' : 'تقرير طبي من المستشفى');
     const noteText = query.note ? `${query.note} — ${doctorLabel}` : `أُضيف بواسطة ${doctorLabel}`;
 
     return this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('medical.patient_id', ${patientId}, true)`;
+      await this.requirePatientRelationship(tx,patientId,patient.id,doctor.id,hospital.id);
       const directoryProvider=await tx.provider.findFirst({where:{companyId:hospital.id,active:true},select:{id:true}});
       const existing = await tx.document.findUnique({
         where: { patientId_kind_sha256: { patientId, kind: query.kind, sha256: digest } },
@@ -186,6 +189,7 @@ export class DoctorController {
         throw new ConflictException('This exact image already exists in the patient record');
       }
 
+      await this.storage.save(objectKey, normalized);
       const isManual = selection.provider === 'manual';
       let docId: string;
       if (existing) {
@@ -193,6 +197,7 @@ export class DoctorController {
         await tx.document.update({
           where: { id: existing.id },
           data: {
+            providerId:directoryProvider?.id??null,
             status: isManual ? 'REVIEW' : 'QUEUED',
             mimeType,
             attempts: 0,
@@ -274,11 +279,8 @@ export class DoctorController {
       select: { id: true, disabledAt: true, displayName: true, email: true, patientProfile: { select: { id: true } } },
     });
     if (!patient || patient.disabledAt) throw new NotFoundException('Patient account not found');
-    let patientId = patient.patientProfile?.id;
-    if (!patientId) {
-      await this.db.patientProfile.createMany({ data: [{ userId: patient.id }], skipDuplicates: true });
-      patientId = (await this.db.patientProfile.findUniqueOrThrow({ where: { userId: patient.id }, select: { id: true } })).id;
-    }
+    const patientId = patient.patientProfile?.id;
+    if (!patientId) throw new NotFoundException('Patient profile not found');
 
     const details = validatedDetails(dto.details);
     const attribution = `أُضيف بواسطة د. ${doctor.displayName || doctor.email} (${hospital.name})`;
@@ -287,7 +289,7 @@ export class DoctorController {
     const occurredOn = dateOrNull(dto.occurredOn);
 
     return this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('medical.patient_id', ${patientId}, true)`;
+      await this.requirePatientRelationship(tx,patientId,patient.id,doctor.id,hospital.id);
       const entry = await tx.medicalEntry.create({
         data: {
           patientId,
