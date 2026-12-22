@@ -90,7 +90,7 @@ export class Emergency {
 
       if (ids.length > 0) {
         entries = await tx.medicalEntry.findMany({
-          where: { patientId, id: { in: ids }, archivedAt: null, kind: { in: ['ALLERGY', 'CONDITION', 'MEDICATION'] } },
+          where: { patientId, dependentId:null, id: { in: ids }, archivedAt: null, kind: { in: ['ALLERGY', 'CONDITION', 'MEDICATION'] } },
           select: { id: true, version: true, kind: true, title: true, details: true, createdAt: true, editedAt: true, documentId: true },
         });
         if (!entries.length || entries.length !== ids.length) throw new BadRequestException('Select eligible entries from your timeline');
@@ -110,9 +110,9 @@ export class Emergency {
       const companyName = activeMembership?.company.portalLabel || activeMembership?.company.name || null;
 
       const [allergyTotal, conditionTotal, medTotal] = await Promise.all([
-        tx.medicalEntry.count({ where: { patientId, archivedAt: null, kind: 'ALLERGY' } }),
-        tx.medicalEntry.count({ where: { patientId, archivedAt: null, kind: 'CONDITION' } }),
-        tx.medicalEntry.count({ where: { patientId, archivedAt: null, kind: 'MEDICATION' } }),
+        tx.medicalEntry.count({ where: { patientId, dependentId:null, archivedAt: null, kind: 'ALLERGY' } }),
+        tx.medicalEntry.count({ where: { patientId, dependentId:null, archivedAt: null, kind: 'CONDITION' } }),
+        tx.medicalEntry.count({ where: { patientId, dependentId:null, archivedAt: null, kind: 'MEDICATION' } }),
       ]);
       const totalsByKind: Record<string, number> = {
         ALLERGY: allergyTotal,

@@ -22,10 +22,15 @@ export async function bookingFixture(t){
  const users=[],patientIds=[];
  let company,provider,specialty,doctorProfile,app,secondCompany,secondProvider;
  t.after(async()=>{
+  try {
   if(app)await app.close();
   await owner.idempotencyKey.deleteMany({where:{userId:{in:users}}});
   await owner.appointment.deleteMany({where:{patientId:{in:patientIds}}});
   await owner.personalTask.deleteMany({where:{patientId:{in:patientIds}}});
+  await owner.aiQuestion.deleteMany({where:{patientId:{in:patientIds}}});
+  await owner.clinicAccessPass.deleteMany({where:{patientId:{in:patientIds}}});
+  await owner.prescriptionReviewRequest.deleteMany({where:{patientId:{in:patientIds}}});
+  await owner.medicalEntry.deleteMany({where:{patientId:{in:patientIds}}});
   await owner.document.deleteMany({where:{patientId:{in:patientIds}}});
   await owner.familyDependent.deleteMany({where:{patientId:{in:patientIds}}});
   await owner.notification.deleteMany({where:{userId:{in:users}}});
@@ -38,8 +43,10 @@ export async function bookingFixture(t){
   if(company){await owner.membership.deleteMany({where:{companyId:company.id}});await owner.company.deleteMany({where:{id:company.id}});}
   await owner.patientProfile.deleteMany({where:{id:{in:patientIds}}});
   await owner.supportRequest.deleteMany({where:{userId:{in:users}}});
-  await owner.user.deleteMany({where:{id:{in:users}}});await owner.$disconnect();await runtime.$disconnect();
+  await owner.user.deleteMany({where:{id:{in:users}}});} finally {
+  await Promise.all([owner.$disconnect(),runtime.$disconnect()]);
   await new Promise(r=>jwks.close(r));await rm(dir,{recursive:true,force:true});
+  }
  });
  async function actor(name,role='USER',activated=true){
   const u=await owner.user.create({data:{subject:tag+'-'+name,email:name+'-'+tag+'@example.test',displayName:'TEST-'+name,platformRole:role,activatedAt:activated?new Date():null}});

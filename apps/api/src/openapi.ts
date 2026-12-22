@@ -260,7 +260,7 @@ export const openApi = {
     '/me/ai-questions': {
       get: operation('List patient Q&A history, saved AI config, and daily question quota', object({ items: rows(object({ id: uuid, question: string, answer: string })), quota: object({}) })),
       post: operation('Ask AI a question about submitted medical reports (5 free daily questions on platform model, or personal encrypted key)', object({ item: object({ id: uuid, answer: string }), quota: object({}) }), {
-        created: true, body: object({ question: string, documentId: uuid, aiModelId: uuid, usePersonalKey: { type: 'boolean' } }),
+        created: true, body: object({ question: string, documentId: uuid, dependentId: uuid, aiModelId: uuid, usePersonalKey: { type: 'boolean' } }),
       }),
     },
     '/me/documents': {

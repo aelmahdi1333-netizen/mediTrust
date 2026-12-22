@@ -103,7 +103,7 @@ export class PatientData {
 
   entries(userId: string, after?: string, query?: string, kind?: EntryKind, archived = false, emergencyOnly = false) {
     return this.scoped(userId, async (tx, patientId) => {
-      const anchor = after && await tx.medicalEntry.findFirst({ where: { id: after, patientId }, select: { id: true, createdAt: true } });
+      const anchor = after && await tx.medicalEntry.findFirst({ where: { id: after, patientId, dependentId:null }, select: { id: true, createdAt: true } });
       if (after && !anchor) throw new NotFoundException();
       const needle = query?.trim() ?? '';
       let rows: Prisma.MedicalEntryGetPayload<{ select: typeof entrySelect }>[];
@@ -124,7 +124,7 @@ export class PatientData {
         rows = await tx.$queryRaw<Prisma.MedicalEntryGetPayload<{ select: typeof entrySelect }>[]>`
           SELECT "id", "kind", "title", "details", "occurredOn", "createdAt", "documentId", "editedAt", "archivedAt", "version"
           FROM "MedicalEntry"
-          WHERE "patientId" = ${patientId}::uuid
+          WHERE "patientId" = ${patientId}::uuid AND "dependentId" IS NULL
             AND ${archivedClause}
             ${kindClause}
             ${anchorClause}
@@ -135,7 +135,7 @@ export class PatientData {
       } else {
         rows = await tx.medicalEntry.findMany({
           where: {
-            patientId,
+            patientId, dependentId:null,
             kind: emergencyOnly ? { not: 'LAB_RESULT' } : kind,
             archivedAt: archived ? { not: null } : null,
             ...(anchor ? { OR: [
@@ -154,7 +154,7 @@ export class PatientData {
 
   exportTimeline(userId: string) {
     return this.scoped(userId, async (tx, patientId) => {
-      const entries = await tx.medicalEntry.findMany({ where: { patientId }, select: entrySelect,
+      const entries = await tx.medicalEntry.findMany({ where: { patientId, dependentId:null }, select: entrySelect,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 5001 });
       if (entries.length > 5000) throw new PayloadTooLargeException('Medical history exceeds the download limit');
       await patientAudit(tx, userId, patientId, 'medical.timeline.exported');
@@ -164,7 +164,7 @@ export class PatientData {
 
   overview(userId: string) {
     return this.scoped(userId, async (tx, patientId) => {
-      const entries = await tx.medicalEntry.groupBy({ by: ['kind'], where: { patientId, archivedAt: null }, _count: true });
+      const entries = await tx.medicalEntry.groupBy({ by: ['kind'], where: { patientId, dependentId:null, archivedAt: null }, _count: true });
       const documents = await tx.document.groupBy({ by: ['status'], where: { patientId }, _count: true });
       const openTasks = await tx.personalTask.count({ where: { patientId, completedAt: null } });
       return {
@@ -281,12 +281,12 @@ export class PatientData {
     change: (current: Prisma.MedicalEntryGetPayload<{ select: typeof entrySelect }>) => Prisma.MedicalEntryUpdateInput | null) {
     return this.scoped(userId, async (tx, patientId) => {
       await lockEmergencyProfile(tx, patientId);
-      const current = await tx.medicalEntry.findFirst({ where: { id, patientId }, select: entrySelect });
+      const current = await tx.medicalEntry.findFirst({ where: { id, patientId, dependentId:null }, select: entrySelect });
       if (!current) throw new NotFoundException();
       if (current.version !== version) throw new ConflictException('The entry changed. Reload and try again.');
       const data = change(current);
       if (!data) return current;
-      const updated = await tx.medicalEntry.update({ where: { id, patientId }, data: { ...data, version: { increment: 1 } }, select: entrySelect });
+      const updated = await tx.medicalEntry.update({ where: { id, patientId, dependentId:null }, data: { ...data, version: { increment: 1 } }, select: entrySelect });
       await patientAudit(tx, userId, id, action);
       if (!current.archivedAt) {
         // A published snapshot needs new consent when one of its entries changes. Old snapshots lack source IDs.
@@ -420,7 +420,7 @@ export class PatientData {
     detectedType?: 'PRESCRIPTION' | 'LAB_REPORT' | 'DISCHARGE_SUMMARY' | 'IMAGING_REPORT' | 'OTHER',
   ) {
     return this.scoped(userId, async (tx, patientId) => {
-      const doc = await tx.document.findFirst({ where: { id, patientId }, select: docSelect });
+      const doc = await tx.document.findFirst({ where: { id, patientId }, select: {...docSelect,dependentId:true} });
       if (!doc) throw new NotFoundException();
       if (rows && doc.status === 'NEEDS_TYPE_CONFIRMATION') {
         throw new ConflictException('Document type must be confirmed before approval');
@@ -449,7 +449,7 @@ export class PatientData {
         throw new ConflictException('Review no longer matches the current document');
       }
       if (rows) await tx.medicalEntry.createMany({ data: rows.map((row) => ({
-        patientId, reviewedBy: userId, documentId: id, kind, title: row.title, details: validatedDetails(row.details),
+        patientId, dependentId:doc.dependentId??null, reviewedBy: userId, documentId: id, kind, title: row.title, details: validatedDetails(row.details),
         occurredOn: dateOrNull(row.occurredOn),
       })) });
       await patientAudit(tx, userId, id, rows ? 'medical.document.approved' : 'medical.document.rejected');
@@ -932,7 +932,7 @@ export class PatientData {
     });
   }
 
-  async askAiAboutReports(userId: string, question: string, documentId?: string, aiModelId?: string, usePersonalKey?: boolean) {
+  async askAiAboutReports(userId: string, question: string, documentId?: string, aiModelId?: string, usePersonalKey?: boolean, dependentId?:string) {
     const prepared = await this.scoped(userId, async (tx, patientId) => {
       const [quota, configRow] = await Promise.all([
         this.questionQuotaFor(tx, userId, patientId),
@@ -953,9 +953,11 @@ export class PatientData {
         throw new HttpException('Daily AI question limit reached', HttpStatus.TOO_MANY_REQUESTS);
       }
 
+      if (dependentId && !await tx.familyDependent.findFirst({where:{id:dependentId,patientId},select:{id:true}})) throw new NotFoundException();
+      // A selected document explicitly selects its subject. Without it, default to the holder.
       const docs = await tx.document.findMany({
-        where: { patientId, ...(documentId ? { id: documentId } : {}) },
-        select: { id: true, kind: true, status: true, draft: true, createdAt: true },
+        where: { patientId, ...(documentId ? { id: documentId, ...(dependentId ? {dependentId} : {}) } : {dependentId:dependentId??null}) },
+        select: { id: true, kind: true, status: true, draft: true, createdAt: true, dependentId:true },
         orderBy: [{ createdAt: 'desc' }],
         take: 15,
       });
@@ -963,7 +965,7 @@ export class PatientData {
       if (!docs.length) throw new BadRequestException('Upload at least one report before asking questions');
 
       const entries = await tx.medicalEntry.findMany({
-        where: { patientId, archivedAt: null, ...(documentId ? { documentId } : {}) },
+        where: { patientId, dependentId:documentId?(docs[0].dependentId??null):(dependentId??null), archivedAt: null, ...(documentId ? { documentId } : {}) },
         select: { kind: true, title: true, details: true, occurredOn: true },
         orderBy: [{ createdAt: 'desc' }],
         take: 40,

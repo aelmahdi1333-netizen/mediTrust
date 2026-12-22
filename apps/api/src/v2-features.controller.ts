@@ -162,7 +162,7 @@ export class V2FeaturesController {
     const user = await this.accounts.current(identity);
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const entries = await tx.medicalEntry.findMany({
-        where: { patientId, kind: 'LAB_RESULT', archivedAt: null },
+        where: { patientId, dependentId:null, kind: 'LAB_RESULT', archivedAt: null },
         select: { id: true, title: true, details: true, occurredOn: true, createdAt: true },
         orderBy: [{ occurredOn: 'asc' }, { createdAt: 'asc' }],
         take: 250,
@@ -175,7 +175,7 @@ export class V2FeaturesController {
   private async runInteractionCheck(patientUserId: string, candidateDrug?: string, candidateDose?: string) {
     const clinical = await this.patients.scoped(patientUserId, async (tx, patientId) => {
       const entries = await tx.medicalEntry.findMany({
-        where: { patientId, archivedAt: null, kind: { in: ['ALLERGY', 'MEDICATION', 'CONDITION'] } },
+        where: { patientId, dependentId:null, archivedAt: null, kind: { in: ['ALLERGY', 'MEDICATION', 'CONDITION'] } },
         select: { kind: true, title: true, details: true },
         orderBy: { createdAt: 'desc' },
         take: 80,
@@ -402,7 +402,7 @@ export class V2FeaturesController {
         data: { usedAt: now, usedByDoctorId: doctor.id },
       });
       const entries = await tx.medicalEntry.findMany({
-        where: { patientId, archivedAt: null },
+        where: { patientId, dependentId:null, archivedAt: null },
         select: { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true },
         orderBy: [{ createdAt: 'desc' }],
         take: 60,
@@ -903,7 +903,7 @@ export class V2FeaturesController {
     await tx.$queryRaw`SELECT set_config('medical.patient_id', ${existing.patientId}, true)`;
     const doc = await tx.document.findFirst({
       where: { id: existing.documentId, patientId: existing.patientId },
-      select: { id: true, status: true, version: true, kind: true, draft: true },
+      select: { id: true, status: true, version: true, kind: true, draft: true, dependentId:true },
     });
     if (!doc) return null;
     if (targetStatus === 'REJECTED' && doc.status === 'APPROVED') return doc.status as 'APPROVED';
@@ -945,6 +945,7 @@ export class V2FeaturesController {
         await tx.medicalEntry.create({
           data: {
             patientId: existing.patientId,
+            dependentId:doc.dependentId??null,
             documentId: doc.id,
             kind,
             title,
@@ -1267,8 +1268,8 @@ export class V2FeaturesController {
     requireActivated(user);
     return this.patients.scoped(user.id, async (tx, patientId) => {
       await lockBookingPatient(tx,patientId,user.id);
-      const linked=await tx.familyDependent.findFirst({where:{id,patientId},select:{_count:{select:{documents:true,appointments:true}}}});
-      if(linked&&(linked._count.documents||linked._count.appointments))throw new ConflictException('Dependent has linked medical records or appointments');
+      const linked=await tx.familyDependent.findFirst({where:{id,patientId},select:{_count:{select:{documents:true,appointments:true,entries:true}}}});
+      if(linked&&(linked._count.documents||linked._count.appointments||linked._count.entries))throw new ConflictException('Dependent has linked medical records or appointments');
       const deleted = await tx.familyDependent.deleteMany({ where: { id, patientId } });
       if (!deleted.count) throw new NotFoundException();
       return { deleted: true };
@@ -1315,7 +1316,7 @@ export class V2FeaturesController {
     return this.patients.scoped(user.id, async (tx, patientId) => {
       const [entries, dependents, docCount] = await Promise.all([
         tx.medicalEntry.findMany({
-          where: { patientId, archivedAt: null },
+          where: { patientId, dependentId:null, archivedAt: null },
           select: { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true },
           orderBy: [{ occurredOn: 'desc' }, { createdAt: 'desc' }],
           take: 200,

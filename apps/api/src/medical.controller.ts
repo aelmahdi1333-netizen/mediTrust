@@ -108,6 +108,7 @@ class LookupDto {
 }
 
 class AiQuestionDto {
+  @IsOptional() @IsUUID() dependentId?: string;
   @Transform(trim) @IsString() @MinLength(2) @MaxLength(1000) question!: string;
   @IsOptional() @IsUUID('4') documentId?: string;
   @IsOptional() @IsUUID('4') aiModelId?: string;
@@ -308,6 +309,7 @@ export class MedicalController {
       dto.documentId,
       dto.aiModelId,
       dto.usePersonalKey,
+      dto.dependentId,
     );
   }
 
