@@ -10,7 +10,7 @@ test('MT-30: server-side ReminderDispatcher delivers via Web Push when subscribe
 
   const dueTasks = [
     {
-      id: 't1',
+      id: 't1', patientId: 'p1',
       kind: 'FOLLOW_UP',
       title: 'جرعة دواء الضغط',
       dueAt: new Date(Date.now() - 60_000),
@@ -25,7 +25,7 @@ test('MT-30: server-side ReminderDispatcher delivers via Web Push when subscribe
       },
     },
     {
-      id: 't2',
+      id: 't2', patientId: 'p2',
       kind: 'OTHER',
       title: 'متابعة تحليل',
       dueAt: new Date(Date.now() - 60_000),
@@ -42,8 +42,10 @@ test('MT-30: server-side ReminderDispatcher delivers via Web Push when subscribe
   ];
 
   const db = {
+    $queryRaw: async () => dueTasks,
+    $transaction: async fn => fn({...db,$queryRaw:async()=>[]}),
     personalTask: {
-      findMany: async () => dueTasks,
+      findUnique: async ({where}) => dueTasks.find(t=>t.id===where.id),
       updateMany: async ({ where }) => {
         if (claimed.has(where.id)) return { count: 0 };
         claimed.add(where.id);
@@ -63,7 +65,7 @@ test('MT-30: server-side ReminderDispatcher delivers via Web Push when subscribe
 
   const dispatcher = new ReminderDispatcher(db, mail);
   const res = await dispatcher.dispatchDueReminders(new Date(), async (sub, payload) => {
-    pushes.push({ endpoint: sub.endpoint, title: payload.title });
+    pushes.push({ endpoint: sub.endpoint, title: payload.title, body: payload.body });
     return true;
   });
 
@@ -72,6 +74,8 @@ test('MT-30: server-side ReminderDispatcher delivers via Web Push when subscribe
   assert.equal(res.emailSent, 2);
   assert.equal(notifications.length, 2);
   assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].title,'mediTrust');
+  assert.ok(!pushes[0].body.includes(dueTasks[0].title));
   assert.equal(emails.some((e) => e.to === 'u2@example.com'), true, 'must fall back to email when push is denied');
 });
 
@@ -79,8 +83,10 @@ test('MT-30: 410 Gone push error deletes dead PushSubscription and falls back to
   const deletedSubs = [];
   const emails = [];
   const db = {
+    $queryRaw: async () => [{id:'t-dead',patientId:'p-dead'}],
+    $transaction: async fn => fn({...db,$queryRaw:async()=>[]}),
     personalTask: {
-      findMany: async () => [{
+      findUnique: async () => ({
         id: 't-dead',
         kind: 'OTHER',
         title: 'تذكير فحص',
@@ -94,7 +100,7 @@ test('MT-30: 410 Gone push error deletes dead PushSubscription and falls back to
             pushSubscriptions: [{ id: 'sub-gone', endpoint: 'https://push.example.com/gone', p256dh: 'k', auth: 'a' }],
           },
         },
-      }],
+      }),
       updateMany: async () => ({ count: 1 }),
     },
     pushSubscription: {

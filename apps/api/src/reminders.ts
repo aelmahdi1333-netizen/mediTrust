@@ -41,56 +41,43 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
    * delivers via Web Push when subscribed (and VAPID configured), and falls back to / includes SMTP email.
    */
   async dispatchDueReminders(now = new Date(), deliverPush?: PushDeliveryFn) {
-    const dueTasks = await this.db.personalTask.findMany({
-      where: {
-        completedAt: null,
-        remindedAt: null,
-        dueAt: { lte: now },
-      },
-      include: {
-        patient: {
-          select: {
-            userId: true,
-            user: {
-              select: {
-                id: true,
-                email: true,
-                displayName: true,
-                pushSubscriptions: { select: { id: true, endpoint: true, p256dh: true, auth: true } },
-              },
-            },
-          },
-        },
-      },
-      orderBy: { dueAt: 'asc' },
-      take: 50,
-    });
+    // The definer function exposes only due task identifiers. All task reads and writes
+    // remain under the owning patient's normal RLS context.
+    const dueTasks = await this.db.$queryRaw<{id:string; patientId:string}[]>`
+      SELECT id, "patientId" FROM public.medical_due_reminder_tasks(${now}::timestamptz)
+    `;
 
     let dispatched = 0;
     let pushSent = 0;
     let emailSent = 0;
 
-    for (const task of dueTasks) {
-      const claimed = await this.db.personalTask.updateMany({
-        where: { id: task.id, remindedAt: null, completedAt: null, dueAt: { lte: now } },
-        data: { remindedAt: now },
+    for (const candidate of dueTasks) {
+      const result = await this.db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT set_config('medical.patient_id', ${candidate.patientId}, true)`;
+        const claimed = await tx.personalTask.updateMany({
+          where: { id: candidate.id, patientId: candidate.patientId, remindedAt: null, completedAt: null, dueAt: { lte: now } },
+          data: { remindedAt: now },
+        });
+        if (!claimed.count) return null;
+        const task = await tx.personalTask.findUnique({
+          where: { id: candidate.id },
+          include: { patient: { select: { user: { select: {
+            id: true, email: true, displayName: true, disabledAt: true,
+            pushSubscriptions: { select: { id: true, endpoint: true, p256dh: true, auth: true } },
+          } } } } },
+        });
+        if (!task || task.patient.user.disabledAt) return null;
+        const user = task.patient.user;
+        const kindLabel = task.kind === 'APPOINTMENT' ? 'تذكير بموعد طبي'
+          : task.kind === 'FOLLOW_UP' ? 'تذكير بمتابعة / دواء' : 'تذكير من ملفي';
+        const title = `${kindLabel}: ${task.title}`;
+        const body = `حان موعد التذكير المسجّل في ملفك الصحي: ${task.title}`;
+        await createUserNotification(tx, user.id, 'TASK_REMINDER', title, body, 'USER');
+        return {task,user,title,body};
       });
-      if (!claimed.count) continue;
+      if (!result) continue;
       dispatched += 1;
-
-      const user = task.patient?.user;
-      if (!user) continue;
-
-      const kindLabel =
-        task.kind === 'APPOINTMENT'
-          ? 'تذكير بموعد طبي'
-          : task.kind === 'FOLLOW_UP'
-            ? 'تذكير بمتابعة / دواء'
-            : 'تذكير من ملفي';
-      const title = `${kindLabel}: ${task.title}`;
-      const body = `حان موعد التذكير المسجّل في ملفك الصحي: ${task.title}`;
-
-      await createUserNotification(this.db, user.id, 'TASK_REMINDER', title, body, 'USER');
+      const {task,user,title,body} = result;
 
       let deliveredByPush = false;
       const subs = user.pushSubscriptions ?? [];
@@ -99,8 +86,8 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
           let delivered = false;
           try {
             delivered = deliverPush
-              ? await deliverPush(sub, { title, body, url: '/' })
-              : await this.sendWebPushSignal(sub, { title, body, url: '/' });
+              ? await deliverPush(sub, { title: 'mediTrust', body: 'لديك تذكير جديد. افتح التطبيق للاطلاع عليه.', url: '/' })
+              : await this.sendWebPushSignal(sub, { title: 'mediTrust', body: 'لديك تذكير جديد. افتح التطبيق للاطلاع عليه.', url: '/' });
           } catch (err: unknown) {
             const statusCode = typeof err === 'object' && err !== null && 'statusCode' in err
               ? Number((err as { statusCode?: unknown }).statusCode)
@@ -109,7 +96,7 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
               await this.db.pushSubscription.deleteMany({ where: { id: sub.id } }).catch(() => {});
             }
           }
-          console.info('Reminder push delivery attempt', { taskId: task.id, subscriptionId: sub.id, delivered });
+          console.info('Reminder push delivery attempt', { delivered });
           if (delivered) {
             deliveredByPush = true;
             pushSent += 1;

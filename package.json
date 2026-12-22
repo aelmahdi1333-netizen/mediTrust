@@ -14,7 +14,7 @@
     "db:migrate": "prisma migrate deploy",
     "start": "node dist/main.js",
     "worker": "node dist/worker.js",
-    "test": "npm run build && node --test apps/api/test/*.test.mjs"
+    "test": "npm run build && node --test --test-concurrency=1 --test-timeout=60000 apps/api/test/*.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1178.0",
