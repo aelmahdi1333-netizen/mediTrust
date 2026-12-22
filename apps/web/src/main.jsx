@@ -3097,6 +3097,7 @@ function Portal() {
     setEditingEntry(null);
     setNote("");
     if (target !== "booking-flow") setCareBookingDoctor(null);
+    if (typeof window !== "undefined") window.scrollTo?.({ top: 0, behavior: "auto" });
   };
   const startSearch = () => {
     navigate("timeline");
@@ -3626,6 +3627,7 @@ function Portal() {
               activated={user.activatedAt !== null && !user.isGuest}
               initialDoctor={careBookingDoctor}
               onSeedConsumed={() => setCareBookingDoctor(null)}
+              onManageDependents={() => navigate("dependents")}
               onViewAppointments={() => navigate("appointments")}
             />
           )}

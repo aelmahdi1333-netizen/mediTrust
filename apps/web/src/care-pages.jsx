@@ -300,6 +300,7 @@ export function ProvidersPage({ api, onOpenProvider }) {
 export function ProviderDetailPage({ api, providerId, onBack, onOpenDoctor, onSeeDoctors }) {
   const care = useMemo(() => createCareApi(api), [api]);
   const [data, setData] = useState(null);
+  const [selectedSpecId, setSelectedSpecId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -350,9 +351,18 @@ export function ProviderDetailPage({ api, providerId, onBack, onOpenDoctor, onSe
 
       <MtSectionHead label={CARE_COPY.providerSpecialtiesLabel} />
       {data.specialties?.length ? (
-        <div className="mt-chip-row">
+        <div className="mt-chip-row" role="group" aria-label={CARE_COPY.providerSpecialtiesLabel}>
+          <MtChip selected={selectedSpecId === ''} onClick={() => setSelectedSpecId('')}>
+            {CARE_COPY.dependentAll}
+          </MtChip>
           {data.specialties.map((s) => (
-            <MtStatusChip key={s.id} status="neutral" label={`${s.nameAr} (${careNumber.format(s.doctorCount || 0)})`} />
+            <MtChip
+              key={s.id}
+              selected={selectedSpecId === s.id}
+              onClick={() => setSelectedSpecId((cur) => (cur === s.id ? '' : s.id))}
+            >
+              {`${s.nameAr} (${careNumber.format(s.doctorCount || 0)})`}
+            </MtChip>
           ))}
         </div>
       ) : (
@@ -360,9 +370,13 @@ export function ProviderDetailPage({ api, providerId, onBack, onOpenDoctor, onSe
       )}
 
       <MtSectionHead label={CARE_COPY.providerDoctorsLabel} />
-      {data.doctors?.length ? (
+      {(() => {
+        const filteredDoctors = selectedSpecId
+          ? (data.doctors || []).filter((d) => d.specialtyId === selectedSpecId)
+          : (data.doctors || []);
+        return filteredDoctors.length ? (
         <div className="mt-list">
-          {data.doctors.map((d) => (
+          {filteredDoctors.map((d) => (
             <MtListRow
               key={d.doctorUserId}
               leading={<MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} />}
@@ -381,7 +395,8 @@ export function ProviderDetailPage({ api, providerId, onBack, onOpenDoctor, onSe
         </div>
       ) : (
         <MtEmptyState icon="hospital" title={CARE_COPY.doctorsEmptyTitle} body={CARE_COPY.doctorsEmptyBody} />
-      )}
+      );
+      })()}
     </div>
   );
 }
@@ -618,6 +633,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
   const [cancelling, setCancelling] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
   const [rescheduling, setRescheduling] = useState(null);
+  const [rescheduleLoading, setRescheduleLoading] = useState(false);
   const [availDays, setAvailDays] = useState([]);
   const [newDate, setNewDate] = useState('');
   const [newSlot, setNewSlot] = useState(null);
@@ -642,8 +658,11 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
   const startReschedule = (appt) => {
     setRescheduling(appt);
     setCancelling(null);
+    setAvailDays([]);
+    setNewDate('');
     setNewSlot(null);
     setActionError(null);
+    setRescheduleLoading(true);
     retryActionRef.current = null;
     const { from, to } = defaultRange();
     care.doctorAvailability(appt.doctorUserId, from, to, appt.providerId)
@@ -655,7 +674,8 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
       .catch((err) => {
         retryActionRef.current = () => startReschedule(appt);
         setActionError(careErrorMessage(err));
-      });
+      })
+      .finally(() => setRescheduleLoading(false));
   };
 
   const confirmCancel = async (e) => {
@@ -753,18 +773,22 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
       {rescheduling && (
         <MtCard>
           <MtSectionHead label={CARE_COPY.appointmentRescheduleTitle} />
-          <MtSlotPicker
-            days={availDays}
-            selectedDate={newDate}
-            onSelectDate={(d) => { setNewDate(d); setNewSlot(null); }}
-            selectedSlotId={newSlot?.slotId}
-            onSelectSlot={setNewSlot}
-          />
+          {rescheduleLoading ? (
+            <MtLoadingState />
+          ) : (
+            <MtSlotPicker
+              days={availDays}
+              selectedDate={newDate}
+              onSelectDate={(d) => { setNewDate(d); setNewSlot(null); }}
+              selectedSlotId={newSlot?.slotId}
+              onSelectSlot={setNewSlot}
+            />
+          )}
           <MtActionsRow>
-            <MtButton variant="primary" disabled={busy || !newSlot} onClick={confirmReschedule}>
+            <MtButton variant="primary" disabled={busy || rescheduleLoading || !newSlot} onClick={confirmReschedule}>
               {CARE_COPY.appointmentRescheduleConfirm}
             </MtButton>
-            <MtButton variant="ghost" onClick={() => setRescheduling(null)}>{CARE_COPY.cancel}</MtButton>
+            <MtButton variant="ghost" onClick={() => { setRescheduling(null); setAvailDays([]); setNewSlot(null); }}>{CARE_COPY.cancel}</MtButton>
           </MtActionsRow>
         </MtCard>
       )}
@@ -799,7 +823,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
 // Step 3: Doctor at facility & specialty (GET /v1/me/providers/:providerId/specialties/:specialtyId/doctors)
 // Step 4: Doctor card (GET /v1/me/doctors/:doctorUserId + availability check scoped to providerId; pinned Book button, NO slot list on card)
 // Step 5: Slot picker & booking confirmation (POST /v1/me/appointments with providerId, doctorUserId, specialtyId, slotStart)
-export function BookingFlowPage({ api, dependents = [], activated = true, initialDoctor = null, onSeedConsumed, onViewAppointments }) {
+export function BookingFlowPage({ api, dependents = [], activated = true, initialDoctor = null, onSeedConsumed, onManageDependents, onViewAppointments }) {
   const care = useMemo(() => createCareApi(api), [api]);
   const [step, setStep] = useState('facility');
   const [facility, setFacility] = useState(null);
@@ -852,7 +876,7 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
       setFacility(seededFac);
       setSpecialty(seededSpec);
       setDoctorSummary(initialDoctor);
-      setStep('card');
+      setStep(hasSpec ? 'slots' : 'card');
       const seq = ++reqSeqRef.current;
       const { from, to } = defaultRange();
       setLoading(true);
@@ -1189,6 +1213,15 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
                     </div>
                   )}
                 </MtCard>
+                <div className="mt-card" style={{ marginBlockStart: 'var(--mt-space-3)' }}>
+                  <MtDependentSwitcher
+                    dependents={dependents}
+                    value={dependentId}
+                    onChange={setDependentId}
+                    label={CARE_COPY.bookingForWhom}
+                    onManage={onManageDependents}
+                  />
+                </div>
                 <div className="mt-pinned-cta">
                   {!effectiveSpecId ? (
                     <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSpecialtyCannotBook}</div>
@@ -1221,14 +1254,13 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
               selectedSlotId={selectedSlot?.slotId}
               onSelectSlot={setSelectedSlot}
             />
-            {dependents.length > 0 && (
-              <MtDependentSwitcher
-                dependents={dependents}
-                value={dependentId}
-                onChange={setDependentId}
-                label={CARE_COPY.bookingForWhom}
-              />
-            )}
+            <MtDependentSwitcher
+              dependents={dependents}
+              value={dependentId}
+              onChange={setDependentId}
+              label={CARE_COPY.bookingForWhom}
+              onManage={onManageDependents}
+            />
             <MtFormField
               id="mt-flow-reason"
               label={CARE_COPY.bookingReasonLabel}

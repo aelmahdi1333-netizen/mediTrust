@@ -46,6 +46,13 @@ export async function seedDemoDirectory(db,now=new Date()){
   const requester=await ensure(tx,'User','requester',rowId=>tx.user.create({data:{id:rowId,subject:namespace+'requester',email:'directory-requester@demo.invalid',displayName:'حساب إعداد — تجريبي',activatedAt:now,disabledAt:now}}));
   const demoPatient=await ensure(tx,'User','patient',rowId=>tx.user.create({data:{id:rowId,subject:namespace+'patient',email:'directory-patient@demo.invalid',displayName:'مريض — تجريبي',activatedAt:now,disabledAt:now}}));
   const patientId=await ensure(tx,'PatientProfile','patient-profile',rowId=>tx.patientProfile.create({data:{id:rowId,userId:demoPatient}}));
+  const demoDepId=id('dependent:demo-child');
+  const existingDep=await tx.familyDependent.findUnique({where:{id:demoDepId},select:{id:true,patientId:true}});
+  if(!existingDep){
+   await tx.familyDependent.create({data:{id:demoDepId,patientId,fullName:'تابع تجريبي — طفل',relation:'CHILD'}});
+  }else if(existingDep.patientId!==patientId){
+   throw Error('Demo key collision: FamilyDependent');
+  }
   const ids=[];
   for(const [i,[code,nameAr,nameEn]] of specialties.entries()){
    ids.push(await ensure(tx,'Specialty','specialty:'+code,rowId=>tx.specialty.create({data:{id:rowId,code:'demo-v1-'+code,nameAr,nameEn,sortOrder:i,active:true}})));
@@ -123,6 +130,7 @@ export async function removeDemoDirectory(db){
     (SELECT count(*)::int FROM "PushSubscription" s JOIN "User" u ON u.id=s."userId" WHERE u.is_demo) AS "PushSubscription"`;
   if(Object.values(blocked).some(count=>count>0))throw new DemoRemovalBlocked(blocked);
   const removed={};
+  removed.FamilyDependent=await tx.$executeRaw`DELETE FROM "FamilyDependent" WHERE id=${id('dependent:demo-child')}::uuid AND "patientId"=${id('patient-profile')}::uuid`;
   for(const name of ['Appointment','AvailabilitySlot','DoctorProfile','ProviderSpecialty','Provider','Specialty','Membership','Company','PatientProfile','User']){
    removed[name]=await tx.$executeRaw(Prisma.sql`DELETE FROM ${table(name)} WHERE is_demo=true`);
   }
