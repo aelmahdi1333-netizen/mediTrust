@@ -22,7 +22,6 @@ import { MtDependentSwitcher, MtFormField } from "./care-components.jsx";
 import {
   AppointmentsPage,
   BookingFlowPage,
-  BookingPage,
   CareHomePage,
   DoctorProfilePage,
   DoctorsPage,
@@ -3097,6 +3096,7 @@ function Portal() {
     setReview(null);
     setEditingEntry(null);
     setNote("");
+    if (target !== "booking-flow") setCareBookingDoctor(null);
   };
   const startSearch = () => {
     navigate("timeline");
@@ -3581,6 +3581,7 @@ function Portal() {
           {page === "specialties" && (
             <SpecialtiesPage
               api={api}
+              onBrowseProviders={() => navigate("providers")}
               onOpenSpecialty={(id) => {
                 setCareSpecialtyId(id);
                 setCareProviderId(null);
@@ -3614,18 +3615,8 @@ function Portal() {
               onBack={() => navigate("doctors")}
               onBook={(doc) => {
                 setCareBookingDoctor(doc);
-                navigate("booking");
+                navigate("booking-flow");
               }}
-            />
-          )}
-          {page === "booking" && (
-            <BookingPage
-              api={api}
-              doctor={careBookingDoctor}
-              dependents={careDependents}
-              activated={user.activatedAt !== null && !user.isGuest}
-              onBack={() => navigate("doctor-detail")}
-              onViewAppointments={() => navigate("appointments")}
             />
           )}
           {page === "booking-flow" && (
@@ -3633,6 +3624,8 @@ function Portal() {
               api={api}
               dependents={careDependents}
               activated={user.activatedAt !== null && !user.isGuest}
+              initialDoctor={careBookingDoctor}
+              onSeedConsumed={() => setCareBookingDoctor(null)}
               onViewAppointments={() => navigate("appointments")}
             />
           )}
@@ -3985,6 +3978,10 @@ function Portal() {
                       <div className="record" key={doc.id}>
                         <div>
                           <strong>{label[doc.kind]}</strong>
+                          {doc.dependentId && (() => {
+                            const dep = careDependents.find((d) => d.id === doc.dependentId);
+                            return dep?.fullName ? <span className="badge" style={{ marginInlineStart: "0.4rem" }}>{dep.fullName}</span> : null;
+                          })()}
                           <small>
                             {day(doc.createdAt)}
                             {canManageModels && (
@@ -4081,13 +4078,17 @@ function Portal() {
                     saving={saving}
                     onChanged={refresh}
                   />
-                  {canManageModels && (
-                    <ReportAiAssistant documents={documents} saving={saving} />
-                  )}
                 </div>
               </>
             ))}
-          {page === "trends" && <LabTrendsAndInteractions api={api} />}
+          {page === "trends" && (
+            <>
+              <LabTrendsAndInteractions api={api} />
+              <div style={{ marginTop: "1rem" }}>
+                <ReportAiAssistant documents={documents} saving={saving} />
+              </div>
+            </>
+          )}
           {page === "reviews" && (
             <ReviewsCenterPage
               api={api}

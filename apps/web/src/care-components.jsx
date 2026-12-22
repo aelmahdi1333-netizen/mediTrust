@@ -240,7 +240,7 @@ export function MtSlotPicker({ days = [], selectedDate, onSelectDate, selectedSl
             selected={d.date === activeDay.date}
             onClick={() => onSelectDate(d.date)}
           >
-            <bdi dir="ltr">{formatCareDate(`${d.date}T00:00:00`)}</bdi>
+            <bdi dir="ltr">{formatCareDate(d.date)}</bdi>
           </MtChip>
         ))}
       </div>
@@ -449,7 +449,7 @@ export function MtFacilityCard({ facility, onSelect }) {
   const photoSrc = facility.photoUrl || (facility.photoPath ? `/v1/me/providers/${encodeURIComponent(facility.id)}/photo` : null);
   const showPhoto = Boolean(photoSrc) && !imgFailed;
   const areaText = [facility.area, facility.city].filter(Boolean).join(' · ');
-  const hoursText = facility.open24Hours ? CARE_COPY.providerOpen24 : (facility.hours || facility.address || facility.addressLine || '');
+  const hoursText = facility.open24Hours ? CARE_COPY.providerOpen24 : CARE_COPY.providerHoursByAppointment;
 
   return (
     <div

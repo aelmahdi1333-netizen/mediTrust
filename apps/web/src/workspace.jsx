@@ -122,7 +122,7 @@ const navigation = {
     ["platform-analytics", "▦", "إحصائيات المنصة"],
     ["platform-call-center", "🎧", "مراجعات الكول سنتر"],
     ["platform-accounts", "◇", "إدارة الحسابات"],
-    ["platform-models", "⚙", "إدارة الموديلز"],
+    ["platform-models", "⚙", "إدارة نماذج الذكاء الاصطناعي"],
     ["platform-support", "✉", "طلبات الدعم"],
     ["platform-activity", "≋", "سجل المنصة"],
     ...accountNavigation,

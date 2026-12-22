@@ -54,6 +54,7 @@ export const CARE_COPY = {
     RADIOLOGY: 'مركز أشعة',
   },
   providerOpen24: 'يعمل 24 ساعة',
+  providerHoursByAppointment: 'غير مفتوح 24 ساعة',
   providerEmergencyCall: 'اتصال بالطوارئ',
   providerSeeDoctors: 'عرض الأطباء',
   providerPhoneLabel: 'الهاتف',
@@ -98,6 +99,8 @@ export const CARE_COPY = {
   doctorExperienceYears: (years) => `${years} سنة خبرة`,
   doctorFacilityLabel: 'المنشأة الطبية',
   doctorNoSlotsAtFacility: 'لا توجد مواعيد متاحة لهذا الطبيب في هذه المنشأة حاليًا.',
+  doctorNoSpecialtyCannotBook:
+    'لا يمكن حجز موعد مع هذا الطبيب حاليًا لعدم تسجيل تخصص طبي له.',
   bookingPickDay: 'اختر اليوم',
   bookingPickSlot: 'اختر الوقت المتاح',
   bookingNoSlotsTitle: 'لا توجد أوقات متاحة في هذه الفترة',
@@ -155,6 +158,8 @@ export const CARE_COPY = {
     SLOT_UNAVAILABLE: 'هذا الموعد لم يعد متاحًا. يرجى اختيار وقت آخر.',
     SLOT_FACILITY_MISMATCH:
       'هذا الموعد لا يتبع نفس المنشأة الطبية المحددة. يرجى اختيار وقت آخر.',
+    SLOT_SPECIALTY_MISMATCH:
+      'هذا الموعد لا يتبع التخصص الطبي المحدد. يرجى اختيار طبيب أو وقت آخر.',
     APPOINTMENT_NOT_CANCELLABLE:
       'لا يمكن إلغاء أو تعديل هذا الموعد بعد انتهاء المهلة المسموحة أو بعد تغيّر حالته.',
     DEPENDENT_NOT_OWNED: 'ملف العائلة المحدد غير مرتبط بحسابك.',
@@ -166,14 +171,23 @@ export const CARE_COPY = {
   },
 };
 
+function matchCareErrorCode(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (CARE_COPY.errors[trimmed]) return CARE_COPY.errors[trimmed];
+  for (const [key, msg] of Object.entries(CARE_COPY.errors)) {
+    if (trimmed.startsWith(`${key} `) || trimmed.startsWith(`${key}(`) || trimmed.startsWith(`${key}:`)) {
+      return msg;
+    }
+  }
+  return null;
+}
+
 export function careErrorMessage(err) {
-  const code = err?.code || err?.error || err?.message;
-  if (typeof code === 'string' && CARE_COPY.errors[code]) {
-    return CARE_COPY.errors[code];
-  }
-  if (typeof err?.message === 'string' && CARE_COPY.errors[err.message]) {
-    return CARE_COPY.errors[err.message];
-  }
+  const fromCode = matchCareErrorCode(err?.code || err?.error);
+  if (fromCode) return fromCode;
+  const fromMsg = matchCareErrorCode(err?.message);
+  if (fromMsg) return fromMsg;
   return err?.message || CARE_COPY.loadErrorBody;
 }
 

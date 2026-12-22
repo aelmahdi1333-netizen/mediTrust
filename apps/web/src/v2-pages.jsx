@@ -285,10 +285,10 @@ export function NotificationsBell({ api, onNavigate, onTaskChanged }) {
         <div
           className="panel"
           style={{
-            position: "absolute",
-            top: "calc(100% + 8px)",
-            left: 0,
-            width: "min(380px, 90vw)",
+            position: "fixed",
+            top: "4.25rem",
+            insetInlineEnd: "0.75rem",
+            width: "min(380px, calc(100vw - 1.5rem))",
             maxHeight: "72vh",
             overflowY: "auto",
             zIndex: 60,

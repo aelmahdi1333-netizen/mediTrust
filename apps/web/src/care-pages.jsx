@@ -23,17 +23,34 @@ import {
   MtStatusChip,
 } from './care-components.jsx';
 
-function toDateInput(d) {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+const cairoIsoDateFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Cairo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function toCairoDateInput(d) {
+  return cairoIsoDateFmt.format(d);
 }
 
 function defaultRange() {
   const from = new Date();
   const to = new Date(from.getTime() + 30 * 86_400_000);
-  return { from: toDateInput(from), to: toDateInput(to) };
+  return { from: toCairoDateInput(from), to: toCairoDateInput(to) };
+}
+
+async function fetchAllPages(fetchPage) {
+  const collected = [];
+  let cursor = undefined;
+  for (let i = 0; i < 10; i++) {
+    const res = await fetchPage({ limit: 50, cursor });
+    const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
+    collected.push(...items);
+    cursor = res?.nextCursor || null;
+    if (!cursor) break;
+  }
+  return collected;
 }
 
 // 7.1 Home — single call to GET /v1/me/home, no carousel.
@@ -168,6 +185,8 @@ export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, d
           icon="hospital"
           title={CARE_COPY.specialtiesEmptyTitle}
           body={CARE_COPY.specialtiesEmptyBody}
+          actionLabel={CARE_COPY.navSpecialties}
+          onAction={() => navigate('specialties')}
         />
       )}
     </div>
@@ -187,8 +206,8 @@ export function ProvidersPage({ api, onOpenProvider }) {
   const load = () => {
     setLoading(true);
     setError(null);
-    care.providers({ q, area, type })
-      .then((res) => setItems(res?.items || []))
+    fetchAllPages((p) => care.providers({ q, area, type, ...p }))
+      .then((list) => setItems(list))
       .catch((err) => setError(careErrorMessage(err)))
       .finally(() => setLoading(false));
   };
@@ -348,7 +367,14 @@ export function ProviderDetailPage({ api, providerId, onBack, onOpenDoctor, onSe
               key={d.doctorUserId}
               leading={<MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} />}
               title={[d.title, d.name].filter(Boolean).join(' ')}
-              subtitle={[d.specialtyNameAr, d.nextAvailableAt ? `${CARE_COPY.doctorsNextAvailable}: ${formatCareDateTime(d.nextAvailableAt)}` : CARE_COPY.doctorsNoSlotYet].filter(Boolean).join(' · ')}
+              subtitle={(
+                <>
+                  {d.specialtyNameAr ? `${d.specialtyNameAr} · ` : ''}
+                  {d.nextAvailableAt ? (
+                    <>{CARE_COPY.doctorsNextAvailable}: <bdi dir="ltr">{formatCareDateTime(d.nextAvailableAt)}</bdi></>
+                  ) : CARE_COPY.doctorsNoSlotYet}
+                </>
+              )}
               onClick={() => onOpenDoctor(d.doctorUserId, d.providerId || providerId, d.specialtyId)}
             />
           ))}
@@ -361,7 +387,7 @@ export function ProviderDetailPage({ api, providerId, onBack, onOpenDoctor, onSe
 }
 
 // 7.4 Specialties Grid
-export function SpecialtiesPage({ api, onOpenSpecialty }) {
+export function SpecialtiesPage({ api, onOpenSpecialty, onBrowseProviders }) {
   const care = useMemo(() => createCareApi(api), [api]);
   const [items, setItems] = useState([]);
   const [q, setQ] = useState('');
@@ -408,8 +434,8 @@ export function SpecialtiesPage({ api, onOpenSpecialty }) {
           icon="hospital"
           title={CARE_COPY.specialtiesEmptyTitle}
           body={CARE_COPY.specialtiesEmptyBody}
-          actionLabel={q ? CARE_COPY.clearFilters : undefined}
-          onAction={() => setQ('')}
+          actionLabel={q ? CARE_COPY.clearFilters : CARE_COPY.navProviders}
+          onAction={() => (q ? setQ('') : onBrowseProviders?.())}
         />
       ) : (
         <div className="mt-grid">
@@ -438,8 +464,8 @@ export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpe
   const load = () => {
     setLoading(true);
     setError(null);
-    care.doctors({ specialtyId, providerId, q })
-      .then((res) => setItems(res?.items || []))
+    fetchAllPages((p) => care.doctors({ specialtyId, providerId, q, ...p }))
+      .then((list) => setItems(list))
       .catch((err) => setError(careErrorMessage(err)))
       .finally(() => setLoading(false));
   };
@@ -485,11 +511,15 @@ export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpe
               key={d.doctorUserId}
               leading={<MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} />}
               title={[d.title, d.name].filter(Boolean).join(' ')}
-              subtitle={[
-                d.specialtyNameAr,
-                d.providerName,
-                d.nextAvailableAt ? `${CARE_COPY.doctorsNextAvailable}: ${formatCareDateTime(d.nextAvailableAt)}` : CARE_COPY.doctorsNoSlotYet,
-              ].filter(Boolean).join(' · ')}
+              subtitle={(
+                <>
+                  {[d.specialtyNameAr, d.providerName].filter(Boolean).join(' · ')}
+                  {(d.specialtyNameAr || d.providerName) ? ' · ' : ''}
+                  {d.nextAvailableAt ? (
+                    <>{CARE_COPY.doctorsNextAvailable}: <bdi dir="ltr">{formatCareDateTime(d.nextAvailableAt)}</bdi></>
+                  ) : CARE_COPY.doctorsNoSlotYet}
+                </>
+              )}
               onClick={() => onOpenDoctor(d.doctorUserId, d.providerId || providerId, d.specialtyId)}
             />
           ))}
@@ -531,12 +561,17 @@ export function DoctorProfilePage({ api, doctorUserId, providerId, specialtyId, 
             <span className="mt-row-title">{[doctor.title, doctor.name].filter(Boolean).join(' ')}</span>
             <span className="mt-row-subtitle">{[doctor.specialtyNameAr, doctor.providerName].filter(Boolean).join(' · ')}</span>
             <span className="mt-row-subtitle">
-              {doctor.nextAvailableAt ? `${CARE_COPY.doctorsNextAvailable}: ${formatCareDateTime(doctor.nextAvailableAt)}` : CARE_COPY.doctorsNoSlotYet}
+              {doctor.nextAvailableAt ? (
+                <>{CARE_COPY.doctorsNextAvailable}: <bdi dir="ltr">{formatCareDateTime(doctor.nextAvailableAt)}</bdi></>
+              ) : CARE_COPY.doctorsNoSlotYet}
             </span>
           </div>
         </div>
 
-        <MtButton variant="raised" onClick={() => onBook(doctor)}>
+        {!doctor.specialtyId && (
+          <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSpecialtyCannotBook}</div>
+        )}
+        <MtButton variant="raised" disabled={!doctor.specialtyId} onClick={() => onBook(doctor)}>
           {CARE_COPY.doctorsBookButton}
         </MtButton>
 
@@ -567,134 +602,6 @@ export function DoctorProfilePage({ api, doctorUserId, providerId, specialtyId, 
   );
 }
 
-// 7.7 Booking Flow
-export function BookingPage({ api, doctor, dependents = [], activated = true, onBack, onViewAppointments }) {
-  const care = useMemo(() => createCareApi(api), [api]);
-  const [days, setDays] = useState([]);
-  const [selectedDate, setSelectedDate] = useState('');
-  const [selectedSlot, setSelectedSlot] = useState(null);
-  const [dependentId, setDependentId] = useState('self');
-  const [reason, setReason] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [formError, setFormError] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [confirmed, setConfirmed] = useState(null);
-
-  const load = () => {
-    const { from, to } = defaultRange();
-    setLoading(true);
-    setError(null);
-    care.doctorAvailability(doctor.doctorUserId, from, to, doctor.providerId, doctor.specialtyId)
-      .then((res) => {
-        const list = res?.days || [];
-        setDays(list);
-        if (list.length) setSelectedDate(list[0].date);
-      })
-      .catch((err) => setError(careErrorMessage(err)))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => { if (doctor?.doctorUserId) load(); }, [api, doctor?.doctorUserId]);
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setFormError(null);
-    if (!activated) {
-      setFormError(CARE_COPY.pendingActivationNotice);
-      return;
-    }
-    if (!selectedSlot) {
-      setFormError(CARE_COPY.bookingSelectSlotFirst);
-      return;
-    }
-    if (reason.trim().length > 280) {
-      setFormError(CARE_COPY.bookingReasonTooLong);
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await care.createAppointment(
-        {
-          doctorUserId: doctor.doctorUserId,
-          providerId: selectedSlot.providerId,
-          slotId: selectedSlot.slotId,
-          dependentId: dependentId === 'self' ? null : dependentId,
-          reason: reason.trim() || null,
-        },
-        createIdempotencyKey(),
-      );
-      setConfirmed(res?.appointment || null);
-    } catch (err) {
-      setFormError(careErrorMessage(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (confirmed) {
-    return (
-      <div className="mt-page">
-        <MtScreenTitle title={CARE_COPY.bookingConfirmedTitle} subtitle={CARE_COPY.bookingConfirmedBody} />
-        <MtAppointmentCard appointment={confirmed} />
-        <MtActionsRow>
-          <MtButton variant="primary" onClick={onViewAppointments}>{CARE_COPY.bookingViewAppointments}</MtButton>
-        </MtActionsRow>
-      </div>
-    );
-  }
-
-  return (
-    <div className="mt-page">
-      <MtAppBar title={`${CARE_COPY.bookingTitle} · ${doctor?.name || ''}`} onBack={onBack} />
-      {!activated && <div className="mt-notice-warning" role="status">{CARE_COPY.pendingActivationNotice}</div>}
-
-      <form className="mt-card" onSubmit={submit}>
-        {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={load} /> : (
-          <MtSlotPicker
-            days={days}
-            selectedDate={selectedDate}
-            onSelectDate={(d) => { setSelectedDate(d); setSelectedSlot(null); }}
-            selectedSlotId={selectedSlot?.slotId}
-            onSelectSlot={setSelectedSlot}
-          />
-        )}
-
-        {dependents.length > 0 && (
-          <MtDependentSwitcher
-            dependents={dependents}
-            value={dependentId}
-            onChange={setDependentId}
-            label={CARE_COPY.bookingForWhom}
-          />
-        )}
-
-        <MtFormField
-          id="mt-booking-reason"
-          label={CARE_COPY.bookingReasonLabel}
-          hint={CARE_COPY.bookingReasonHint}
-          error={formError}
-        >
-          <textarea
-            id="mt-booking-reason"
-            className="mt-field-input"
-            rows={3}
-            maxLength={280}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        </MtFormField>
-
-        <div className="mt-notice-warning">{CARE_COPY.bookingCutoffNotice}</div>
-
-        <MtButton type="submit" variant="raised" disabled={submitting || !activated || !selectedSlot}>
-          {submitting ? CARE_COPY.loading : CARE_COPY.bookingConfirmButton}
-        </MtButton>
-      </form>
-    </div>
-  );
-}
-
 function MtActionsRow({ children }) {
   return <div className="mt-actions-wrap">{children}</div>;
 }
@@ -707,6 +614,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
+  const retryActionRef = useRef(null);
   const [cancelling, setCancelling] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
   const [rescheduling, setRescheduling] = useState(null);
@@ -721,9 +629,8 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
   const load = () => {
     setLoading(true);
     setError(null);
-    care.appointments({ status, dependentId })
-      .then((res) => {
-        const list = res?.items || [];
+    fetchAllPages((p) => care.appointments({ status, dependentId, ...p }))
+      .then((list) => {
         setItems(isSelfOnly ? list.filter((a) => !a.dependentId) : list);
       })
       .catch((err) => setError(careErrorMessage(err)))
@@ -737,6 +644,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
     setCancelling(null);
     setNewSlot(null);
     setActionError(null);
+    retryActionRef.current = null;
     const { from, to } = defaultRange();
     care.doctorAvailability(appt.doctorUserId, from, to, appt.providerId)
       .then((res) => {
@@ -744,20 +652,25 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
         setAvailDays(list);
         if (list.length) setNewDate(list[0].date);
       })
-      .catch((err) => setActionError(careErrorMessage(err)));
+      .catch((err) => {
+        retryActionRef.current = () => startReschedule(appt);
+        setActionError(careErrorMessage(err));
+      });
   };
 
   const confirmCancel = async (e) => {
-    e.preventDefault();
+    e?.preventDefault();
     if (!cancelling) return;
     setBusy(true);
     setActionError(null);
+    retryActionRef.current = null;
     try {
       await care.cancelAppointment(cancelling.id, cancelReason.trim() || null);
       setCancelling(null);
       setCancelReason('');
       load();
     } catch (err) {
+      retryActionRef.current = () => confirmCancel();
       setActionError(careErrorMessage(err));
     } finally {
       setBusy(false);
@@ -768,12 +681,14 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
     if (!rescheduling || !newSlot) return;
     setBusy(true);
     setActionError(null);
+    retryActionRef.current = null;
     try {
       await care.rescheduleAppointment(rescheduling.id, newSlot.slotId);
       setRescheduling(null);
       setNewSlot(null);
       load();
     } catch (err) {
+      retryActionRef.current = () => confirmReschedule();
       setActionError(careErrorMessage(err));
     } finally {
       setBusy(false);
@@ -783,8 +698,8 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
   const emptyMeta = status === 'upcoming'
     ? { title: CARE_COPY.appointmentsEmptyUpcomingTitle, body: CARE_COPY.appointmentsEmptyUpcomingBody, action: CARE_COPY.homeBookAction }
     : status === 'past'
-      ? { title: CARE_COPY.appointmentsEmptyPastTitle, body: CARE_COPY.appointmentsEmptyPastBody }
-      : { title: CARE_COPY.appointmentsEmptyCancelledTitle, body: CARE_COPY.appointmentsEmptyCancelledBody };
+      ? { title: CARE_COPY.appointmentsEmptyPastTitle, body: CARE_COPY.appointmentsEmptyPastBody, action: CARE_COPY.homeBookAction }
+      : { title: CARE_COPY.appointmentsEmptyCancelledTitle, body: CARE_COPY.appointmentsEmptyCancelledBody, action: CARE_COPY.homeBookAction };
 
   return (
     <div className="mt-page">
@@ -808,7 +723,12 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
         onManage={() => navigate('dependents')}
       />
 
-      {actionError && <MtErrorState message={actionError} />}
+      {actionError && (
+        <MtErrorState
+          message={actionError}
+          onRetry={retryActionRef.current ? () => retryActionRef.current?.() : undefined}
+        />
+      )}
 
       {cancelling && (
         <form className="mt-card" onSubmit={confirmCancel}>
@@ -879,7 +799,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
 // Step 3: Doctor at facility & specialty (GET /v1/me/providers/:providerId/specialties/:specialtyId/doctors)
 // Step 4: Doctor card (GET /v1/me/doctors/:doctorUserId + availability check scoped to providerId; pinned Book button, NO slot list on card)
 // Step 5: Slot picker & booking confirmation (POST /v1/me/appointments with providerId, doctorUserId, specialtyId, slotStart)
-export function BookingFlowPage({ api, dependents = [], activated = true, onViewAppointments }) {
+export function BookingFlowPage({ api, dependents = [], activated = true, initialDoctor = null, onSeedConsumed, onViewAppointments }) {
   const care = useMemo(() => createCareApi(api), [api]);
   const [step, setStep] = useState('facility');
   const [facility, setFacility] = useState(null);
@@ -903,19 +823,6 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
   const reqSeqRef = useRef(0);
   const attemptKeyRef = useRef(null);
 
-  const fetchAllPages = async (fetchPage) => {
-    const collected = [];
-    let cursor = undefined;
-    for (let i = 0; i < 10; i++) {
-      const res = await fetchPage({ limit: 50, cursor });
-      const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
-      collected.push(...items);
-      cursor = res?.nextCursor || null;
-      if (!cursor) break;
-    }
-    return collected;
-  };
-
   const loadFacilities = () => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
@@ -926,7 +833,58 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
       .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
   };
 
-  useEffect(() => { loadFacilities(); }, [api]);
+  const seedHandledRef = useRef(false);
+
+  useEffect(() => {
+    if (seedHandledRef.current) return;
+    if (initialDoctor?.doctorUserId && initialDoctor?.providerId) {
+      seedHandledRef.current = true;
+      onSeedConsumed?.();
+      const seededFac = { id: initialDoctor.providerId, name: initialDoctor.providerName || '' };
+      const hasSpec = Boolean(initialDoctor.specialtyId);
+      const seededSpec = hasSpec
+        ? {
+            id: initialDoctor.specialtyId,
+            nameAr: initialDoctor.specialtyNameAr || '',
+            nameEn: initialDoctor.specialtyNameEn || '',
+          }
+        : null;
+      setFacility(seededFac);
+      setSpecialty(seededSpec);
+      setDoctorSummary(initialDoctor);
+      setStep('card');
+      const seq = ++reqSeqRef.current;
+      const { from, to } = defaultRange();
+      setLoading(true);
+      setError(null);
+      // Load parent lists in parallel so back/breadcrumb navigation never dead-ends on false empty states.
+      Promise.all([
+        care.doctorDetail(initialDoctor.doctorUserId, seededFac.id, seededSpec?.id),
+        care.doctorAvailability(initialDoctor.doctorUserId, from, to, seededFac.id, seededSpec?.id),
+        fetchAllPages((p) => care.providers(p)),
+        care.providerSpecialties(seededFac.id).then((res) => (Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []))),
+        hasSpec
+          ? fetchAllPages((p) => care.providerSpecialtyDoctors(seededFac.id, seededSpec.id, p))
+          : Promise.resolve([]),
+      ])
+        .then(([detailRes, availRes, facList, specList, docList]) => {
+          if (seq !== reqSeqRef.current) return;
+          setDoctorDetail(detailRes?.doctor || detailRes || initialDoctor);
+          const list = availRes?.days || [];
+          setDays(list);
+          if (list.length) setSelectedDate(list[0].date);
+          setHasSlots(list.some((d) => Array.isArray(d.slots) && d.slots.length > 0));
+          setFacilities(facList);
+          setSpecialties(specList);
+          setDoctors(docList);
+        })
+        .catch((err) => { if (seq === reqSeqRef.current) setError(careErrorMessage(err)); })
+        .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
+      return;
+    }
+    seedHandledRef.current = true;
+    loadFacilities();
+  }, [api]);
 
   const pickFacility = (p) => {
     const seq = ++reqSeqRef.current;
@@ -1039,13 +997,28 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
 
   const breadcrumb = (
     <nav className="mt-breadcrumb" aria-label="مسار الحجز">
-      <button type="button" onClick={() => { setStep('facility'); setSpecialty(null); setDoctorSummary(null); }}>
+      <button
+        type="button"
+        onClick={() => {
+          setSpecialty(null);
+          setDoctorSummary(null);
+          setStep('facility');
+          if (!facilities.length) loadFacilities();
+        }}
+      >
         {facility ? facility.name : CARE_COPY.hierarchyStepFacility}
       </button>
       {specialty && (
         <>
           <span aria-hidden="true">›</span>
-          <button type="button" onClick={() => { setStep('specialty'); setDoctorSummary(null); }}>
+          <button
+            type="button"
+            onClick={() => {
+              setDoctorSummary(null);
+              if (!specialties.length && facility) pickFacility(facility);
+              else setStep('specialty');
+            }}
+          >
             {specialty.nameAr || specialty.nameEn}
           </button>
         </>
@@ -1053,7 +1026,14 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
       {doctorSummary && (step === 'card' || step === 'slots') && (
         <>
           <span aria-hidden="true">›</span>
-          <button type="button" onClick={() => setStep('doctor')}>
+          <button
+            type="button"
+            onClick={() => {
+              if (!doctors.length && specialty && facility) pickSpecialty(specialty);
+              else if (!specialty && facility) pickFacility(facility);
+              else setStep('doctor');
+            }}
+          >
             {doctorSummary.name}
           </button>
         </>
@@ -1156,11 +1136,18 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
         </>
       )}
 
-      {step === 'card' && facility && specialty && doctorSummary && (
+      {step === 'card' && facility && doctorSummary && (
         <>
-          <MtAppBar title={doctorSummary.name} onBack={() => setStep('doctor')} />
+          <MtAppBar
+            title={doctorSummary.name}
+            onBack={() => {
+              if (specialty) setStep('doctor');
+              else setStep('specialty');
+            }}
+          />
           {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={() => pickDoctor(doctorSummary)} /> : (() => {
             const doc = doctorDetail || doctorSummary;
+            const effectiveSpecId = doc.specialtyId || specialty?.id || null;
             const photoSrc = doc.photoUrl || (doc.photoPath ? `/v1/me/doctors/${encodeURIComponent(doc.doctorUserId)}/photo` : null);
             return (
               <>
@@ -1170,7 +1157,7 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
                     <div className="mt-doctor-header-body">
                       <div className="mt-screen-title"><h1>{doc.name}</h1></div>
                       <div className="mt-row-subtitle">
-                        {[doc.specialtyNameAr || specialty.nameAr, doc.specialtyNameEn || specialty.nameEn].filter(Boolean).join(' · ')}
+                        {[doc.specialtyNameAr || specialty?.nameAr, doc.specialtyNameEn || specialty?.nameEn].filter(Boolean).join(' · ')}
                       </div>
                       <div className="mt-eyebrow">{CARE_COPY.doctorFacilityLabel}: {facility.name}</div>
                     </div>
@@ -1203,12 +1190,14 @@ export function BookingFlowPage({ api, dependents = [], activated = true, onView
                   )}
                 </MtCard>
                 <div className="mt-pinned-cta">
-                  {!hasSlots && (
+                  {!effectiveSpecId ? (
+                    <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSpecialtyCannotBook}</div>
+                  ) : !hasSlots ? (
                     <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSlotsAtFacility}</div>
-                  )}
+                  ) : null}
                   <MtButton
                     variant="raised"
-                    disabled={!hasSlots}
+                    disabled={!effectiveSpecId || !hasSlots}
                     onClick={() => setStep('slots')}
                   >
                     {CARE_COPY.doctorsBookButton}
