@@ -4,6 +4,7 @@ import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, 
 import { randomUUID } from 'node:crypto';
 import { Accounts, CurrentIdentity, OidcGuard, requireActivated, requireMfa, type Identity } from './auth.js';
 import { Db } from './db.js';
+import { cairoDate, cairoTimestamp } from './cairo-time.js';
 import { Prisma } from './generated/prisma/client.js';
 import { PrivateImages, safeImage, sha256 } from './storage.js';
 
@@ -91,8 +92,6 @@ class SlotInput {
  @IsISO8601({strict:true}) @Matches(/(?:Z|[+-]\d\d:\d\d)$/) endsAt!:string;
 }
 function isoDate(value:string){const dt=new Date(value+'T00:00:00.000Z');if(!Number.isFinite(dt.getTime())||dt.toISOString().slice(0,10)!==value)throw new BadRequestException('Use valid YYYY-MM-DD');return dt;}
-const cairoDateFormatter = new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'});
-function clinicDate(value:Date){const keys=Object.fromEntries(cairoDateFormatter.formatToParts(value).map(p=>[p.type,p.value]));return keys.year+'-'+keys.month+'-'+keys.day;}
 export function directoryDbError(error:unknown):never {
  if(error instanceof Prisma.PrismaClientKnownRequestError){
   const meta=error.meta as {code?:string;driverAdapterError?:{cause?:{originalCode?:string;kind?:string}}}|undefined;
@@ -128,7 +127,7 @@ const providerFields=Prisma.sql`p.id,p."companyId",p.name,p.type::text AS type,p
  CASE WHEN p."photoObjectKey" IS NULL THEN NULL ELSE '/v1/me/providers/'||p.id::text||'/photo' END AS "photoPath",
  ARRAY(SELECT ps."specialtyId" FROM "ProviderSpecialty" ps JOIN "Specialty" sp ON sp.id=ps."specialtyId" AND sp.active WHERE ps."providerId"=p.id ORDER BY sp."sortOrder",sp."nameAr",sp.id) AS "specialtyIds"`;
 function facility(row:Provider){return {...row,address:row.addressLine,photoUrl:row.photoPath};}
-function summary(row:DoctorRow) {const {bioAr,bioEn,languages,qualifications,yearsOfExperience,...rest}=row;return {...rest,photoUrl:row.photoPath,canBook:row.nextAvailableAt!==null};}
+function summary(row:DoctorRow) {const {bioAr,bioEn,languages,qualifications,yearsOfExperience,...rest}=row;return {...rest,nextAvailableAt:row.nextAvailableAt?cairoTimestamp(row.nextAvailableAt):null,photoUrl:row.photoPath,canBook:row.nextAvailableAt!==null};}
 @Injectable()
 export class ClinicDirectory {
  private readonly storage = new PrivateImages();
@@ -186,7 +185,7 @@ export class ClinicDirectory {
   const rows=await this.db.$queryRaw<DoctorRow[]>`SELECT ${doctorFields(w.from,w.to)} ${doctorFrom}
    WHERE ${visibleDoctor} AND d."userId"=${userId}::uuid AND p.id=${q.providerId}::uuid ${q.specialtyId?Prisma.sql`AND d."specialtyId"=${q.specialtyId}::uuid`:Prisma.empty} ORDER BY p.name,p.id`;
   if(!rows.length)throw new NotFoundException('DOCTOR_NOT_FOUND');
-  return {doctor:{...rows[0],photoUrl:rows[0].photoPath,canBook:rows[0].nextAvailableAt!==null,providers:rows.map(r=>({id:r.providerId,name:r.providerName}))}};
+  return {doctor:{...rows[0],nextAvailableAt:rows[0].nextAvailableAt?cairoTimestamp(rows[0].nextAvailableAt):null,photoUrl:rows[0].photoPath,canBook:rows[0].nextAvailableAt!==null,providers:rows.map(r=>({id:r.providerId,name:r.providerName}))}};
  }
  async availability(userId:string,q:AvailabilityQuery) {
   const from=isoDate(q.from),to=isoDate(q.to);
@@ -205,8 +204,8 @@ export class ClinicDirectory {
      AND s."startsAt">=${start} AND s."startsAt"<=${end} ORDER BY s."startsAt",s.id`;
   });
   const days=new Map<string,typeof slots>();
-  for(const slot of slots){const date=clinicDate(slot.startsAt);if(date<q.from||date>q.to)continue;const day=days.get(date)??[];day.push(slot);days.set(date,day);}
-  return {days:Array.from(days,([date,slots])=>({date,slots}))};
+  for(const slot of slots){const date=cairoDate(slot.startsAt);if(date<q.from||date>q.to)continue;const day=days.get(date)??[];day.push(slot);days.set(date,day);}
+  return {days:Array.from(days,([date,slots])=>({date,slots:slots.map(s=>({slotId:s.slotId,providerId:s.providerId,startsAt:cairoTimestamp(s.startsAt),endsAt:cairoTimestamp(s.endsAt)}))}))};
  }
  async photo(kind:'provider'|'doctor',id:string) {
   const rows=kind==='provider'

@@ -54,6 +54,12 @@ jobs:
           path=apps/api/prisma/migrations/202612210013_doctor_card_fields
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/rollback.sql"
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/migration.sql"
+      - name: Verify demo directory migration rollback and reapply
+        run: |
+          set -euo pipefail
+          path=apps/api/prisma/migrations/202612220019_demo_directory
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/rollback.sql"
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal < "$path/migration.sql"
       - run: npm test
       - name: Verify booking web helpers when present
         if: ${{ hashFiles('apps/web/test/booking-helpers.test.mjs') != '' }}

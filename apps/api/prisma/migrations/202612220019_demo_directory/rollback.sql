@@ -1,0 +1,36 @@
+BEGIN;
+-- A rollback must never silently strip the demo identity markers.
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM public."User" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+ IF EXISTS(SELECT 1 FROM public."Company" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+ IF EXISTS(SELECT 1 FROM public."Membership" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+ IF EXISTS(SELECT 1 FROM public."PatientProfile" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+ IF EXISTS(SELECT 1 FROM public."Provider" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+ IF EXISTS(SELECT 1 FROM public."Specialty" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+ IF EXISTS(SELECT 1 FROM public."ProviderSpecialty" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+ IF EXISTS(SELECT 1 FROM public."DoctorProfile" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+ IF EXISTS(SELECT 1 FROM public."AvailabilitySlot" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+ IF EXISTS(SELECT 1 FROM public."Appointment" WHERE is_demo) THEN RAISE EXCEPTION 'Remove demo records before rollback'; END IF;
+END $$;
+DROP TRIGGER demo_marker_guard ON public."User";
+DROP TRIGGER demo_marker_guard ON public."Company";
+DROP TRIGGER demo_marker_guard ON public."Membership";
+DROP TRIGGER demo_marker_guard ON public."PatientProfile";
+DROP TRIGGER demo_marker_guard ON public."Provider";
+DROP TRIGGER demo_marker_guard ON public."Specialty";
+DROP TRIGGER demo_marker_guard ON public."ProviderSpecialty";
+DROP TRIGGER demo_marker_guard ON public."DoctorProfile";
+DROP TRIGGER demo_marker_guard ON public."AvailabilitySlot";
+DROP TRIGGER demo_marker_guard ON public."Appointment";
+DROP FUNCTION public.medical_guard_demo_marker();
+ALTER TABLE public."User" DROP COLUMN is_demo;
+ALTER TABLE public."Company" DROP COLUMN is_demo;
+ALTER TABLE public."Membership" DROP COLUMN is_demo;
+ALTER TABLE public."PatientProfile" DROP COLUMN is_demo;
+ALTER TABLE public."Provider" DROP COLUMN is_demo;
+ALTER TABLE public."Specialty" DROP COLUMN is_demo;
+ALTER TABLE public."ProviderSpecialty" DROP COLUMN is_demo;
+ALTER TABLE public."DoctorProfile" DROP COLUMN is_demo;
+ALTER TABLE public."AvailabilitySlot" DROP COLUMN is_demo;
+ALTER TABLE public."Appointment" DROP COLUMN is_demo;
+COMMIT;

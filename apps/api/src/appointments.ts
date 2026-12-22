@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { createHash,randomUUID } from 'node:crypto';
 import { Accounts,CurrentIdentity,OidcGuard,requireActivated,type Identity } from './auth.js';
+import { cairoTimestamp } from './cairo-time.js';
 import { Prisma } from './generated/prisma/client.js';
 import { PatientData,patientAudit,lockBookingPatient } from './patient-data.js';
 import { createUserNotification } from './v2-helpers.js';
@@ -32,10 +33,10 @@ const appointmentSelect={id:true,status:true,scheduledFor:true,durationMinutes:t
  provider:{select:{id:true,name:true,area:true}},createdAt:true,cancelledAt:true,cancelReason:true} as const;
 type Row=Prisma.AppointmentGetPayload<{select:typeof appointmentSelect}>;
 function serialize(a:Row){
- return {id:a.id,status:a.status,scheduledFor:a.scheduledFor,durationMinutes:a.durationMinutes,reason:a.reason,patientId:a.patientId,
+ return {id:a.id,status:a.status,scheduledFor:cairoTimestamp(a.scheduledFor),durationMinutes:a.durationMinutes,reason:a.reason,patientId:a.patientId,
  dependentId:a.dependentId,dependentName:a.dependent?.fullName??null,doctorUserId:a.doctorProfile.userId,
  doctorName:a.doctorProfile.user.displayName||'Doctor',specialtyNameAr:a.specialty?.nameAr??null,
- providerId:a.provider.id,providerName:a.provider.name,providerArea:a.provider.area,createdAt:a.createdAt,cancelledAt:a.cancelledAt,cancelReason:a.cancelReason};
+ providerId:a.provider.id,providerName:a.provider.name,providerArea:a.provider.area,createdAt:cairoTimestamp(a.createdAt),cancelledAt:a.cancelledAt?cairoTimestamp(a.cancelledAt):null,cancelReason:a.cancelReason};
 }
 type Tx=Prisma.TransactionClient;
 type SlotRow={id:string;doctorProfileId:string;providerId:string;specialtyId:string|null;startsAt:Date;endsAt:Date;status:string};
@@ -128,7 +129,7 @@ export class AppointmentService {
    const paging:Prisma.AppointmentWhereInput=after?{OR:[{scheduledFor:asc?{gt:after.date}:{lt:after.date}},{scheduledFor:after.date,id:asc?{gt:after.id}:{lt:after.id}}]}:{};
    const rows=await tx.appointment.findMany({where:{patientId,dependentId:q.dependentId,AND:[states,paging]},select:appointmentSelect,orderBy:[{scheduledFor:asc?'asc':'desc'},{id:asc?'asc':'desc'}],take:limit+1});
    const items=rows.slice(0,limit).map(serialize),last=items.at(-1);
-   return {items,nextCursor:rows.length>limit&&last?Buffer.from(JSON.stringify([last.scheduledFor.toISOString(),last.id])).toString('base64url'):null};
+   return {items,nextCursor:rows.length>limit&&last?Buffer.from(JSON.stringify([new Date(last.scheduledFor).toISOString(),last.id])).toString('base64url'):null};
   });
  }
  async cancel(userId:string,id:string,reason?:string|null){
