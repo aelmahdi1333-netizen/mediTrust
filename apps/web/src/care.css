@@ -77,6 +77,21 @@
 .mt-avatar {
   background: var(--mt-action-primary) !important;
   color: #ffffff !important;
+  border-radius: 999px !important;
+  flex-shrink: 0;
+}
+
+.mt-doctor-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  text-align: start;
+}
+
+.mt-doctor-header-body {
+  flex: 1;
+  min-width: 0;
 }
 
 .mt-btn-primary,
@@ -113,6 +128,7 @@
 .mt-facility-placeholder {
   width: 100%;
   aspect-ratio: 16 / 9;
+  min-height: 0;
   border-start-start-radius: 12px;
   border-start-end-radius: 12px;
   display: block;
@@ -141,9 +157,9 @@
 }
 
 .mt-facility-name {
-  margin: 0;
-  font-size: var(--mt-type-section-head-size);
-  line-height: var(--mt-type-section-head-lh);
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+  line-height: 1.45;
   font-weight: 700;
   color: var(--mt-action-primary);
 }
@@ -159,22 +175,23 @@
 .mt-emergency-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--mt-space-2);
+  gap: 10px;
   background: #ffffff;
   color: var(--mt-emergency-orange);
-  border: 1px solid var(--mt-emergency-orange);
+  border: 1.5px solid var(--mt-emergency-orange);
   border-radius: var(--mt-radius-pill);
-  padding: 6px 12px;
-  min-height: 44px;
+  padding: 8px 18px 8px 10px;
+  min-height: 48px;
+  margin-block-start: 6px;
   width: fit-content;
   font-weight: 700;
-  font-size: var(--mt-type-label-size);
+  font-size: 0.95rem;
   text-decoration: none;
 }
 
 .mt-emergency-pill-icon {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   border-radius: 999px;
   background: var(--mt-emergency-orange);
   color: #ffffff;
@@ -196,12 +213,13 @@
   background: var(--mt-cream);
   border: 1px solid #e7dfcb;
   border-radius: 14px;
-  min-height: 124px;
-  padding: 14px 12px 16px;
+  min-height: 148px;
+  padding: 16px 14px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 18px;
   text-align: center;
   cursor: pointer;
   color: var(--mt-action-primary);
@@ -210,12 +228,12 @@
 .mt-specialty-tile::after {
   content: "";
   position: absolute;
-  width: 54px;
-  height: 54px;
+  width: 88px;
+  height: 88px;
   border-radius: 999px;
   background: var(--mt-action-primary);
-  bottom: -27px;
-  left: -27px;
+  bottom: -44px;
+  inset-inline-start: -44px;
   pointer-events: none;
 }
 
@@ -236,9 +254,13 @@
 .mt-specialty-tile-icon {
   position: relative;
   z-index: 1;
-  align-self: flex-start;
-  margin-inline-start: 16px;
+  align-self: center;
+  transform: translateX(10%);
   color: var(--mt-action-primary);
+}
+
+[dir="ltr"] .mt-specialty-tile-icon {
+  transform: translateX(-10%);
 }
 
 .mt-screen-title {

@@ -823,14 +823,14 @@ class MtSpecialtyTile extends StatelessWidget {
           ),
           child: Stack(
             children: [
-              // Bottom-left navy quarter-circle drawn as part of the card
-              Positioned(
-                left: -27,
-                bottom: -27,
+              // Quarter-circle: bottom-right in RTL, bottom-left in LTR (44px radius)
+              PositionedDirectional(
+                start: -44,
+                bottom: -44,
                 child: IgnorePointer(
                   child: Container(
-                    width: 54,
-                    height: 54,
+                    width: 88,
+                    height: 88,
                     decoration: const BoxDecoration(
                       color: MtTokens.actionPrimary,
                       shape: BoxShape.circle,
@@ -839,10 +839,9 @@ class MtSpecialtyTile extends StatelessWidget {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 14, 12, 16),
+                padding: const EdgeInsets.fromLTRB(14, 16, 14, 20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
                       label,
@@ -854,13 +853,18 @@ class MtSpecialtyTile extends StatelessWidget {
                         color: MtTokens.actionPrimary,
                       ),
                     ),
-                    const SizedBox(height: MtTokens.space3),
+                    const SizedBox(height: 18),
                     Align(
-                      alignment: Alignment.centerRight,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 8),
+                      alignment: AlignmentDirectional.center,
+                      child: FractionalTranslation(
+                        translation: Offset(
+                          Directionality.of(context) == TextDirection.rtl
+                              ? 0.1
+                              : -0.1,
+                          0,
+                        ),
                         child: CustomPaint(
-                          size: const Size(34, 34),
+                          size: const Size(36, 36),
                           painter: _SpecialtyLineIconPainter(kind),
                         ),
                       ),
@@ -972,21 +976,23 @@ class MtFacilityCard extends StatelessWidget {
             .toString();
     final emergencyPhone = facility['emergencyPhone']?.toString() ?? '';
 
-    final placeholder = Container(
-      height: 156,
-      width: double.infinity,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(MtTokens.space4),
-      decoration: const BoxDecoration(
-        color: Color(0xffe6ecef),
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(MtTokens.radiusPhoto),
+    final placeholder = AspectRatio(
+      aspectRatio: 16 / 9,
+      child: Container(
+        width: double.infinity,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(MtTokens.space4),
+        decoration: const BoxDecoration(
+          color: Color(0xffe6ecef),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(MtTokens.radiusPhoto),
+          ),
         ),
-      ),
-      child: Text(
-        name,
-        textAlign: TextAlign.center,
-        style: MtTokens.sectionHead.copyWith(color: MtTokens.inkMuted),
+        child: Text(
+          name,
+          textAlign: TextAlign.center,
+          style: MtTokens.sectionHead.copyWith(color: MtTokens.inkMuted),
+        ),
       ),
     );
 
@@ -1001,15 +1007,17 @@ class MtFacilityCard extends StatelessWidget {
               borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(MtTokens.radiusPhoto),
               ),
-              child: Image.network(
-                photoUrl!,
-                height: 156,
-                width: double.infinity,
-                fit: BoxFit.cover,
-                headers: authToken != null && authToken!.isNotEmpty
-                    ? {'Authorization': 'Bearer $authToken'}
-                    : null,
-                errorBuilder: (_, _, _) => placeholder,
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: Image.network(
+                  photoUrl!,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  headers: authToken != null && authToken!.isNotEmpty
+                      ? {'Authorization': 'Bearer $authToken'}
+                      : null,
+                  errorBuilder: (_, _, _) => placeholder,
+                ),
               ),
             )
           else
@@ -1022,11 +1030,12 @@ class MtFacilityCard extends StatelessWidget {
                 Text(
                   name,
                   style: MtTokens.sectionHead.copyWith(
+                    fontSize: 20,
                     color: MtTokens.actionPrimary,
                   ),
                 ),
                 if (area.isNotEmpty) ...[
-                  const SizedBox(height: MtTokens.space2),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       const Icon(Icons.location_on_outlined,
@@ -1055,37 +1064,42 @@ class MtFacilityCard extends StatelessWidget {
                       Uri(scheme: 'tel', path: emergencyPhone),
                     ),
                     child: Container(
+                      constraints: const BoxConstraints(minHeight: 48),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
+                        horizontal: 16,
+                        vertical: 8,
                       ),
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius:
                             BorderRadius.circular(MtTokens.radiusPill),
-                        border: Border.all(color: MtTokens.emergencyOrange),
+                        border: Border.all(
+                          color: MtTokens.emergencyOrange,
+                          width: 1.5,
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Container(
-                            width: 28,
-                            height: 28,
+                            width: 34,
+                            height: 34,
                             decoration: const BoxDecoration(
                               color: MtTokens.emergencyOrange,
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
                               Icons.call,
-                              size: 14,
+                              size: 16,
                               color: Colors.white,
                             ),
                           ),
-                          const SizedBox(width: MtTokens.space2),
+                          const SizedBox(width: 10),
                           Text(
                             emergencyPhone,
                             textDirection: TextDirection.ltr,
                             style: MtTokens.label.copyWith(
+                              fontSize: 15,
                               color: MtTokens.emergencyOrange,
                               fontWeight: FontWeight.w700,
                             ),
