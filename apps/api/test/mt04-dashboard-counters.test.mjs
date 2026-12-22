@@ -9,24 +9,26 @@ test('MT-04: analytics counters derive awaiting-review and approved counts from 
     { status: 'APPROVED', _count: 2 },
   ];
   const tx = {
-    $queryRaw: async () => [],
-    supportRequest: { count: async () => 1 },
-    document: {
-      count: async ({ where } = {}) => (where?.status === 'FAILED' ? 0 : 8),
-      groupBy: async () => docsByStatus,
-      findMany: async () => [],
-    },
-    aiQuestion: {
-      count: async () => 0,
-      groupBy: async () => [],
-      findMany: async () => [],
+    $queryRaw: async (parts) => {
+      const sql = parts.join('?');
+      if (sql.includes('set_config')) return [];
+      assert.match(sql,/NOT (?:p|u)\.is_demo/);
+      if (sql.includes('FROM "SupportRequest"')) return [{count:1}];
+      if (sql.includes('AS "totalDocuments"')) return [{totalDocuments:8,failedDocuments:0}];
+      if (sql.includes('AS "aiQuestionsTotal"')) return [{aiQuestionsTotal:0,aiQuestionsToday:0}];
+      if (sql.includes('GROUP BY d.status')) return docsByStatus;
+      if (sql.includes('GROUP BY q.model') || sql.includes('LIMIT 2000')) return [];
+      assert.fail('Unexpected analytics SQL: '+sql);
     },
   };
   const db = {
-    user: { count: async () => 4 },
-    company: { count: async () => 2 },
-    membership: { count: async () => 0 },
-    prescriptionReviewRequest: { count: async ({ where }) => (where?.reviewedAt ? 1 : 0) },
+    $queryRaw: async (parts) => {
+      const sql=parts.join('?');
+      assert.match(sql,/NOT (?:p\.|u\.)?is_demo/);
+      if(sql.includes('AS "activeCompanies"'))return [{users:4,activeCompanies:2,hospitals:2,doctors:0,callCenterAgents:0}];
+      if(sql.includes('AS "reviewsPendingRequests"'))return [{reviewsPendingRequests:0,reviewsCompletedToday:1}];
+      assert.fail('Unexpected analytics SQL: '+sql);
+    },
     $transaction: async (fn) => fn(tx),
   };
   const accounts = { current: async () => ({ id: 'op-1', platformRole: 'OPERATOR' }) };
