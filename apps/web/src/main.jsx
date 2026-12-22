@@ -3985,6 +3985,10 @@ function Portal() {
                       <div className="record" key={doc.id}>
                         <div>
                           <strong>{label[doc.kind]}</strong>
+                          {doc.dependentId && (() => {
+                            const dep = careDependents.find((d) => d.id === doc.dependentId);
+                            return dep?.fullName ? <span className="badge" style={{ marginInlineStart: "0.4rem" }}>{dep.fullName}</span> : null;
+                          })()}
                           <small>
                             {day(doc.createdAt)}
                             {canManageModels && (
@@ -4087,7 +4091,14 @@ function Portal() {
                 </div>
               </>
             ))}
-          {page === "trends" && <LabTrendsAndInteractions api={api} />}
+          {page === "trends" && (
+            <>
+              <LabTrendsAndInteractions api={api} />
+              <div style={{ marginTop: "1rem" }}>
+                <ReportAiAssistant documents={documents} saving={saving} />
+              </div>
+            </>
+          )}
           {page === "reviews" && (
             <ReviewsCenterPage
               api={api}

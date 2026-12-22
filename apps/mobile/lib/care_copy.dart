@@ -172,6 +172,8 @@ class CareCopy {
     'SLOT_UNAVAILABLE': 'هذا الموعد لم يعد متاحًا. يرجى اختيار وقت آخر.',
     'SLOT_FACILITY_MISMATCH':
         'هذا الموعد لا يتبع نفس المنشأة الطبية المحددة. يرجى اختيار وقت آخر.',
+    'SLOT_SPECIALTY_MISMATCH':
+        'هذا الموعد لا يتبع التخصص الطبي المحدد. يرجى اختيار طبيب أو وقت آخر.',
     'APPOINTMENT_NOT_CANCELLABLE':
         'لا يمكن إلغاء أو تعديل هذا الموعد بعد انتهاء المهلة المسموحة أو بعد تغيّر حالته.',
     'DEPENDENT_NOT_OWNED': 'ملف العائلة المحدد غير مرتبط بحسابك.',
@@ -193,13 +195,50 @@ class CareCopy {
         : text;
   }
 
+  /// Parse an ISO timestamp into Cairo wall-clock (year, month, day, hour, minute)
+  /// without ever converting to the device's local timezone.
+  /// Honors explicit +HH:MM/-HH:MM offset in the string (per contract A5),
+  /// and applies Africa/Cairo DST (UTC+3 last Friday of April → last Thursday of October, else UTC+2) for UTC/Z strings.
+  static DateTime? _cairoWallClock(String? iso) {
+    if (iso == null || iso.isEmpty) return null;
+    final offsetMatch = RegExp(
+      r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?([+-])(\d{2}):(\d{2})$',
+    ).firstMatch(iso.trim());
+    if (offsetMatch != null) {
+      return DateTime.utc(
+        int.parse(offsetMatch.group(1)!),
+        int.parse(offsetMatch.group(2)!),
+        int.parse(offsetMatch.group(3)!),
+        int.parse(offsetMatch.group(4)!),
+        int.parse(offsetMatch.group(5)!),
+      );
+    }
+    final parsed = DateTime.tryParse(iso)?.toUtc();
+    if (parsed == null) return null;
+    final offsetHours = _isCairoDst(parsed) ? 3 : 2;
+    return parsed.add(Duration(hours: offsetHours));
+  }
+
+  static bool _isCairoDst(DateTime utc) {
+    final year = utc.year;
+    final lastAprDay = DateTime.utc(year, 4, 30);
+    final aprOffset = (lastAprDay.weekday - DateTime.friday + 7) % 7;
+    final dstStartUtc =
+        DateTime.utc(year, 4, 30 - aprOffset, 0).subtract(const Duration(hours: 2));
+    final lastOctDay = DateTime.utc(year, 10, 31);
+    final octOffset = (lastOctDay.weekday - DateTime.thursday + 7) % 7;
+    final dstEndUtc =
+        DateTime.utc(year, 10, 31 - octOffset, 24).subtract(const Duration(hours: 3));
+    return !utc.isBefore(dstStartUtc) && utc.isBefore(dstEndUtc);
+  }
+
   static String formatDate(String? iso) {
     if (iso == null || iso.isEmpty) return '—';
     final dateOnly = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(iso);
     if (dateOnly != null) {
       return '${dateOnly.group(3)}/${dateOnly.group(2)}/${dateOnly.group(1)}';
     }
-    final d = DateTime.tryParse(iso)?.toLocal();
+    final d = _cairoWallClock(iso);
     if (d == null) return '—';
     final dd = d.day.toString().padLeft(2, '0');
     final mm = d.month.toString().padLeft(2, '0');
@@ -208,7 +247,7 @@ class CareCopy {
 
   static String formatTime(String? iso) {
     if (iso == null || iso.isEmpty) return '—';
-    final d = DateTime.tryParse(iso)?.toLocal();
+    final d = _cairoWallClock(iso);
     if (d == null) return '—';
     final hh = d.hour.toString().padLeft(2, '0');
     final min = d.minute.toString().padLeft(2, '0');

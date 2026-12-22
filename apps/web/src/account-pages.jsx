@@ -611,7 +611,7 @@ export function PlatformModels({ api, run, saving }) {
   };
 
   return <>
-    <SectionTitle title="إدارة الموديلز" detail="اختر المزوّد (Google Gemini أو ChatGPT أو Claude أو Ollama محلي أو ملف GGUF للموبايل) وأضف الـ API Key الخاص به." />
+    <SectionTitle title="إدارة نماذج الذكاء الاصطناعي" detail="اختر المزوّد (Google Gemini أو ChatGPT أو Claude أو Ollama محلي أو ملف GGUF للموبايل) وأضف الـ API Key الخاص به." />
     <section className="panel">
       <h2>إضافة موديل جديد</h2>
       {formError && (
