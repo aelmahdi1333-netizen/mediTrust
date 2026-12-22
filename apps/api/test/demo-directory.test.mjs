@@ -23,6 +23,9 @@ test('Cairo timestamp uses facility offset independent of server TZ and across D
 });
 test('demo seed idempotency, marker integrity, existing contract flow and safe cleanup', {timeout:60000},async t=>{
  const f=await bookingFixture(t),now=new Date();
+ const docIds=[],aiIds=[];
+ async function document(patientId,providerId,dependentId=null){const id=randomUUID();docIds.push(id);return f.owner.document.create({data:{id,patientId,providerId,dependentId,kind:'LAB_REPORT',status:'FAILED',objectKey:'test/'+id,sha256:id.replaceAll('-','').repeat(2)}});}
+ async function question(patientId){const id=randomUUID();aiIds.push(id);return f.owner.aiQuestion.create({data:{id,patientId,question:'TEST question',answer:'TEST answer',model:'TEST model'}});}
  const counts=async()=>{const [r]=await f.owner.$queryRaw`SELECT
  (SELECT count(*)::int FROM "User" WHERE is_demo) AS users,
  (SELECT count(*)::int FROM "Company" WHERE is_demo) AS companies,
@@ -35,8 +38,17 @@ test('demo seed idempotency, marker integrity, existing contract flow and safe c
  (SELECT count(*)::int FROM "Appointment" WHERE is_demo) AS bookings,
  (SELECT count(*)::int FROM "PatientProfile" WHERE is_demo) AS patients`;return r;};
  try{
+  const holderDoc=await document(f.alice.patientId,f.provider.id);
+  await question(f.alice.patientId);
+  const before=await f.api('GET','/operations/analytics',f.operator,200);
+  assert.ok(before.totals.totalDocuments>=1&&before.totals.aiQuestionsTotal>=1);
   await seedDemoDirectory(f.owner,now);
   const first=await counts();
+  const [demoPatient]=await f.owner.$queryRaw`SELECT id FROM "PatientProfile" WHERE is_demo`;
+  const demoDoc=await document(demoPatient.id,null),demoQuestion=await question(demoPatient.id);
+  const after=await f.api('GET','/operations/analytics',f.operator,200);
+  assert.deepEqual(after,before,'Demo rows must not inflate any analytics counter or chart');
+  await f.owner.document.delete({where:{id:demoDoc.id}});await f.owner.aiQuestion.delete({where:{id:demoQuestion.id}});
   assert.equal(first.providers,6);assert.equal(first.specialties,12);assert.equal(first.doctors,30);assert.equal(first.companies,6);assert.equal(first.users,32);assert.equal(first.memberships,30);assert.equal(first.links,30);assert.equal(first.patients,1);assert.ok(first.slots>0&&first.bookings>0);
   await assert.rejects(()=>f.owner.$executeRaw`UPDATE "Provider" SET is_demo=false WHERE is_demo=true`);
   const repeat=await seedDemoDirectory(f.owner,now);assert.equal(repeat.slotsCreated,0);assert.equal(repeat.bookingsCreated,0);assert.deepEqual(await counts(),first);
@@ -71,12 +83,23 @@ test('demo seed idempotency, marker integrity, existing contract flow and safe c
   const b=await book(selected[1],f.dependent.id);assert.equal(b.dependentId,f.dependent.id);
   const moved=(await f.api('POST','/me/appointments/'+b.id+'/reschedule',f.alice,200,{slotId:selected[2].slotId})).appointment;assert.equal(moved.scheduledFor,selected[2].startsAt);
   const read=await f.api('GET','/me/appointments?dependentId='+f.dependent.id,f.alice,200);assert.equal(read.items[0].id,b.id);keys(read.items[0],apptKeys);
+  const dependentDoc=await document(f.alice.patientId,provider.id,f.dependent.id);
+  const secondDoc=await document(f.alice.patientId,provider.id);
   const docs=await f.api('GET','/me/documents',f.alice,200);assert.ok(Array.isArray(docs));
-  await assert.rejects(()=>removeDemoDirectory(f.owner));assert.deepEqual(await counts(),first);
+  assert.equal(docs.find(d=>d.id===holderDoc.id).dependentId,null);
+  assert.equal(docs.find(d=>d.id===dependentDoc.id).dependentId,f.dependent.id);
+  const scoped=await f.api('GET','/me/documents?dependentId='+f.dependent.id,f.alice,200);
+  assert.deepEqual(scoped.map(d=>[d.id,d.dependentId]),[[dependentDoc.id,f.dependent.id]]);
+  await assert.rejects(()=>removeDemoDirectory(f.owner),e=>/Appointment: 2/.test(e.message)&&/Document: 2/.test(e.message)&&/first/.test(e.message));
+  assert.deepEqual(await counts(),first);
+  assert.equal(await f.owner.document.count({where:{id:{in:[holderDoc.id,dependentDoc.id,secondDoc.id]}}}),3);
+  assert.equal(await f.owner.appointment.count({where:{patientId:f.alice.patientId}}),2);
+  await f.owner.document.deleteMany({where:{id:{in:[dependentDoc.id,secondDoc.id]}}});
   await f.api('POST','/me/appointments/'+b.id+'/cancel',f.alice,200,{});
   await f.owner.appointment.deleteMany({where:{patientId:f.alice.patientId}});
   const topup=await seedDemoDirectory(f.owner,new Date(now.getTime()+86400000));assert.ok(topup.slotsCreated>0);
   await removeDemoDirectory(f.owner);assert.ok(Object.values(await counts()).every(v=>v===0));
+  assert.ok(await f.owner.document.findUnique({where:{id:holderDoc.id}}));
   assert.ok(await f.owner.provider.findUnique({where:{id:f.provider.id}}));assert.ok(await f.owner.user.findUnique({where:{id:f.alice.id}}));
- }finally{await f.owner.appointment.deleteMany({where:{patientId:f.alice.patientId}});await removeDemoDirectory(f.owner);}
+ }finally{await f.owner.document.deleteMany({where:{id:{in:docIds}}});await f.owner.aiQuestion.deleteMany({where:{id:{in:aiIds}}});await f.owner.appointment.deleteMany({where:{patientId:f.alice.patientId}});await removeDemoDirectory(f.owner);}
 });

@@ -31,7 +31,7 @@ export type EntryInput = { kind: EntryKind; title: string; details?: unknown; oc
 const entrySelect = { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true,
   documentId: true, editedAt: true, archivedAt: true, version: true } as const;
 const docSelect = { id: true, kind: true, status: true, mimeType: true, createdAt: true, version: true, draft: true, provider: true,
-  requestedProvider: true } as const;
+  requestedProvider: true, dependentId: true } as const;
 const taskSelect = { id: true, kind: true, title: true, dueAt: true, completedAt: true } as const;
 const activityActions = ['medical.entry.created', 'medical.entry.edited', 'medical.entry.archived', 'medical.entry.restored',
   'medical.timeline.exported', 'medical.document.created', 'medical.document.read',

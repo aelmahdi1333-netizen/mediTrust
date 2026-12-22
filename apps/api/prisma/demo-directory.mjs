@@ -95,18 +95,33 @@ export async function seedDemoDirectory(db,now=new Date()){
   return {providers:facilities.length,specialties:specialties.length,doctors:30,slotsCreated,bookingsCreated};
  },{timeout:120000});
 }
+class DemoRemovalBlocked extends Error {
+ constructor(counts){
+  const blockers=Object.entries(counts).filter(([,count])=>count>0).map(([table,count])=>table+': '+count);
+  super('Demo removal refused — blocking rows ('+blockers.join(', ')+'). Resolve or delete these records first through authorized workflows; no rows were removed.');
+ }
+}
 export async function removeDemoDirectory(db){
  return db.$transaction(async tx=>{
   await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('meditrust-directory-demo-v1',0))) AS lock`;
-  // Serialize writes to cascading children during preflight and removal.
-  await tx.$executeRaw`LOCK TABLE "ProviderSpecialty", "IdempotencyKey", "PushSubscription" IN SHARE ROW EXCLUSIVE MODE`;
-  // Prevent cascades into unmarked records; FK restrictions protect other real references.
-  const [blocked]=await tx.$queryRaw`SELECT (
-    EXISTS(SELECT 1 FROM "ProviderSpecialty" x JOIN "Provider" p ON p.id=x."providerId" WHERE p.is_demo AND NOT x.is_demo)
-    OR EXISTS(SELECT 1 FROM "IdempotencyKey" k JOIN "Appointment" a ON a.id=k."appointmentId" WHERE a.is_demo)
-    OR EXISTS(SELECT 1 FROM "PushSubscription" s JOIN "User" u ON u.id=s."userId" WHERE u.is_demo)
-  ) AS blocked`;
-  if(blocked.blocked)throw Error('Demo removal refused: non-demo records reference demo data');
+  // Keep the preflight stable until deletion; never cascade into non-demo rows.
+  await tx.$executeRaw`LOCK TABLE "Appointment", "Document", "ProviderSpecialty", "IdempotencyKey", "PushSubscription" IN SHARE ROW EXCLUSIVE MODE`;
+  const [blocked]=await tx.$queryRaw`SELECT
+    (SELECT count(*)::int FROM "Appointment" a
+       JOIN "PatientProfile" p ON p.id=a."patientId"
+       JOIN "User" u ON u.id=a."createdByUserId"
+       JOIN "DoctorProfile" d ON d.id=a."doctorProfileId"
+       JOIN "Provider" f ON f.id=a."providerId"
+       LEFT JOIN "Specialty" s ON s.id=a."specialtyId"
+       LEFT JOIN "AvailabilitySlot" t ON t.id=a."slotId"
+       WHERE NOT a.is_demo AND (p.is_demo OR u.is_demo OR d.is_demo OR f.is_demo OR s.is_demo OR t.is_demo)) AS "Appointment",
+    (SELECT count(*)::int FROM "Document" d JOIN "PatientProfile" p ON p.id=d."patientId"
+       LEFT JOIN "Provider" f ON f.id=d."providerId" WHERE p.is_demo OR f.is_demo) AS "Document",
+    (SELECT count(*)::int FROM "ProviderSpecialty" x JOIN "Provider" p ON p.id=x."providerId"
+       JOIN "Specialty" s ON s.id=x."specialtyId" WHERE NOT x.is_demo AND (p.is_demo OR s.is_demo)) AS "ProviderSpecialty",
+    (SELECT count(*)::int FROM "IdempotencyKey" k JOIN "Appointment" a ON a.id=k."appointmentId" WHERE a.is_demo) AS "IdempotencyKey",
+    (SELECT count(*)::int FROM "PushSubscription" s JOIN "User" u ON u.id=s."userId" WHERE u.is_demo) AS "PushSubscription"`;
+  if(Object.values(blocked).some(count=>count>0))throw new DemoRemovalBlocked(blocked);
   const removed={};
   for(const name of ['Appointment','AvailabilitySlot','DoctorProfile','ProviderSpecialty','Provider','Specialty','Membership','Company','PatientProfile','User']){
    removed[name]=await tx.$executeRaw(Prisma.sql`DELETE FROM ${table(name)} WHERE is_demo=true`);
@@ -121,6 +136,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  if(!url)throw Error('MIGRATION_DATABASE_URL is required (explicit migration-owner connection)');
  const db=new PrismaClient({adapter:new PrismaPg({connectionString:url})});
  try {console.log(JSON.stringify(await (command==='seed'?seedDemoDirectory(db):removeDemoDirectory(db))));}
- catch {console.error('Demo operation failed; transaction rolled back. Check migration state, collisions or real references.');process.exitCode=1;}
+ catch (error) {console.error(error instanceof DemoRemovalBlocked?error.message:'Demo operation failed; transaction rolled back. Check migration state, collisions or real references.');process.exitCode=1;}
  finally {await db.$disconnect();}
 }

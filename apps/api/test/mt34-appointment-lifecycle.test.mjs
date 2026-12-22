@@ -12,7 +12,7 @@ test('MT34: cancellation, reschedule, cutoff and owner isolation',async t=>{
  const start=new Date(Date.now()+90*60000),end=new Date(start.getTime()+30*60000);
  const near=(await f.api('POST','/operations/directory/slots',f.operator,201,{doctorUserId:f.doctor.id,providerId:f.provider.id,startsAt:start.toISOString(),endsAt:end.toISOString()})).id;
  const b=(await f.api('POST','/me/appointments',f.alice,201,{doctorUserId:f.doctor.id,providerId:f.provider.id,specialtyId:f.doctorProfile.specialtyId,slotId:near},randomUUID())).appointment;
- const conflict=await f.api('POST','/me/appointments/'+b.id+'/cancel',f.alice,409,{});assert.match(conflict.message,/APPOINTMENT_NOT_CANCELLABLE.*120/);
+ const conflict=await f.api('POST','/me/appointments/'+b.id+'/cancel',f.alice,409,{});assert.equal(conflict.message,'APPOINTMENT_NOT_CANCELLABLE');assert.equal(conflict.cutoffMinutes,120);
  const deletion=await f.owner.supportRequest.create({data:{userId:f.alice.id,kind:'DELETION',message:'TEST purge'}});
  await f.api('POST','/operations/deletion-requests/'+deletion.id+'/execute',f.operator,201,{});
  assert.equal(await f.owner.appointment.count({where:{patientId:f.alice.patientId}}),0);

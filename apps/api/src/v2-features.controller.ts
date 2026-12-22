@@ -1357,35 +1357,60 @@ export class V2FeaturesController {
     startOfToday.setUTCHours(0, 0, 0, 0);
     const sevenDaysAgo = new Date(startOfToday.getTime() - 6 * 86_400_000);
 
-    const [
-      users, activeCompanies, hospitals, doctors, callCenterAgents, reviewsPendingRequests, reviewsVerified, reviewsCompletedToday, openSupport,
+    // Demo markers are intentionally ignored by Prisma; keep all analytics filters in SQL.
+    const [{ users, activeCompanies, hospitals, doctors, callCenterAgents },
+      { reviewsPendingRequests, reviewsCompletedToday }, openSupport,
       { totalDocuments, failedDocuments, aiQuestionsTotal, aiQuestionsToday, docsByStatus, aiByModel, recentDocs, recentAi },
     ] = await Promise.all([
-      this.db.user.count(),
-      this.db.company.count({ where: { status: 'ACTIVE', type: 'COMPANY' } }),
-      this.db.company.count({ where: { status: 'ACTIVE', type: 'HOSPITAL' } }),
-      this.db.membership.count({ where: { role: 'DOCTOR', endedAt: null } }),
-      this.db.membership.count({ where: { role: 'CALL_CENTER', endedAt: null } }),
-      this.db.prescriptionReviewRequest.count({ where: { status: { in: ['SUBMITTED', 'IN_REVIEW', 'REFERRED_TO_DOCTOR'] } } }),
-      this.db.prescriptionReviewRequest.count({ where: { status: 'VERIFIED' } }),
-      this.db.prescriptionReviewRequest.count({ where: { status: 'VERIFIED', reviewedAt: { gte: startOfToday } } }),
+      this.db.$queryRaw<Array<{ users:number; activeCompanies:number; hospitals:number; doctors:number; callCenterAgents:number }>>`
+        SELECT
+          (SELECT count(*)::int FROM "User" WHERE NOT is_demo) AS users,
+          (SELECT count(*)::int FROM "Company" WHERE NOT is_demo AND status='ACTIVE' AND type='COMPANY') AS "activeCompanies",
+          (SELECT count(*)::int FROM "Company" WHERE NOT is_demo AND status='ACTIVE' AND type='HOSPITAL') AS hospitals,
+          (SELECT count(*)::int FROM "Membership" m JOIN "User" u ON u.id=m."userId" JOIN "Company" c ON c.id=m."companyId"
+           WHERE NOT m.is_demo AND NOT u.is_demo AND NOT c.is_demo AND m.role='DOCTOR' AND m."endedAt" IS NULL) AS doctors,
+          (SELECT count(*)::int FROM "Membership" m JOIN "User" u ON u.id=m."userId" JOIN "Company" c ON c.id=m."companyId"
+           WHERE NOT m.is_demo AND NOT u.is_demo AND NOT c.is_demo AND m.role='CALL_CENTER' AND m."endedAt" IS NULL) AS "callCenterAgents"`.then(rows=>rows[0]),
+      this.db.$queryRaw<Array<{ reviewsPendingRequests:number; reviewsCompletedToday:number }>>`
+        SELECT count(*) FILTER(WHERE r.status IN ('SUBMITTED','IN_REVIEW','REFERRED_TO_DOCTOR'))::int AS "reviewsPendingRequests",
+               count(*) FILTER(WHERE r.status='VERIFIED' AND r."reviewedAt">=${startOfToday})::int AS "reviewsCompletedToday"
+        FROM "PrescriptionReviewRequest" r JOIN "PatientProfile" p ON p.id=r."patientId"
+        JOIN "User" u ON u.id=p."userId" LEFT JOIN "Company" c ON c.id=r."companyId"
+        WHERE NOT p.is_demo AND NOT u.is_demo AND NOT coalesce(c.is_demo,false)`.then(rows=>rows[0]),
       this.db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT set_config('medical.support_operator', 'yes', true)`;
-        return tx.supportRequest.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } });
+        const [count] = await tx.$queryRaw<Array<{ count:number }>>`
+          SELECT count(*)::int AS count FROM "SupportRequest" r JOIN "User" u ON u.id=r."userId"
+          WHERE NOT u.is_demo AND r.status IN ('OPEN','IN_PROGRESS')`;
+        return count.count;
       }),
       this.db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT set_config('medical.analytics_operator', 'yes', true)`;
-        const [td, fd, aqt, aqd, dbs, abm, rdocs, rai] = await Promise.all([
-          tx.document.count(),
-          tx.document.count({ where: { status: 'FAILED' } }),
-          tx.aiQuestion.count(),
-          tx.aiQuestion.count({ where: { createdAt: { gte: startOfToday } } }),
-          tx.document.groupBy({ by: ['status'], _count: true }),
-          tx.aiQuestion.groupBy({ by: ['model'], _count: true }),
-          tx.document.findMany({ where: { createdAt: { gte: sevenDaysAgo } }, select: { createdAt: true }, take: 2000 }),
-          tx.aiQuestion.findMany({ where: { createdAt: { gte: sevenDaysAgo } }, select: { createdAt: true }, take: 2000 }),
+        const [[docs], [ai], dbs, abm, rdocs, rai] = await Promise.all([
+          tx.$queryRaw<Array<{ totalDocuments:number; failedDocuments:number }>>`
+            SELECT count(*)::int AS "totalDocuments",count(*) FILTER(WHERE d.status='FAILED')::int AS "failedDocuments"
+            FROM "Document" d JOIN "PatientProfile" p ON p.id=d."patientId" JOIN "User" u ON u.id=p."userId"
+            WHERE NOT p.is_demo AND NOT u.is_demo`,
+          tx.$queryRaw<Array<{ aiQuestionsTotal:number; aiQuestionsToday:number }>>`
+            SELECT count(*)::int AS "aiQuestionsTotal",count(*) FILTER(WHERE q."createdAt">=${startOfToday})::int AS "aiQuestionsToday"
+            FROM "AiQuestion" q JOIN "PatientProfile" p ON p.id=q."patientId" JOIN "User" u ON u.id=p."userId"
+            WHERE NOT p.is_demo AND NOT u.is_demo`,
+          tx.$queryRaw<Array<{ status:string; _count:number }>>`
+            SELECT d.status::text AS status,count(*)::int AS "_count" FROM "Document" d
+            JOIN "PatientProfile" p ON p.id=d."patientId" JOIN "User" u ON u.id=p."userId"
+            WHERE NOT p.is_demo AND NOT u.is_demo GROUP BY d.status`,
+          tx.$queryRaw<Array<{ model:string; _count:number }>>`
+            SELECT q.model,count(*)::int AS "_count" FROM "AiQuestion" q
+            JOIN "PatientProfile" p ON p.id=q."patientId" JOIN "User" u ON u.id=p."userId"
+            WHERE NOT p.is_demo AND NOT u.is_demo GROUP BY q.model`,
+          tx.$queryRaw<Array<{ createdAt:Date }>>`
+            SELECT d."createdAt" FROM "Document" d JOIN "PatientProfile" p ON p.id=d."patientId" JOIN "User" u ON u.id=p."userId"
+            WHERE NOT p.is_demo AND NOT u.is_demo AND d."createdAt">=${sevenDaysAgo} LIMIT 2000`,
+          tx.$queryRaw<Array<{ createdAt:Date }>>`
+            SELECT q."createdAt" FROM "AiQuestion" q JOIN "PatientProfile" p ON p.id=q."patientId" JOIN "User" u ON u.id=p."userId"
+            WHERE NOT p.is_demo AND NOT u.is_demo AND q."createdAt">=${sevenDaysAgo} LIMIT 2000`,
         ]);
-        return { totalDocuments: td, failedDocuments: fd, aiQuestionsTotal: aqt, aiQuestionsToday: aqd, docsByStatus: dbs, aiByModel: abm, recentDocs: rdocs, recentAi: rai };
+        return { ...docs, ...ai, docsByStatus: dbs, aiByModel: abm, recentDocs: rdocs, recentAi: rai };
       }),
     ]);
 

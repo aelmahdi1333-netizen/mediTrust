@@ -41,7 +41,7 @@ function serialize(a:Row){
 type Tx=Prisma.TransactionClient;
 type SlotRow={id:string;doctorProfileId:string;providerId:string;specialtyId:string|null;startsAt:Date;endsAt:Date;status:string};
 function unavailable():never{throw new ConflictException('SLOT_UNAVAILABLE');}
-function notCancellable():never{throw new ConflictException('APPOINTMENT_NOT_CANCELLABLE (cutoff '+appointmentLimits().cutoffMinutes+' minutes)');}
+function notCancellable():never{throw new ConflictException({statusCode:409,message:'APPOINTMENT_NOT_CANCELLABLE',error:'Conflict',cutoffMinutes:appointmentLimits().cutoffMinutes});}
 async function verifyDependent(tx:Tx,patientId:string,dependentId:string|null|undefined){
  if(dependentId&&!await tx.familyDependent.findFirst({where:{id:dependentId,patientId},select:{id:true}}))throw new ForbiddenException('DEPENDENT_NOT_OWNED');
 }

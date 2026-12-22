@@ -15,4 +15,8 @@ test('MT32: available slots are authenticated, grouped, bounded, and cannot over
  await f.api('POST','/operations/directory/slots',f.operator,409,{...f.slotBody(5,30),providerId:other.id});
  await f.api('POST','/operations/directory/slots',f.operator,409,f.slotBody(5,30));
  await f.api('GET','/me/doctors/'+f.doctor.id+'/availability?providerId='+f.provider.id+'&from=2026-02-30&to=2026-03-01',f.alice,400);
+ const rangeStart=new Date(Date.parse(date)-86400000),rangeEnd=days=>new Date(rangeStart.getTime()+days*86400000).toISOString().slice(0,10);
+ const rangeUrl=days=>'/me/doctors/'+f.doctor.id+'/availability?providerId='+f.provider.id+'&from='+rangeEnd(0)+'&to='+rangeEnd(days);
+ const tooLong=await f.api('GET',rangeUrl(31),f.alice,400);assert.equal(tooLong.message,'Availability date range must be at most 31 days');
+ const boundary=await f.api('GET',rangeUrl(30),f.alice,200);assert.deepEqual(boundary.days.flatMap(d=>d.slots).map(s=>s.slotId),[id]);
 });
