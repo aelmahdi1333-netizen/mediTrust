@@ -21,6 +21,7 @@ import 'request_error.dart';
 export 'request_error.dart';
 import 'personal_record.dart';
 import 'v2_panels.dart';
+import 'care_copy.dart';
 import 'care_screens.dart';
 import 'care_theme.dart';
 
@@ -1684,10 +1685,7 @@ class _HomeState extends State<Home> {
           ListTile(
             title: Text(activityLabels[item['action']] ?? 'نشاط مسجّل'),
             subtitle: Text(
-              DateTime.parse(item['createdAt'] as String)
-                  .toLocal()
-                  .toString()
-                  .substring(0, 16),
+              CareCopy.formatDateTime(item['createdAt'] as String?),
             ),
           ),
       ];
@@ -2540,10 +2538,7 @@ class _HomeState extends State<Home> {
           child: ListTile(
             title: Text(task['title'] as String),
             subtitle: Text(
-              DateTime.parse(task['dueAt'] as String)
-                  .toLocal()
-                  .toString()
-                  .substring(0, 16),
+              CareCopy.formatDateTime(task['dueAt'] as String?),
             ),
             trailing: TextButton(
               onPressed: busy

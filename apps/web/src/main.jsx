@@ -22,7 +22,6 @@ import { MtDependentSwitcher, MtFormField } from "./care-components.jsx";
 import {
   AppointmentsPage,
   BookingFlowPage,
-  BookingPage,
   CareHomePage,
   DoctorProfilePage,
   DoctorsPage,
@@ -3581,6 +3580,7 @@ function Portal() {
           {page === "specialties" && (
             <SpecialtiesPage
               api={api}
+              onBrowseProviders={() => navigate("providers")}
               onOpenSpecialty={(id) => {
                 setCareSpecialtyId(id);
                 setCareProviderId(null);
@@ -3614,18 +3614,8 @@ function Portal() {
               onBack={() => navigate("doctors")}
               onBook={(doc) => {
                 setCareBookingDoctor(doc);
-                navigate("booking");
+                navigate("booking-flow");
               }}
-            />
-          )}
-          {page === "booking" && (
-            <BookingPage
-              api={api}
-              doctor={careBookingDoctor}
-              dependents={careDependents}
-              activated={user.activatedAt !== null && !user.isGuest}
-              onBack={() => navigate("doctor-detail")}
-              onViewAppointments={() => navigate("appointments")}
             />
           )}
           {page === "booking-flow" && (
@@ -3633,6 +3623,7 @@ function Portal() {
               api={api}
               dependents={careDependents}
               activated={user.activatedAt !== null && !user.isGuest}
+              initialDoctor={careBookingDoctor}
               onViewAppointments={() => navigate("appointments")}
             />
           )}
@@ -4085,9 +4076,6 @@ function Portal() {
                     saving={saving}
                     onChanged={refresh}
                   />
-                  {canManageModels && (
-                    <ReportAiAssistant documents={documents} saving={saving} />
-                  )}
                 </div>
               </>
             ))}

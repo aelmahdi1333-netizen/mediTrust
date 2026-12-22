@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'care_copy.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -220,10 +221,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   subtitle: Text(
-                    DateTime.parse(t['dueAt'] as String)
-                        .toLocal()
-                        .toString()
-                        .substring(0, 16),
+                    CareCopy.formatDateTime(t['dueAt'] as String?),
                   ),
                   trailing: FilledButton.tonal(
                     onPressed: busy
@@ -258,10 +256,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   leading: const Icon(Icons.schedule, color: _v2BrandBlue),
                   title: Text((t['title'] ?? '') as String),
                   subtitle: Text(
-                    DateTime.parse(t['dueAt'] as String)
-                        .toLocal()
-                        .toString()
-                        .substring(0, 16),
+                    CareCopy.formatDateTime(t['dueAt'] as String?),
                   ),
                   trailing: const Icon(Icons.chevron_left, color: _v2BrandBlue),
                   onTap: () => Navigator.pop(context, 'tasks'),

@@ -9,6 +9,15 @@ import 'care_components.dart';
 import 'care_copy.dart';
 import 'care_theme.dart';
 
+/// Typed API error carrying the contract code and Arabic message (no "Exception: " prefix).
+class CareApiError implements Exception {
+  const CareApiError(this.code, this.message);
+  final String code;
+  final String message;
+  @override
+  String toString() => message;
+}
+
 /// Lightweight Shared Contract v1 client for Flutter.
 /// Uses the existing PortalApi's origin and bearer token; zero invented endpoints.
 class CareApi {
@@ -109,9 +118,14 @@ class CareApi {
         final code = parsed is Map
             ? (parsed['message'] ?? parsed['error'] ?? '').toString()
             : '';
-        throw Exception(
-          CareCopy.errors[code] ??
-              (code.isNotEmpty ? code : CareCopy.loadErrorBody),
+        final mapped = CareCopy.errors[code] ??
+            CareCopy.errors.entries
+                .where((e) => code.contains(e.key))
+                .map((e) => e.value)
+                .firstOrNull;
+        throw CareApiError(
+          code,
+          mapped ?? (code.isNotEmpty ? code : CareCopy.loadErrorBody),
         );
       }
       return parsed;
@@ -252,13 +266,27 @@ class CareApi {
   Future<List<Map<String, dynamic>>> appointments({
     required String status,
     String? dependentId,
+    int limit = 50,
+    String? cursor,
   }) async {
-    final res = await _request(
-      'GET',
-      '/me/appointments',
-      query: {'status': status, 'dependentId': dependentId},
-    ) as Map;
-    return _list(res['items']);
+    final collected = <Map<String, dynamic>>[];
+    String? next = cursor;
+    for (var i = 0; i < 10; i++) {
+      final res = await _request(
+        'GET',
+        '/me/appointments',
+        query: {
+          'status': status,
+          'dependentId': dependentId,
+          'limit': '$limit',
+          'cursor': next,
+        },
+      ) as Map;
+      collected.addAll(_list(res['items']));
+      next = res['nextCursor']?.toString();
+      if (next == null || next.isEmpty) break;
+    }
+    return collected;
   }
 
   Future<Map<String, dynamic>> createAppointment({
@@ -532,11 +560,20 @@ class _ProvidersScreenState extends State<ProvidersScreen> {
       _error = null;
     });
     try {
-      final res = await widget.api.providers(
-        q: _searchCtrl.text.trim(),
-        type: _type,
-      );
-      if (mounted) setState(() => _items = CareApi._list(res['items']));
+      final collected = <Map<String, dynamic>>[];
+      String? cursor;
+      for (var i = 0; i < 10; i++) {
+        final res = await widget.api.providers(
+          q: _searchCtrl.text.trim(),
+          type: _type,
+          limit: 50,
+          cursor: cursor,
+        );
+        collected.addAll(CareApi._list(res['items']));
+        cursor = res['nextCursor']?.toString();
+        if (cursor == null || cursor.isEmpty) break;
+      }
+      if (mounted) setState(() => _items = collected);
     } catch (e) {
       if (mounted) setState(() => _error = CareCopy.errorMessage(e));
     } finally {
@@ -1235,15 +1272,28 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                     MtButton(
                       label: CareCopy.doctorsBookButton,
                       variant: MtButtonVariant.raised,
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => BookingScreen(
-                            api: widget.api,
-                            doctor: doc,
-                            activated: widget.activated,
+                      onPressed: () {
+                        final provId = (widget.providerId ?? doc['providerId'])?.toString() ?? '';
+                        final specId = (widget.specialtyId ?? doc['specialtyId'])?.toString() ?? '';
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => BookingFlowDoctorCardScreen(
+                              api: widget.api,
+                              facility: {
+                                'id': provId,
+                                'name': doc['providerName']?.toString() ?? '',
+                              },
+                              specialty: {
+                                'id': specId,
+                                'nameAr': doc['specialtyNameAr']?.toString() ?? '',
+                                'nameEn': doc['specialtyNameEn']?.toString() ?? '',
+                              },
+                              doctorSummary: doc,
+                              activated: widget.activated,
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -1278,7 +1328,8 @@ class BookingScreen extends StatefulWidget {
 
 class _BookingScreenState extends State<BookingScreen> {
   final _reasonCtrl = TextEditingController();
-  late final String _idempotencyKey;
+  String? _attemptFingerprint;
+  String? _attemptKey;
   List<Map<String, dynamic>> _days = const [];
   List<Map<String, dynamic>> _dependents = const [];
   String? _selectedDate;
@@ -1292,7 +1343,6 @@ class _BookingScreenState extends State<BookingScreen> {
   @override
   void initState() {
     super.initState();
-    _idempotencyKey = CareApi.newIdempotencyKey();
     _load();
   }
 
@@ -1307,7 +1357,7 @@ class _BookingScreenState extends State<BookingScreen> {
       _loading = true;
       _error = null;
     });
-    final now = DateTime.now();
+    final now = CareCopy.cairoToday();
     final to = now.add(const Duration(days: 30));
     try {
       final results = await Future.wait([
@@ -1349,20 +1399,38 @@ class _BookingScreenState extends State<BookingScreen> {
       setState(() => _error = CareCopy.bookingReasonTooLong);
       return;
     }
+    final doctorUserId = widget.doctor['doctorUserId'].toString();
+    final providerId = _selectedSlot!['providerId'].toString();
+    final slotId = _selectedSlot!['slotId'].toString();
+    final effectiveSpecId = widget.specialtyId ?? widget.doctor['specialtyId']?.toString();
+    final fingerprint = jsonEncode({
+      'doctorUserId': doctorUserId,
+      'providerId': providerId,
+      'specialtyId': effectiveSpecId,
+      'slotId': slotId,
+      'dependentId': _dependentId,
+      'reason': _reasonCtrl.text.trim(),
+    });
+    if (_attemptFingerprint != fingerprint || _attemptKey == null) {
+      _attemptFingerprint = fingerprint;
+      _attemptKey = CareApi.newIdempotencyKey();
+    }
     setState(() {
       _submitting = true;
       _error = null;
     });
     try {
       final appt = await widget.api.createAppointment(
-        doctorUserId: widget.doctor['doctorUserId'].toString(),
-        providerId: _selectedSlot!['providerId'].toString(),
-        specialtyId: widget.specialtyId,
-        slotId: _selectedSlot!['slotId'].toString(),
+        doctorUserId: doctorUserId,
+        providerId: providerId,
+        specialtyId: effectiveSpecId,
+        slotId: slotId,
         dependentId: _dependentId,
         reason: _reasonCtrl.text,
-        idempotencyKey: _idempotencyKey,
+        idempotencyKey: _attemptKey!,
       );
+      _attemptFingerprint = null;
+      _attemptKey = null;
       if (mounted) setState(() => _confirmed = appt);
     } catch (e) {
       if (mounted) setState(() => _error = CareCopy.errorMessage(e));

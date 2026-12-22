@@ -168,14 +168,23 @@ export const CARE_COPY = {
   },
 };
 
+function matchCareErrorCode(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (CARE_COPY.errors[trimmed]) return CARE_COPY.errors[trimmed];
+  for (const [key, msg] of Object.entries(CARE_COPY.errors)) {
+    if (trimmed.startsWith(`${key} `) || trimmed.startsWith(`${key}(`) || trimmed.startsWith(`${key}:`)) {
+      return msg;
+    }
+  }
+  return null;
+}
+
 export function careErrorMessage(err) {
-  const code = err?.code || err?.error || err?.message;
-  if (typeof code === 'string' && CARE_COPY.errors[code]) {
-    return CARE_COPY.errors[code];
-  }
-  if (typeof err?.message === 'string' && CARE_COPY.errors[err.message]) {
-    return CARE_COPY.errors[err.message];
-  }
+  const fromCode = matchCareErrorCode(err?.code || err?.error);
+  if (fromCode) return fromCode;
+  const fromMsg = matchCareErrorCode(err?.message);
+  if (fromMsg) return fromMsg;
   return err?.message || CARE_COPY.loadErrorBody;
 }
 

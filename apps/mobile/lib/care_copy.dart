@@ -186,13 +186,19 @@ class CareCopy {
   };
 
   static String errorMessage(Object err) {
-    final text = err.toString();
+    final text = err.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
     for (final entry in errors.entries) {
       if (text.contains(entry.key)) return entry.value;
     }
     return text.replaceFirst('RequestError(', '').replaceAll(')', '').trim().isEmpty
         ? loadErrorBody
         : text;
+  }
+
+  /// Current calendar date in Africa/Cairo (reuses _cairoWallClock).
+  static DateTime cairoToday() {
+    final cairo = _cairoWallClock(DateTime.now().toUtc().toIso8601String())!;
+    return DateTime.utc(cairo.year, cairo.month, cairo.day);
   }
 
   /// Parse an ISO timestamp into Cairo wall-clock (year, month, day, hour, minute)
