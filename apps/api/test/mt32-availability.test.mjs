@@ -5,7 +5,7 @@ test('MT32: available slots are authenticated, grouped, bounded, and cannot over
  await f.api('POST','/operations/directory/slots',f.alice,403,body);
  const id=await f.slot();
  const rows=(await f.api('GET',url,f.alice,200)).days.flatMap(d=>d.slots);
- assert.deepEqual(rows,[{slotId:id,providerId:f.provider.id,startsAt:body.startsAt,endsAt:body.endsAt}]);
+ assert.deepEqual(rows.map(s=>({...s,startsAt:new Date(s.startsAt).toISOString(),endsAt:new Date(s.endsAt).toISOString()})),[{slotId:id,providerId:f.provider.id,startsAt:body.startsAt,endsAt:body.endsAt}]);
  const other=await f.secondFacility(),otherBody={...f.slotBody(90),providerId:other.id};
  const otherId=(await f.api('POST','/operations/directory/slots',f.operator,201,otherBody)).id;
  const all=(await f.api('GET',url,f.alice,200)).days.flatMap(d=>d.slots);

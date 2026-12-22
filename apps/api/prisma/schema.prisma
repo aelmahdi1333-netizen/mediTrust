@@ -32,6 +32,7 @@ enum MembershipRole {
 }
 
 model User {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   id             String         @id @default(uuid()) @db.Uuid
   subject        String         @unique
   email          String         @unique
@@ -88,6 +89,7 @@ model SupportRequest {
 }
 
 model PatientProfile {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @unique @db.Uuid
   user      User     @relation(fields: [userId], references: [id])
@@ -277,6 +279,7 @@ enum InvoiceStatus {
 }
 
 model Company {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   id                 String        @id @default(uuid()) @db.Uuid
   name               String
   type               CompanyType   @default(COMPANY)
@@ -322,6 +325,7 @@ model BillingInvoice {
 }
 
 model Membership {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   id        String         @id @default(uuid()) @db.Uuid
   companyId String         @db.Uuid
   userId    String         @db.Uuid
@@ -562,6 +566,7 @@ enum ProviderType {
 }
 
 model Provider {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   id String @id @default(uuid()) @db.Uuid
   companyId String @unique @db.Uuid
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
@@ -587,6 +592,7 @@ model Provider {
 }
 
 model Specialty {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   id String @id @default(uuid()) @db.Uuid
   code String @unique
   nameAr String
@@ -600,6 +606,7 @@ model Specialty {
 }
 
 model ProviderSpecialty {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   providerId String @db.Uuid
   provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
   specialtyId String @db.Uuid
@@ -609,6 +616,7 @@ model ProviderSpecialty {
 }
 
 model DoctorProfile {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   id String @id @default(uuid()) @db.Uuid
   userId String @unique @db.Uuid
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -637,6 +645,7 @@ enum SlotStatus {
 }
 
 model AvailabilitySlot {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   id String @id @default(uuid()) @db.Uuid
   doctorProfileId String @db.Uuid
   doctorProfile DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Restrict)
@@ -663,6 +672,7 @@ enum AppointmentStatus {
 }
 
 model Appointment {
+  isDemo Boolean @default(false) @map("is_demo") @ignore
   id String @id @default(uuid()) @db.Uuid
   patientId String @db.Uuid
   patient PatientProfile @relation(fields: [patientId, createdByUserId], references: [id, userId], onDelete: Restrict)
