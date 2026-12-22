@@ -349,7 +349,7 @@ export function ProviderDetailPage({ api, providerId, onBack, onOpenDoctor, onSe
               leading={<MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} />}
               title={[d.title, d.name].filter(Boolean).join(' ')}
               subtitle={[d.specialtyNameAr, d.nextAvailableAt ? `${CARE_COPY.doctorsNextAvailable}: ${formatCareDateTime(d.nextAvailableAt)}` : CARE_COPY.doctorsNoSlotYet].filter(Boolean).join(' · ')}
-              onClick={() => onOpenDoctor(d.doctorUserId)}
+              onClick={() => onOpenDoctor(d.doctorUserId, d.providerId || providerId, d.specialtyId)}
             />
           ))}
         </div>
@@ -490,7 +490,7 @@ export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpe
                 d.providerName,
                 d.nextAvailableAt ? `${CARE_COPY.doctorsNextAvailable}: ${formatCareDateTime(d.nextAvailableAt)}` : CARE_COPY.doctorsNoSlotYet,
               ].filter(Boolean).join(' · ')}
-              onClick={() => onOpenDoctor(d.doctorUserId)}
+              onClick={() => onOpenDoctor(d.doctorUserId, d.providerId || providerId, d.specialtyId)}
             />
           ))}
         </div>
@@ -500,7 +500,7 @@ export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpe
 }
 
 // 7.6 Doctor Profile
-export function DoctorProfilePage({ api, doctorUserId, onBack, onBook }) {
+export function DoctorProfilePage({ api, doctorUserId, providerId, specialtyId, onBack, onBook }) {
   const care = useMemo(() => createCareApi(api), [api]);
   const [doctor, setDoctor] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -509,13 +509,13 @@ export function DoctorProfilePage({ api, doctorUserId, onBack, onBook }) {
   const load = () => {
     setLoading(true);
     setError(null);
-    care.doctorDetail(doctorUserId)
+    care.doctorDetail(doctorUserId, providerId, specialtyId)
       .then((res) => setDoctor(res?.doctor || null))
       .catch((err) => setError(careErrorMessage(err)))
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { if (doctorUserId) load(); }, [api, doctorUserId]);
+  useEffect(() => { if (doctorUserId) load(); }, [api, doctorUserId, providerId, specialtyId]);
 
   if (loading) return <MtLoadingState />;
   if (error) return <MtErrorState message={error} onRetry={load} />;
@@ -585,7 +585,7 @@ export function BookingPage({ api, doctor, dependents = [], activated = true, on
     const { from, to } = defaultRange();
     setLoading(true);
     setError(null);
-    care.doctorAvailability(doctor.doctorUserId, from, to)
+    care.doctorAvailability(doctor.doctorUserId, from, to, doctor.providerId, doctor.specialtyId)
       .then((res) => {
         const list = res?.days || [];
         setDays(list);
@@ -738,7 +738,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
     setNewSlot(null);
     setActionError(null);
     const { from, to } = defaultRange();
-    care.doctorAvailability(appt.doctorUserId, from, to)
+    care.doctorAvailability(appt.doctorUserId, from, to, appt.providerId)
       .then((res) => {
         const list = res?.days || [];
         setAvailDays(list);

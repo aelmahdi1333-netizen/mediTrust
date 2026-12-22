@@ -3565,8 +3565,10 @@ function Portal() {
               api={api}
               providerId={careProviderId}
               onBack={() => navigate("providers")}
-              onOpenDoctor={(id) => {
+              onOpenDoctor={(id, docProviderId, docSpecialtyId) => {
                 setCareDoctorId(id);
+                if (docProviderId) setCareProviderId(docProviderId);
+                if (docSpecialtyId) setCareSpecialtyId(docSpecialtyId);
                 navigate("doctor-detail");
               }}
               onSeeDoctors={(id) => {
@@ -3595,8 +3597,10 @@ function Portal() {
                 setCareSpecialtyId(null);
                 setCareProviderId(null);
               }}
-              onOpenDoctor={(id) => {
+              onOpenDoctor={(id, docProviderId, docSpecialtyId) => {
                 setCareDoctorId(id);
+                if (docProviderId) setCareProviderId(docProviderId);
+                if (docSpecialtyId) setCareSpecialtyId(docSpecialtyId);
                 navigate("doctor-detail");
               }}
             />
@@ -3605,6 +3609,8 @@ function Portal() {
             <DoctorProfilePage
               api={api}
               doctorUserId={careDoctorId}
+              providerId={careProviderId}
+              specialtyId={careSpecialtyId}
               onBack={() => navigate("doctors")}
               onBook={(doc) => {
                 setCareBookingDoctor(doc);
