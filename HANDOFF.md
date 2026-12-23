@@ -26,15 +26,16 @@ Two specifics that keep getting written wrong:
 ## 4. Current state as of 22 December 2026, late evening
 
 - `main` is the stable reference for this file only.
-- `release/v2.9.0` tip is `f36c22a201745fdbb1cee2c16a94e5e82dc6f934`.
-- The live site https://51.21.160.175/ runs `38c55dc`, which is older than the branch tip. Nothing has been deployed from `f36c22a`.
+- `release/v2.9.0` tip is `eebd975740ade2e5dcea3c0735699816861dbc56`.
+- The last reviewed commit is `f36c22a201745fdbb1cee2c16a94e5e82dc6f934`.
+- The live site https://51.21.160.175/ runs `38c55dc`.
 - The demo directory is seeded on the live database: 6 facilities, 12 specialties, 30 doctors. Demo records are named with تجريبي and are marked `is_demo` internally, which never appears in any API response.
 - Verified working on the live site: booking end to end, cancel and slot release, reschedule, and a double confirm producing exactly one booking.
 - Verified working in the backend: demo seed and removal are reversible, double booking is prevented in the database, idempotency is keyed to the payload.
 
 ## 5. Open items
 
-These are the only things between here and the v2.9.0 tag. All are in `apps/web/src`.
+`eebd975` is reviewed and clean. The three items below are fixed at that commit and none of them is verified on the live site yet, which still runs `38c55dc`. All are in `apps/web/src`.
 
 1. The slots step has no loading or error branch. It is now the direct destination from the doctor card, so every Book press briefly shows a false "no slots" state, and a failed availability request leaves the patient on that screen with no retry.
 2. Adding a dependent from inside the booking flow discards the booking, because `navigate` unmounts the flow. The dependents list is also fetched once and never refreshed, so a newly added dependent does not appear without a full reload.
