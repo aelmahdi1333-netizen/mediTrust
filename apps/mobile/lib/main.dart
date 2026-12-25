@@ -21,6 +21,7 @@ import 'request_error.dart';
 export 'request_error.dart';
 import 'personal_record.dart';
 import 'v2_panels.dart';
+import 'care_components.dart';
 import 'care_copy.dart';
 import 'care_screens.dart';
 import 'care_theme.dart';
@@ -33,8 +34,8 @@ const mfaAcr = String.fromEnvironment(
   defaultValue: 'medical-mfa',
 );
 const redirect = 'com.medicalportal.mobile:/oauth2redirect';
-const brandBlue = Color(0xff163569);
-const brandBlueTint = Color(0xffbcd4fa);
+const brandBlue = Color(0xff0b1f3a);
+const brandBlueTint = Color(0xff38bdf8);
 const localAccounts =
     kDebugMode && bool.fromEnvironment('PORTAL_LOCAL_ACCOUNTS');
 
@@ -2907,7 +2908,18 @@ class _HomeState extends State<Home> {
     appBar: account == null
         ? null
         : AppBar(
-            title: Text(account?['name'] as String? ?? 'mediTrust'),
+            title: Row(
+              children: [
+                const MtKhaitBrandMark(size: 30),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    account?['name'] as String? ?? 'mediTrust',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
             actions: [
               IconButton(
                 tooltip: 'الإشعارات',
@@ -3271,29 +3283,63 @@ class SignInView extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: brandBlue,
+                gradient: const LinearGradient(
+                  begin: Alignment.topRight,
+                  end: Alignment.bottomLeft,
+                  colors: [
+                    Color(0xff0b1f3a),
+                    Color(0xff122d54),
+                    Color(0xff163569),
+                  ],
+                ),
                 borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: const Color(0x3838bdf8),
+                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(
-                    Icons.health_and_safety_outlined,
-                    color: brandBlueTint,
-                    size: 38,
+                  Row(
+                    children: [
+                      const MtKhaitBrandMark(size: 42),
+                      const SizedBox(width: 12),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'mediTrust',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const Text(
+                            'خيط السجل الطبي الموحّد',
+                            style: TextStyle(
+                              color: Color(0xffbae6fd),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
                   Text(
-                    'mediTrust',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: brandBlueTint,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'ملفك الطبي في مكان واحد',
+                    'سجلك الطبي كامل، من أول زيارة',
                     style: theme.textTheme.headlineMedium?.copyWith(
                       color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'ارفع الروشتات والتحاليل، تابع مواعيدك، وشارك بطاقة الطوارئ وQR العيادة بأمان.',
+                    style: TextStyle(
+                      color: Color(0xffcbd9ec),
+                      fontSize: 13.5,
+                      height: 1.6,
                     ),
                   ),
                 ],

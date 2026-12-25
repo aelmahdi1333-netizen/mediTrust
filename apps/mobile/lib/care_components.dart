@@ -3,6 +3,61 @@ import 'package:url_launcher/url_launcher.dart';
 import 'care_copy.dart';
 import 'care_theme.dart';
 
+/// Brand mark: «خيط السجل» (Navy frame + Sky vertical record-thread with 3 clinical nodes).
+class MtKhaitBrandMark extends StatelessWidget {
+  const MtKhaitBrandMark({super.key, this.size = 44});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: MtTokens.navyDeep,
+          borderRadius: BorderRadius.circular(size * 0.28),
+          border: Border.all(
+            color: MtTokens.skyLight.withValues(alpha: 0.38),
+          ),
+        ),
+        child: CustomPaint(
+          painter: _KhaitMarkPainter(),
+        ),
+      );
+}
+
+class _KhaitMarkPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final linePaint = Paint()
+      ..color = MtTokens.skyLight
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(cx, size.height * 0.2),
+      Offset(cx, size.height * 0.8),
+      linePaint,
+    );
+    final nodeFill = Paint()..color = Colors.white;
+    final nodeStroke = Paint()
+      ..color = MtTokens.skyLight
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+    final midFill = Paint()..color = MtTokens.skyLight;
+    final r = size.width * 0.095;
+    for (final frac in [0.26, 0.74]) {
+      final center = Offset(cx, size.height * frac);
+      canvas.drawCircle(center, r, nodeFill);
+      canvas.drawCircle(center, r, nodeStroke);
+    }
+    canvas.drawCircle(Offset(cx, size.height * 0.5), r, midFill);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 /// 1. AppBar (RTL-safe, optional back button and trailing action)
 class MtAppBar extends StatelessWidget implements PreferredSizeWidget {
   const MtAppBar({
@@ -618,6 +673,10 @@ class MtAppointmentCard extends StatelessWidget {
     final dependentName = appointment['dependentName']?.toString();
     final specialty = appointment['specialtyNameAr']?.toString();
     final cancelReason = appointment['cancelReason']?.toString();
+    final rawId = (appointment['id']?.toString() ?? '')
+        .replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+    final bookingRef =
+        rawId.isNotEmpty ? 'MT-${rawId.substring(0, rawId.length < 8 ? rawId.length : 8).toUpperCase()}' : '';
     final canModify =
         status == 'CONFIRMED' && (onCancel != null || onReschedule != null);
 
@@ -643,6 +702,13 @@ class MtAppointmentCard extends StatelessWidget {
               MtStatusChip(status: status),
             ],
           ),
+          if (bookingRef.isNotEmpty) ...[
+            const SizedBox(height: MtTokens.space1),
+            Text(
+              'رقم الحجز: $bookingRef',
+              style: MtTokens.label.copyWith(color: MtTokens.brandAccent),
+            ),
+          ],
           const SizedBox(height: MtTokens.space2),
           Text(
             '${appointment['providerName'] ?? '—'} · ${appointment['providerArea'] ?? ''}',
@@ -819,7 +885,7 @@ class MtSpecialtyTile extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(MtTokens.radiusTile),
-            border: Border.all(color: const Color(0xffe7dfcb)),
+            border: Border.all(color: MtTokens.borderHairline),
           ),
           child: Stack(
             children: [

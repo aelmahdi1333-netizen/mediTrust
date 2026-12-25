@@ -1,37 +1,39 @@
 import 'package:flutter/material.dart';
 
-/// mediTrust design system extension (role-based tokens matching apps/web/src/styles.css).
-/// Existing brandBlue (0xff163569) and Material 3 Directionality.rtl are preserved.
+/// mediTrust «خيط السجل» design system — strict Navy + Sky palette (zero warm/brown/amber/cream).
+/// Mirrors DESIGN.md and apps/web/src/styles.css with Material 3 Directionality.rtl.
 class MtTokens {
   MtTokens._();
 
-  // Colour — contrast checked against WCAG AA/AAA
+  // Colour — strict Navy + Sky palette, contrast checked against WCAG AA/AAA
+  static const Color navyDeep = Color(0xff0b1f3a); // Deep institutional navy (15.8:1 on white)
   static const Color actionPrimary = Color(0xff163569); // 11.4:1 on white (AAA)
-  static const Color actionPrimaryHover = Color(0xff102a55);
-  static const Color actionRaised = Color(0xff1d57b8); // 6.6:1 on white (AA+)
-  static const Color brandAccent = Color(0xff8a6108); // 5.1:1 on #fdf6e3 (AA)
-  static const Color brandAccentSurface = Color(0xfffdf6e3);
+  static const Color actionPrimaryHover = Color(0xff0f2750);
+  static const Color actionRaised = Color(0xff0284c7); // Crisp sky primary CTA
+  static const Color skyLight = Color(0xff38bdf8); // Luminous sky accent on dark navy
+  static const Color brandAccent = Color(0xff0369a1); // 5.9:1 on white (AA+)
+  static const Color brandAccentSurface = Color(0xffe0f2fe); // Cool sky wash
 
-  static const Color surfaceGround = Color(0xffedf3f3); // 13.7:1 ink (AAA)
+  static const Color surfaceGround = Color(0xfff4f8fc); // Cool porcelain page ground
   static const Color surfaceCard = Color(0xffffffff);
-  static const Color surfaceSubtle = Color(0xfff4f8fb);
-  static const Color surfaceSelected = Color(0xffe2ecfb);
-  static const Color primarySoft = Color(0xffbcd4fa);
-  static const Color creamTile = Color(0xfff7f3e8); // Addendum 4 specialty tile
-  static const Color emergencyOrange = Color(0xffc2410c); // Addendum 4 emergency call
-  static const Color emergencyOrangeSurface = Color(0xfffff7ed);
+  static const Color surfaceSubtle = Color(0xfff0f7ff); // Cool sky porcelain
+  static const Color surfaceSelected = Color(0xffe0f2fe);
+  static const Color primarySoft = Color(0xffbae6fd);
+  static const Color creamTile = Color(0xfff0f7ff); // Cool sky porcelain specialty tile (zero cream)
+  static const Color emergencyOrange = Color(0xffb91c1c); // Clinical crimson emergency action (6.4:1 on white)
+  static const Color emergencyOrangeSurface = Color(0xfffef2f2);
 
-  static const Color inkPrimary = Color(0xff102632);
-  static const Color inkMuted = Color(0xff435b64); // 6.7:1 on white (AA+)
+  static const Color inkPrimary = Color(0xff0b1f3a);
+  static const Color inkMuted = Color(0xff475e75); // 6.5:1 on white (AA+)
   static const Color inkOnAction = Color(0xffffffff);
-  static const Color borderHairline = Color(0xffcfdddd);
+  static const Color borderHairline = Color(0xffd7e3f0);
 
-  static const Color danger = Color(0xffa61b1b); // 6.8:1 white on danger
-  static const Color dangerSurface = Color(0xfffdf2f2);
+  static const Color danger = Color(0xffb91c1c); // 6.4:1 white on danger
+  static const Color dangerSurface = Color(0xfffef2f2);
   static const Color success = Color(0xff0e6045); // 6.9:1 on successSurface
   static const Color successSurface = Color(0xffe8f5ef);
-  static const Color warning = Color(0xff7a4b00); // 6.3:1 on warningSurface
-  static const Color warningSurface = Color(0xfffff7e6);
+  static const Color warning = Color(0xff0c4a6e); // Cool sky notice (8.5:1 on #e0f2fe AAA)
+  static const Color warningSurface = Color(0xffe0f2fe);
 
   // Spacing (4px base)
   static const double space1 = 4;
@@ -159,6 +161,33 @@ class MtTokens {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surfaceCard,
+        indicatorColor: surfaceSelected,
+        surfaceTintColor: Colors.transparent,
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return IconThemeData(color: selected ? navyDeep : inkMuted);
+        }),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? navyDeep : inkMuted,
+          );
+        }),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: actionPrimary,
+          foregroundColor: inkOnAction,
+          minimumSize: const Size(0, primaryButtonHeight),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(radiusPill),
+          ),
+        ),
       ),
     );
   }
