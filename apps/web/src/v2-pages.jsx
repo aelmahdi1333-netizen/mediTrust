@@ -1607,12 +1607,12 @@ export function DependentsPage({ api, run, saving, onChanged }) {
     emergencyNotes: "",
   });
 
-  const load = async () => {
+  const load = async (createdId = null) => {
     setLoading(true);
     try {
       const list = await api("/me/dependents");
       setItems(list);
-      onChanged?.(list);
+      onChanged?.(list, createdId);
     } finally {
       setLoading(false);
     }
@@ -1773,13 +1773,15 @@ export function DependentsPage({ api, run, saving, onChanged }) {
                 ...(form.emergencyNotes.trim() ? { emergencyNotes: form.emergencyNotes.trim() } : {}),
               };
               run(async () => {
+                let createdId = null;
                 if (editing) {
                   await api(`/me/dependents/${editing.id}/edit`, { body: payload });
                 } else {
-                  await api("/me/dependents", { body: payload });
+                  const created = await api("/me/dependents", { body: payload });
+                  createdId = created?.id || created?.dependent?.id || null;
                 }
                 resetForm();
-                await load();
+                await load(createdId);
               });
             }}
           >

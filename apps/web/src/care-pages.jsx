@@ -476,10 +476,11 @@ export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpe
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const load = () => {
+  const load = (overrideQ) => {
+    const query = overrideQ !== undefined ? overrideQ : q;
     setLoading(true);
     setError(null);
-    fetchAllPages((p) => care.doctors({ specialtyId, providerId, q, ...p }))
+    fetchAllPages((p) => care.doctors({ specialtyId, providerId, q: query, ...p }))
       .then((list) => setItems(list))
       .catch((err) => setError(careErrorMessage(err)))
       .finally(() => setLoading(false));
@@ -487,13 +488,22 @@ export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpe
 
   useEffect(() => { load(); }, [api, specialtyId, providerId]);
 
+  const clearAllFilters = () => {
+    setQ('');
+    if (specialtyId || providerId) {
+      onClearFilter?.();
+    } else {
+      load('');
+    }
+  };
+
   return (
     <div className="mt-page">
       <MtScreenTitle
         title={CARE_COPY.navDoctors}
         subtitle={CARE_COPY.doctorsSubtitle}
-        action={(specialtyId || providerId) ? (
-          <MtButton variant="ghost" onClick={onClearFilter}>{CARE_COPY.clearFilters}</MtButton>
+        action={(q || specialtyId || providerId) ? (
+          <MtButton variant="ghost" onClick={clearAllFilters}>{CARE_COPY.clearFilters}</MtButton>
         ) : undefined}
       />
 
@@ -504,20 +514,24 @@ export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpe
             className="mt-field-input"
             type="search"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setQ(nextVal);
+              if (nextVal === '') load('');
+            }}
             placeholder={CARE_COPY.doctorsSearchPlaceholder}
           />
         </MtFormField>
         <MtButton type="submit">{CARE_COPY.search}</MtButton>
       </form>
 
-      {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={load} /> : !items.length ? (
+      {loading ? <MtLoadingState /> : error ? <MtErrorState message={error} onRetry={() => load()} /> : !items.length ? (
         <MtEmptyState
           icon="hospital"
           title={CARE_COPY.doctorsEmptyTitle}
           body={CARE_COPY.doctorsEmptyBody}
           actionLabel={(q || specialtyId || providerId) ? CARE_COPY.clearFilters : undefined}
-          onAction={() => { setQ(''); onClearFilter?.(); }}
+          onAction={clearAllFilters}
         />
       ) : (
         <div className="mt-list">
@@ -588,7 +602,15 @@ export function DoctorProfilePage({ api, doctorUserId, providerId, specialtyId, 
         ) : doctor.canBook === false ? (
           <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSlotsAtFacility}</div>
         ) : null}
-        <MtButton variant="raised" disabled={!doctor.specialtyId || doctor.canBook === false} onClick={() => onBook(doctor)}>
+        <MtButton
+          variant="raised"
+          disabled={!(doctor.specialtyId || specialtyId) || doctor.canBook === false}
+          onClick={() => onBook({
+            ...doctor,
+            providerId: doctor.providerId || providerId || doctor.providers?.[0]?.id || '',
+            specialtyId: doctor.specialtyId || specialtyId || '',
+          })}
+        >
           {CARE_COPY.doctorsBookButton}
         </MtButton>
 
@@ -631,6 +653,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
+  const [actionSuccess, setActionSuccess] = useState(null);
   const retryActionRef = useRef(null);
   const [cancelling, setCancelling] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -664,6 +687,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
     setNewDate('');
     setNewSlot(null);
     setActionError(null);
+    setActionSuccess(null);
     setRescheduleLoading(true);
     retryActionRef.current = null;
     const { from, to } = defaultRange();
@@ -671,7 +695,16 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
       .then((res) => {
         const list = res?.days || [];
         setAvailDays(list);
-        if (list.length) setNewDate(list[0].date);
+        if (list.length) {
+          let currentDay = '';
+          if (appt.startsAt) {
+            try {
+              currentDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date(appt.startsAt));
+            } catch {}
+          }
+          const matched = currentDay && list.find((d) => d.date === currentDay);
+          setNewDate(matched ? matched.date : list[0].date);
+        }
       })
       .catch((err) => {
         retryActionRef.current = () => startReschedule(appt);
@@ -685,11 +718,13 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
     if (!cancelling) return;
     setBusy(true);
     setActionError(null);
+    setActionSuccess(null);
     retryActionRef.current = null;
     try {
       await care.cancelAppointment(cancelling.id, cancelReason.trim() || null);
       setCancelling(null);
       setCancelReason('');
+      setActionSuccess('تم إلغاء الموعد بنجاح.');
       load();
     } catch (err) {
       retryActionRef.current = () => confirmCancel();
@@ -703,11 +738,13 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
     if (!rescheduling || !newSlot) return;
     setBusy(true);
     setActionError(null);
+    setActionSuccess(null);
     retryActionRef.current = null;
     try {
       await care.rescheduleAppointment(rescheduling.id, newSlot.slotId);
       setRescheduling(null);
       setNewSlot(null);
+      setActionSuccess('تم إعادة جدولة الموعد بنجاح.');
       load();
     } catch (err) {
       retryActionRef.current = () => confirmReschedule();
@@ -744,6 +781,22 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
         includeAll
         onManage={() => navigate('dependents')}
       />
+
+      {actionSuccess && (
+        <div
+          role="status"
+          style={{
+            padding: '12px 16px',
+            borderRadius: '10px',
+            background: 'var(--mt-success-surface, #e8f5ef)',
+            color: 'var(--mt-success, #0f5132)',
+            fontWeight: 600,
+            marginBottom: '12px',
+          }}
+        >
+          {actionSuccess}
+        </div>
+      )}
 
       {actionError && (
         <MtErrorState
@@ -973,6 +1026,28 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
       .then(([detailRes, availRes]) => {
         if (seq !== reqSeqRef.current) return;
         setDoctorDetail(detailRes?.doctor || detailRes || doc);
+        const list = availRes?.days || [];
+        setDays(list);
+        if (list.length) setSelectedDate(list[0].date);
+        setHasSlots(list.some((d) => Array.isArray(d.slots) && d.slots.length > 0));
+      })
+      .catch((err) => { if (seq === reqSeqRef.current) setError(careErrorMessage(err)); })
+      .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
+  };
+
+  const retrySlots = () => {
+    if (!doctorSummary || !facility?.id || !specialty?.id) return;
+    const seq = ++reqSeqRef.current;
+    setLoading(true);
+    setError(null);
+    const { from, to } = defaultRange();
+    Promise.all([
+      care.doctorDetail(doctorSummary.doctorUserId, facility.id, specialty.id),
+      care.doctorAvailability(doctorSummary.doctorUserId, from, to, facility.id, specialty.id),
+    ])
+      .then(([detailRes, availRes]) => {
+        if (seq !== reqSeqRef.current) return;
+        setDoctorDetail(detailRes?.doctor || detailRes || doctorSummary);
         const list = availRes?.days || [];
         setDays(list);
         if (list.length) setSelectedDate(list[0].date);
@@ -1274,7 +1349,7 @@ export function BookingFlowPage({ api, dependents = [], activated = true, initia
           {loading ? (
             <MtLoadingState />
           ) : error ? (
-            <MtErrorState message={error} onRetry={() => pickDoctor(doctorSummary)} />
+            <MtErrorState message={error} onRetry={retrySlots} />
           ) : (
             <>
               {!activated && <div className="mt-notice-warning" role="status">{CARE_COPY.pendingActivationNotice}</div>}

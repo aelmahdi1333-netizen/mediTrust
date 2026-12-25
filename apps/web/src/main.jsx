@@ -4130,7 +4130,12 @@ function Portal() {
                 api={api}
                 run={run}
                 saving={saving}
-                onChanged={refreshCareDependents}
+                onChanged={(_list, createdId) => {
+                  refreshCareDependents();
+                  if (createdId) {
+                    setCareBookingDraft((prev) => (prev ? { ...prev, dependentId: createdId } : prev));
+                  }
+                }}
               />
             </>
           )}
@@ -4212,7 +4217,14 @@ class PortalErrorBoundary extends React.Component {
 }
 
 const route = location.pathname.replace(/\/$/, "") || "/";
-const Root = { "/": Portal, "/login": AccessPage, "/e": EmergencyPage }[route];
+const Root = {
+  "/": Portal,
+  "/individual": Portal,
+  "/organizations": Portal,
+  "/emergency-card": Portal,
+  "/login": AccessPage,
+  "/e": EmergencyPage,
+}[route];
 createRoot(document.getElementById("root")).render(
   <PortalErrorBoundary>
     {Root ? <Root /> : <PublicInformation page={route} Brand={Brand} />}

@@ -4,7 +4,7 @@
   --dash-muted: #4f666f;
   --dash-border: #d6e1e4;
   display: grid;
-  grid-template-columns: 253px minmax(0, 1fr);
+  grid-template-columns: 272px minmax(0, 1fr);
   min-height: 100vh;
   background: var(--dash-base);
 }
@@ -81,6 +81,7 @@
 }
 .portal-nav button {
   display: flex;
+  align-items: center;
   justify-content: flex-start;
   gap: 0.65rem;
   border: 0;
@@ -88,6 +89,8 @@
   background: transparent;
   font-weight: 550;
   text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
 }
 .portal-nav button:hover {
   background: #254550;
@@ -98,14 +101,17 @@
   font-weight: 750;
 }
 .portal-nav-icon {
+  flex: 0 0 1.3rem;
   width: 1.3rem;
   text-align: center;
   font-size: 1.13rem;
 }
 .portal-nav-count {
+  flex: 0 0 auto;
   margin-inline-start: auto;
-  padding: 0.05rem 0.45rem;
+  padding: 0.1rem 0.45rem;
   border-radius: 0.45rem;
+  line-height: 1.2;
   color: var(--primary);
   background: var(--pale);
 }
@@ -176,6 +182,12 @@
   width: min(1500px, 100%);
   margin-inline: auto;
   padding: 1.2rem clamp(1rem, 3vw, 2.75rem) 3rem;
+}
+.portal-workspace .notice {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.5;
 }
 .portal-workspace .notice:empty {
   display: none;
