@@ -1,0 +1,255 @@
+{
+  "facilities": [
+    {
+      "file": "/demo-media/facilities/fac-01.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/facilities/fac-02.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/facilities/fac-03.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/facilities/fac-04.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/facilities/fac-05.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/facilities/fac-06.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    }
+  ],
+  "doctors": [
+    {
+      "file": "/demo-media/doctors/doc-01.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/doctors/doc-02.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/doctors/doc-03.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/doctors/doc-04.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/doctors/doc-05.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "tE7_jvK-_YU",
+      "author": "Alexandr Podvalny",
+      "pageUrl": "https://unsplash.com/photos/tE7_jvK-_YU"
+    },
+    {
+      "file": "/demo-media/doctors/doc-06.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/doctors/doc-07.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/doctors/doc-08.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "1O8CJy1A7Wo",
+      "author": "mohamad azaam",
+      "pageUrl": "https://unsplash.com/photos/1O8CJy1A7Wo"
+    },
+    {
+      "file": "/demo-media/doctors/doc-09.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "uBb_ZDIrquc",
+      "author": "Jonathan Borba",
+      "pageUrl": "https://unsplash.com/photos/uBb_ZDIrquc"
+    },
+    {
+      "file": "/demo-media/doctors/doc-10.webp",
+      "source": "AI-Generated",
+      "license": "Original generated asset"
+    },
+    {
+      "file": "/demo-media/doctors/doc-11.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "AZDVF4fEcY4",
+      "author": "Muhammad Hicham",
+      "pageUrl": "https://unsplash.com/photos/AZDVF4fEcY4"
+    },
+    {
+      "file": "/demo-media/doctors/doc-12.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "RtakOBTTdvY",
+      "author": "Eros Reyes Cabrera",
+      "pageUrl": "https://unsplash.com/photos/RtakOBTTdvY"
+    },
+    {
+      "file": "/demo-media/doctors/doc-13.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "DPEPYPBZpB8",
+      "author": "Ashkan Forouzani",
+      "pageUrl": "https://unsplash.com/photos/DPEPYPBZpB8"
+    },
+    {
+      "file": "/demo-media/doctors/doc-14.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "-3HE32KRqJs",
+      "author": "Muhammad Hicham",
+      "pageUrl": "https://unsplash.com/photos/-3HE32KRqJs"
+    },
+    {
+      "file": "/demo-media/doctors/doc-15.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "2G73aoMR-Go",
+      "author": "Ike Ellyana",
+      "pageUrl": "https://unsplash.com/photos/2G73aoMR-Go"
+    },
+    {
+      "file": "/demo-media/doctors/doc-16.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "-lWDX-Ezrv4",
+      "author": "Marcus Santos",
+      "pageUrl": "https://unsplash.com/photos/-lWDX-Ezrv4"
+    },
+    {
+      "file": "/demo-media/doctors/doc-17.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "lnlSIsiSjjc",
+      "author": "Siednji Leon",
+      "pageUrl": "https://unsplash.com/photos/lnlSIsiSjjc"
+    },
+    {
+      "file": "/demo-media/doctors/doc-18.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "DlIMgNm1Gv8",
+      "author": "mahdi chaghari",
+      "pageUrl": "https://unsplash.com/photos/DlIMgNm1Gv8"
+    },
+    {
+      "file": "/demo-media/doctors/doc-19.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "ZCztndOWdjs",
+      "author": "Dalton Ngangi",
+      "pageUrl": "https://unsplash.com/photos/ZCztndOWdjs"
+    },
+    {
+      "file": "/demo-media/doctors/doc-20.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "2qyDEhvWEWA",
+      "author": "SoyBreno",
+      "pageUrl": "https://unsplash.com/photos/2qyDEhvWEWA"
+    },
+    {
+      "file": "/demo-media/doctors/doc-21.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "K6cnVC_0RuY",
+      "author": "Nappy",
+      "pageUrl": "https://unsplash.com/photos/K6cnVC_0RuY"
+    },
+    {
+      "file": "/demo-media/doctors/doc-22.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "vIE7XtQ_5ek",
+      "author": "SoyBreno",
+      "pageUrl": "https://unsplash.com/photos/vIE7XtQ_5ek"
+    },
+    {
+      "file": "/demo-media/doctors/doc-23.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "ty86ci2_iCc",
+      "author": "Nappy",
+      "pageUrl": "https://unsplash.com/photos/ty86ci2_iCc"
+    },
+    {
+      "file": "/demo-media/doctors/doc-24.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "dNE6m94RUPA",
+      "author": "nasro azaizia",
+      "pageUrl": "https://unsplash.com/photos/dNE6m94RUPA"
+    },
+    {
+      "file": "/demo-media/doctors/doc-25.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "TPT4pevJEmQ",
+      "author": "Ato Aikins",
+      "pageUrl": "https://unsplash.com/photos/TPT4pevJEmQ"
+    },
+    {
+      "file": "/demo-media/doctors/doc-26.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "no7wWT_g9OA",
+      "author": "SoyBreno",
+      "pageUrl": "https://unsplash.com/photos/no7wWT_g9OA"
+    },
+    {
+      "file": "/demo-media/doctors/doc-27.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "nrRTmzmTZFs",
+      "author": "SoyBreno",
+      "pageUrl": "https://unsplash.com/photos/nrRTmzmTZFs"
+    },
+    {
+      "file": "/demo-media/doctors/doc-28.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "0brvZg5OJSA",
+      "author": "mahdi chaghari",
+      "pageUrl": "https://unsplash.com/photos/0brvZg5OJSA"
+    },
+    {
+      "file": "/demo-media/doctors/doc-29.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "xxP2IgMPMUQ",
+      "author": "Siednji Leon",
+      "pageUrl": "https://unsplash.com/photos/xxP2IgMPMUQ"
+    },
+    {
+      "file": "/demo-media/doctors/doc-30.webp",
+      "source": "Unsplash",
+      "license": "Unsplash License (free commercial use)",
+      "photoId": "xiJgrLN60A0",
+      "author": "nasro azaizia",
+      "pageUrl": "https://unsplash.com/photos/xiJgrLN60A0"
+    }
+  ]
+}

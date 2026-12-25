@@ -50,6 +50,12 @@ class CareApi {
 
   String? photoUrl(String path, String? photoPath) {
     if (photoPath == null || photoPath.isEmpty || origin.isEmpty) return null;
+    if (photoPath.startsWith('http://') || photoPath.startsWith('https://')) {
+      return photoPath;
+    }
+    if (photoPath.startsWith('/')) {
+      return Uri.parse(origin).resolve(photoPath).toString();
+    }
     return Uri.parse(origin).resolve('/v1$path').toString();
   }
 
