@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import sharp from 'sharp';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, Prisma } from '../../../dist/generated/prisma/client.js';
 import { cairoDate, cairoLocalInstant } from '../../../dist/cairo-time.js';
@@ -183,11 +184,22 @@ export const SHOWCASE_DOCTORS = [
   { num: 30, fi: 5, si: 6, name: 'د. باسل نجيب', title: 'أخصائي طب وجراحة العيون', years: 13, qual: 'ماجستير طب وجراحة العيون، جامعة قناة السويس', bioAr: 'كشف النظر وفحص القرنية وعلاج حساسية العين والالتهابات المتكررة.', bioEn: 'Refraction, corneal evaluation, and ocular allergy and infection care.', langs: ['العربية', 'English'] },
 ];
 
-function resolveExistingMedia(relPath) {
-  const clean = relPath.replace(/^\//, '');
-  const webPublic = path.resolve('apps/web/public', clean);
-  const webDist = path.resolve('apps/web/dist', clean);
-  return fs.existsSync(webPublic) || fs.existsSync(webDist) ? relPath : null;
+async function storeDemoPhoto(relWebpPath, ownerUuid) {
+  const clean = relWebpPath.replace(/^\//, '');
+  const candidates = [
+    path.resolve('apps/web/dist', clean),
+    path.resolve('apps/web/public', clean),
+  ];
+  const src = candidates.find((p) => fs.existsSync(p));
+  if (!src) return null;
+  const jpg = await sharp(src).jpeg({ quality: 86, mozjpeg: true }).toBuffer();
+  const digest = createHash('sha256').update(jpg).digest('hex');
+  const objectKey = `directory/${ownerUuid}/${digest}.jpg`;
+  const uploadsRoot = process.env.LOCAL_STORAGE_DIR || process.env.UPLOAD_DIR || '/portal/uploads';
+  const dest = path.resolve(uploadsRoot, objectKey);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, jpg);
+  return objectKey;
 }
 
 async function ensureDemoRow(tx, tableName, key, createFn, updateFn) {
@@ -247,7 +259,8 @@ export async function seedShowcaseDirectory(db, now = new Date()) {
 
     const facilityRefs = [];
     for (const fac of SHOWCASE_FACILITIES) {
-      const facPhoto = resolveExistingMedia(fac.photoPath);
+      const providerUuid = id('provider:' + fac.key);
+      const facPhotoKey = await storeDemoPhoto(fac.photoPath, providerUuid);
       const companyId = await ensureDemoRow(
         tx, 'Company', 'company:' + fac.key,
         (rowId) => tx.company.create({
@@ -270,7 +283,7 @@ export async function seedShowcaseDirectory(db, now = new Date()) {
             phone: fac.phone,
             emergencyPhone: fac.emergencyPhone,
             open24Hours: fac.open24Hours,
-            photoPath: facPhoto,
+            photoObjectKey: facPhotoKey,
             active: true,
           },
         }),
@@ -284,7 +297,7 @@ export async function seedShowcaseDirectory(db, now = new Date()) {
             phone: fac.phone,
             emergencyPhone: fac.emergencyPhone,
             open24Hours: fac.open24Hours,
-            photoPath: facPhoto,
+            photoObjectKey: facPhotoKey,
           },
         }),
       );
@@ -328,7 +341,8 @@ export async function seedShowcaseDirectory(db, now = new Date()) {
       const { fac, companyId, providerId } = facilityRefs[doc.fi];
       const specialtyId = specIds[doc.si];
       const numStr = String(doc.num).padStart(2, '0');
-      const docPhoto = resolveExistingMedia(`/demo-media/doctors/doc-${numStr}.webp`);
+      const doctorUserUuid = id(`doctor-user:${numStr}`);
+      const docPhotoKey = await storeDemoPhoto(`/demo-media/doctors/doc-${numStr}.webp`, doctorUserUuid);
       const email = `doctor${numStr}@demo.meditrust.local`;
 
       const userId = await ensureDemoRow(
@@ -363,7 +377,7 @@ export async function seedShowcaseDirectory(db, now = new Date()) {
             qualifications: doc.qual,
             yearsOfExperience: doc.years,
             languages: doc.langs,
-            photoPath: docPhoto,
+            photoObjectKey: docPhotoKey,
             active: true,
           },
         }),
@@ -376,7 +390,7 @@ export async function seedShowcaseDirectory(db, now = new Date()) {
             qualifications: doc.qual,
             yearsOfExperience: doc.years,
             languages: doc.langs,
-            photoPath: docPhoto,
+            photoObjectKey: docPhotoKey,
           },
         }),
       );
