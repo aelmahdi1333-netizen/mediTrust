@@ -463,9 +463,7 @@ class _HomeState extends State<Home> {
   String pendingMimeType = 'image/jpeg';
   int unreadNotifications = 0;
   List<dynamic> dueNowTasks = [];
-  bool get canManageModels =>
-      account?['platformRole'] == 'OPERATOR' ||
-      ((account?['callCenterMemberships'] as List?)?.isNotEmpty ?? false);
+  bool get canManageModels => account?['platformRole'] == 'OPERATOR';
   List<dynamic> serverMobileModels = [];
   String uploadKind = 'PRESCRIPTION';
   Set<DocumentProcessing> availableProcessing = const {};
@@ -1714,89 +1712,91 @@ class _HomeState extends State<Home> {
               child: const Text('أعد تحميل طرق المعالجة'),
             ),
           ] else ...[
-            Card(
-              margin: const EdgeInsets.symmetric(vertical: 8),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                uploadProcessing == DocumentProcessing.manual
-                                    ? 'طريقة المراجعة: إدخال يدوي'
-                                    : 'المراجعة الافتراضية: الذكاء الاصطناعي (${uploadProcessing.label})',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
+            if (canManageModels) ...[
+              Card(
+                margin: const EdgeInsets.symmetric(vertical: 8),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  uploadProcessing == DocumentProcessing.manual
+                                      ? 'طريقة المراجعة: إدخال يدوي'
+                                      : 'المراجعة الافتراضية: الذكاء الاصطناعي (${uploadProcessing.label})',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  uploadProcessing == DocumentProcessing.manual
+                                      ? 'ستقوم بإدخال ومراجعة بيانات الروشتة يدويًا بعد الرفع.'
+                                      : 'تُراجع الروشتة تلقائيًا بالذكاء الاصطناعي، ويمكنك التغيير في أي وقت.',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => setState(
+                                    () => showProcessingPicker =
+                                        !showProcessingPicker,
+                                  ),
+                            child: Text(
+                              showProcessingPicker ? 'إخفاء' : 'تغيير الطريقة',
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (showProcessingPicker) ...[
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<DocumentProcessing>(
+                          key: ValueKey(uploadProcessing),
+                          initialValue: uploadProcessing,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'طريقة المعالجة',
+                          ),
+                          items: [
+                            for (final mode in availableProcessing)
+                              DropdownMenuItem(
+                                value: mode,
+                                child: Text(
+                                  mode == defaultProcessing &&
+                                          mode != DocumentProcessing.manual
+                                      ? '${mode.label} (افتراضي AI)'
+                                      : mode.label,
                                 ),
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                uploadProcessing == DocumentProcessing.manual
-                                    ? 'ستقوم بإدخال ومراجعة بيانات الروشتة يدويًا بعد الرفع.'
-                                    : 'تُراجع الروشتة تلقائيًا بالذكاء الاصطناعي، ويمكنك التغيير في أي وقت.',
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: busy
+                          ],
+                          onChanged: busy
                               ? null
-                              : () => setState(
-                                  () => showProcessingPicker =
-                                      !showProcessingPicker,
-                                ),
-                          child: Text(
-                            showProcessingPicker ? 'إخفاء' : 'تغيير الطريقة',
-                          ),
+                              : (mode) => setState(() {
+                                  uploadProcessing = mode!;
+                                  userChangedProcessing = true;
+                                  externalProcessingConsent = mode.external;
+                                }),
                         ),
                       ],
-                    ),
-                    if (showProcessingPicker) ...[
-                      const SizedBox(height: 8),
-                      DropdownButtonFormField<DocumentProcessing>(
-                        key: ValueKey(uploadProcessing),
-                        initialValue: uploadProcessing,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'طريقة المعالجة',
-                        ),
-                        items: [
-                          for (final mode in availableProcessing)
-                            DropdownMenuItem(
-                              value: mode,
-                              child: Text(
-                                mode == defaultProcessing &&
-                                        mode != DocumentProcessing.manual
-                                    ? '${mode.label} (افتراضي AI)'
-                                    : mode.label,
-                              ),
-                            ),
-                        ],
-                        onChanged: busy
-                            ? null
-                            : (mode) => setState(() {
-                                uploadProcessing = mode!;
-                                userChangedProcessing = true;
-                                externalProcessingConsent = mode.external;
-                              }),
-                      ),
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-            if (uploadProcessing == DocumentProcessing.local)
-              const Text(
-                'الصورة تتعالج على خادم البوابة من غير إرسالها لمزوّد خارجي. '
-                'الرفع يحتاج اتصال بالبوابة.',
-              ),
+              if (uploadProcessing == DocumentProcessing.local)
+                const Text(
+                  'الصورة تتعالج على خادم البوابة من غير إرسالها لمزوّد خارجي. '
+                  'الرفع يحتاج اتصال بالبوابة.',
+                ),
+            ],
             if (uploadProcessing.external)
               CheckboxListTile(
                 value: externalProcessingConsent,
@@ -1806,7 +1806,9 @@ class _HomeState extends State<Home> {
                         () => externalProcessingConsent = checked ?? false,
                       ),
                 title: Text(
-                  'أوافق على المراجعة الافتراضية للمستند بواسطة ${uploadProcessing.label} (ويمكنني التغيير في أي وقت).',
+                  canManageModels
+                      ? 'أوافق على المراجعة الافتراضية للمستند بواسطة ${uploadProcessing.label} (ويمكنني التغيير في أي وقت).'
+                      : 'أوافق على المعالجة التلقائية للمستند واستخراج البيانات.',
                 ),
                 contentPadding: EdgeInsets.zero,
               ),
@@ -1862,7 +1864,9 @@ class _HomeState extends State<Home> {
               child: ListTile(
                 title: Text(item['kind'] == 'PRESCRIPTION' ? 'روشتة' : 'تحليل'),
                 subtitle: Text(
-                  '${statuses[item['status']] ?? '—'} · ${item['provider'] != null && !(item['provider'] as String).contains(':') && item['provider'] != 'manual' ? item['provider'] : _processingLabel(item['requestedProvider'] as String?)}',
+                  canManageModels
+                      ? '${statuses[item['status']] ?? '—'} · ${item['provider'] != null && !(item['provider'] as String).contains(':') && item['provider'] != 'manual' ? item['provider'] : _processingLabel(item['requestedProvider'] as String?)}'
+                      : (statuses[item['status']] ?? '—'),
                 ),
                 onTap: busy
                     ? null
@@ -2347,7 +2351,8 @@ class _HomeState extends State<Home> {
                     ? null
                     : () => run(() => shareMedicalSummaryReport(api.json)),
               ),
-              if (defaultTargetPlatform == TargetPlatform.android &&
+              if (canManageModels &&
+                  defaultTargetPlatform == TargetPlatform.android &&
                   serverMobileModels.isNotEmpty)
                 ActionChip(
                   avatar: const Icon(Icons.memory, size: 18),

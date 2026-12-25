@@ -898,8 +898,7 @@ export function AiDraftPreview({ doc }) {
       }}
     >
       <small style={{ fontWeight: 700, color: "#163569", display: "block" }}>
-        المراجعة الأولية بواسطة الموديل ({doc.provider || "يدوي"} ·{" "}
-        {doc.kind === "PRESCRIPTION" ? "روشتة" : "تحليل"})
+        النتائج المستخرجة تلقائيًا ({doc.kind === "PRESCRIPTION" ? "روشتة" : "تحليل"})
       </small>
       {Array.isArray(rows) && rows.length > 0 ? (
         <ul style={{ margin: "0.35rem 0 0", paddingInlineStart: "1.1rem", fontSize: "0.9rem" }}>
@@ -1117,7 +1116,7 @@ export function ReviewsCenterPage({ api, run, saving, documents = [], initialDoc
             )}
 
             <label>
-              اختر الروشتة أو التحليل المرفوع (يُرفق مع المراجعة الأولية للموديل)
+              اختر الروشتة أو التحليل المرفوع (يُرفق مع النتائج المستخرجة)
               <select value={documentId} onChange={(e) => setDocumentId(e.target.value)}>
                 <option value="">بدون مستند مرفق (استفسار نصي فقط)</option>
                 {documents.map((d) => (

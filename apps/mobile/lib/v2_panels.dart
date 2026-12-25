@@ -86,9 +86,9 @@ Widget buildAiDraftCard(Map<String, dynamic>? doc) {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'المراجعة الأولية بواسطة الموديل (${doc['provider'] ?? 'يدوي'})',
-          style: const TextStyle(
+        const Text(
+          'النتائج المستخرجة تلقائيًا',
+          style: TextStyle(
             fontWeight: FontWeight.bold,
             color: _v2BrandBlue,
             fontSize: 12,
@@ -1039,7 +1039,7 @@ class _ReviewsCenterPageState extends State<ReviewsCenterPage> {
                 ),
               ),
             const Text(
-              'بعد المراجعة الأولية بواسطة الموديل، أرسل الروشتة لكول سنتر شركتك، أو اختر طبيبًا/مستشفى كخيار إضافي.',
+              'بعد استخراج بيانات الروشتة تلقائيًا، أرسل الروشتة لكول سنتر شركتك، أو اختر طبيبًا/مستشفى كخيار إضافي.',
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(

@@ -1043,7 +1043,9 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
         <div>
           <h2>مراجعة {label[detectedType] || label[doc.kind]}</h2>
           <small className="muted">
-            طريقة المراجعة الحالية: {methodLabel} · إصدار المخطط: {schemaVersion}
+            {onChangeMethod
+              ? `طريقة المراجعة الحالية: ${methodLabel} · إصدار المخطط: ${schemaVersion}`
+              : `حالة المستند: ${label[doc.status] || doc.status}`}
           </small>
         </div>
         <div className="actions">
@@ -1107,7 +1109,9 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
             <div className="panel" role="alert">
               <p className="error">فشلت القراءة، يرجى المحاولة بصورة أوضح.</p>
               <p className="muted">
-                أكثر من نصف الصفوف المستخرجة كانت فارغة أو غير مقروءة. التقط صورة أوضح للمستند أو استخدم خيار تغيير طريقة المراجعة.
+                {onChangeMethod
+                  ? "أكثر من نصف الصفوف المستخرجة كانت فارغة أو غير مقروءة. التقط صورة أوضح للمستند أو استخدم خيار تغيير طريقة المراجعة."
+                  : "أكثر من نصف الصفوف المستخرجة كانت فارغة أو غير مقروءة. يرجى التقاط صورة أوضح للمستند وإعادة الرفع."}
               </p>
               <div className="actions">
                 {onChangeMethod && (
@@ -2411,7 +2415,7 @@ const personalModelDefaults = {
   claude: "claude-sonnet-4-5",
 };
 
-function ReportAiAssistant({ documents, saving }) {
+function ReportAiAssistant({ documents, saving, canManageModels = false }) {
   const [items, setItems] = useState([]);
   const [quota, setQuota] = useState(null);
   const [models, setModels] = useState([]);
@@ -2528,25 +2532,31 @@ function ReportAiAssistant({ documents, saving }) {
     }
   }
 
-  const activeButtonName = usingPersonalActive
-    ? `${savedConfig.personalProvider} (موديلي المحفوظ)`
-    : (models.find((m) => m.id === aiModelId)?.name || "الموديل الرئيسي");
+  const activeButtonName = !canManageModels
+    ? "المساعد الطبي"
+    : usingPersonalActive
+      ? `${savedConfig.personalProvider} (موديلي المحفوظ)`
+      : (models.find((m) => m.id === aiModelId)?.name || "الموديل الرئيسي");
 
   return (
     <section className="panel">
       <h2>اسأل الذكاء الاصطناعي عن تقاريرك</h2>
       {quota && (
         <small>
-          المتبقي اليوم مجانًا (الموديل الرئيسي للإدارة): {number.format(quota.remainingToday)} من {number.format(quota.dailyLimit)} أسئلة
+          {canManageModels
+            ? `المتبقي اليوم مجانًا (الموديل الرئيسي للإدارة): ${number.format(quota.remainingToday)} من ${number.format(quota.dailyLimit)} أسئلة`
+            : `المتبقي اليوم: ${number.format(quota.remainingToday)} من ${number.format(quota.dailyLimit)} أسئلة`}
         </small>
       )}
       <div className="actions" style={{ marginTop: "0.5rem", marginBottom: "0.75rem" }}>
         <button type="button" className="secondary" onClick={() => setShowQuotaRequest((v) => !v)}>
           {showQuotaRequest ? "إغلاق طلب الزيادة" : "طلب زيادة عدد الأسئلة من الأدمن"}
         </button>
-        <button type="button" className="ghost" onClick={() => setShowPersonalForm((v) => !v)}>
-          {savedConfig?.hasPersonalKey ? "إعدادات موديلي الشخصي المحفوظ ✓" : "حفظ موديل و API Key خاص بي (مشفّر)"}
-        </button>
+        {canManageModels && (
+          <button type="button" className="ghost" onClick={() => setShowPersonalForm((v) => !v)}>
+            {savedConfig?.hasPersonalKey ? "إعدادات موديلي الشخصي المحفوظ ✓" : "حفظ موديل و API Key خاص بي (مشفّر)"}
+          </button>
+        )}
       </div>
 
       {quotaNotice && <p className="notice" role="status">{quotaNotice}</p>}
@@ -2575,7 +2585,7 @@ function ReportAiAssistant({ documents, saving }) {
         </form>
       )}
 
-      {showPersonalForm && (
+      {canManageModels && showPersonalForm && (
         <form className="form" onSubmit={savePersonalModel} style={{ marginBottom: "1rem", padding: "0.75rem", border: "1px solid var(--line)", borderRadius: "10px" }}>
           <strong>موديلك الشخصي (يُحفظ ومفتاحه مشفّر في قاعدة البيانات لإيميلك)</strong>
           <div className="two-col">
@@ -2633,8 +2643,8 @@ function ReportAiAssistant({ documents, saving }) {
             body: {
               question: question.trim(),
               ...(documentId ? { documentId } : {}),
-              ...(!usingPersonalActive && aiModelId ? { aiModelId } : {}),
-              usePersonalKey: usingPersonalActive,
+              ...(canManageModels && !usingPersonalActive && aiModelId ? { aiModelId } : {}),
+              usePersonalKey: canManageModels ? usingPersonalActive : false,
             },
           });
           setItems((prev) => [res.item, ...prev]);
@@ -2647,7 +2657,7 @@ function ReportAiAssistant({ documents, saving }) {
           setAsking(false);
         }
       }}>
-        {savedConfig?.hasPersonalKey && (
+        {canManageModels && savedConfig?.hasPersonalKey && (
           <label>وضع التشغيل
             <select
               value={usingPersonalActive ? "personal" : "platform"}
@@ -2662,7 +2672,7 @@ function ReportAiAssistant({ documents, saving }) {
             </select>
           </label>
         )}
-        {!usingPersonalActive && models.length > 0 && (
+        {canManageModels && !usingPersonalActive && models.length > 0 && (
           <label>اختر الموديل الرئيسي
             <select
               value={aiModelId}
@@ -2694,7 +2704,7 @@ function ReportAiAssistant({ documents, saving }) {
           <div>
             <strong>{item.question}</strong>
             <p style={{ whiteSpace: "pre-wrap" }}>{item.answer}</p>
-            <small>{item.model} · {day(item.createdAt)}</small>
+            <small>{canManageModels ? `${item.model} · ` : ""}{day(item.createdAt)}</small>
           </div>
         </div>
       ))}
@@ -3011,11 +3021,13 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
             )}
           </div>
         )}
-        {provider === "local" && <small>الصورة تُقرأ على خادم البوابة من غير إرسالها لمزوّد خارجي.</small>}
+        {canChooseModel && provider === "local" && <small>الصورة تُقرأ على خادم البوابة من غير إرسالها لمزوّد خارجي.</small>}
         {external && (
           <label className="check">
             <input type="checkbox" checked={consent} required onChange={(event) => setConsent(event.target.checked)} />
-            أوافق على المراجعة الافتراضية للمستند بواسطة {processingNames[provider]} (ويمكنني التغيير في أي وقت).
+            {canChooseModel
+              ? `أوافق على المراجعة الافتراضية للمستند بواسطة ${processingNames[provider]} (ويمكنني التغيير في أي وقت).`
+              : "أوافق على المعالجة التلقائية للمستند واستخراج البيانات."}
           </label>
         )}
         {optionsError && (
@@ -3396,9 +3408,7 @@ function Portal() {
       </main>
     );
   if (!user) return <SignIn error={error} deepLink={deepLink} onSignedIn={() => { setUser(undefined); loadAccount(); }} />;
-  const canManageModels =
-    user.platformRole === "OPERATOR" ||
-    (user.callCenterMemberships?.length ?? 0) > 0;
+  const canManageModels = user.platformRole === "OPERATOR";
   const displayed = filtered?.items ?? entries;
   const timelineCursor = filtered ? filtered.next : next;
   const visibleDocuments = documents.filter(
@@ -3913,7 +3923,11 @@ function Portal() {
               <>
                 <SectionTitle
                   title="مركز المستندات"
-                  detail="تُراجع الروشتات والتحاليل تلقائيًا بالذكاء الاصطناعي، ويمكنك تغيير طريقة المراجعة ليدوي أو طلب مراجعة الكول سنتر / الطبيب في أي وقت."
+                  detail={
+                    canManageModels
+                      ? "تُراجع الروشتات والتحاليل تلقائيًا بالذكاء الاصطناعي، ويمكنك تغيير طريقة المراجعة ليدوي أو طلب مراجعة الكول سنتر / الطبيب في أي وقت."
+                      : "ارفع الروشتات والتحاليل لتظهر لك النتيجة تلقائيًا، ويمكنك طلب مراجعة الكول سنتر أو الطبيب في أي وقت."
+                  }
                 />
                 {reprocessingDoc && (
                   <ReprocessDocumentPanel
@@ -4108,7 +4122,7 @@ function Portal() {
             <>
               <LabTrendsAndInteractions api={api} />
               <div style={{ marginTop: "1rem" }}>
-                <ReportAiAssistant documents={documents} saving={saving} />
+                <ReportAiAssistant documents={documents} saving={saving} canManageModels={canManageModels} />
               </div>
             </>
           )}
