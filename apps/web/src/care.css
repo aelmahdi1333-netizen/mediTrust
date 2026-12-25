@@ -73,7 +73,7 @@
   z-index: 5;
 }
 
-/* Contract Addendum 4 — Facility cards, Specialty tiles, Navy pill CTAs, Orange emergency pills */
+/* mediTrust «خيط السجل» — Facility cards, Specialty tiles, Navy pill CTAs, Crimson emergency pills */
 .mt-avatar {
   background: var(--mt-action-primary) !important;
   color: #ffffff !important;
@@ -177,8 +177,8 @@
   align-items: center;
   gap: 10px;
   background: #ffffff;
-  color: var(--mt-emergency-orange);
-  border: 1.5px solid var(--mt-emergency-orange);
+  color: var(--mt-emergency-action);
+  border: 1.5px solid var(--mt-emergency-action);
   border-radius: var(--mt-radius-pill);
   padding: 8px 18px 8px 10px;
   min-height: 48px;
@@ -193,7 +193,7 @@
   width: 34px;
   height: 34px;
   border-radius: 999px;
-  background: var(--mt-emergency-orange);
+  background: var(--mt-emergency-action);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
@@ -210,8 +210,8 @@
 .mt-specialty-tile {
   position: relative;
   overflow: hidden;
-  background: var(--mt-cream);
-  border: 1px solid #e7dfcb;
+  background: var(--mt-tile-surface);
+  border: 1px solid var(--mt-border-hairline);
   border-radius: 14px;
   min-height: 148px;
   padding: 16px 14px 20px;
@@ -223,6 +223,12 @@
   text-align: center;
   cursor: pointer;
   color: var(--mt-action-primary);
+  transition: border-color var(--mt-duration-fast) var(--mt-ease), background var(--mt-duration-fast) var(--mt-ease);
+}
+
+.mt-specialty-tile:hover {
+  border-color: var(--sky);
+  background: var(--pale);
 }
 
 .mt-specialty-tile::after {

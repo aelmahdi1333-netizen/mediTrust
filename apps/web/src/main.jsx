@@ -230,7 +230,12 @@ function Brand() {
   return (
     <a className="brand" href="/">
       <span className="brand-mark" aria-hidden="true">
-        +
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 3.5V20.5" stroke="#38BDF8" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="12" cy="6" r="2.5" fill="#FFFFFF" stroke="#38BDF8" strokeWidth="1.6" />
+          <circle cx="12" cy="12" r="2.5" fill="#38BDF8" />
+          <circle cx="12" cy="18" r="2.5" fill="#FFFFFF" stroke="#38BDF8" strokeWidth="1.6" />
+        </svg>
       </span>
       <strong>mediTrust</strong>
     </a>
@@ -731,65 +736,62 @@ function SignIn({ error, deepLink }) {
         )}
 
         <section className="home-hero-section" aria-label="أبرز خدمات mediTrust">
-          <div className="home-carousel-wrap">
-            <button
-              type="button"
-              className="home-carousel-arrow prev"
-              onClick={prevSlide}
-              aria-label="الشريحة السابقة"
-            >
-              ‹
-            </button>
-
-            <article className={`home-hero-card tone-${activeSlide.tone}`} key={activeSlide.id}>
-              <div className="home-hero-copy">
-                <span className="home-hero-badge">{activeSlide.badge}</span>
-                <h1>{activeSlide.title}</h1>
-                <p>{activeSlide.description}</p>
-                <div className="actions">
-                  <a className="button home-hero-cta" href={deepLink?.isDeepLink ? primaryLoginHref : activeSlide.ctaHref}>
-                    {activeSlide.ctaLabel}
-                  </a>
-                  <a className="button home-hero-secondary" href="/v1/auth/register">
-                    إنشاء حساب مجاني
-                  </a>
+          <article className="home-hero-card" key={activeSlide.id}>
+            <div className="home-hero-copy">
+              <div className="home-hero-tabs" role="tablist" aria-label="اختر المساحة">
+                {homeSlides.map((slide, idx) => (
+                  <button
+                    key={slide.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === slideIndex}
+                    className={`home-hero-tab${idx === slideIndex ? " is-active" : ""}`}
+                    onClick={() => setSlideIndex(idx)}
+                  >
+                    {slide.badge}
+                  </button>
+                ))}
+              </div>
+              <span className="home-hero-badge">خيط السجل الطبي الموحّد</span>
+              <h1>{activeSlide.title}</h1>
+              <p>{activeSlide.description}</p>
+              <div className="actions">
+                <a className="button home-hero-cta" href={deepLink?.isDeepLink ? primaryLoginHref : activeSlide.ctaHref}>
+                  {activeSlide.ctaLabel}
+                </a>
+                <a className="button home-hero-secondary" href="/v1/auth/register">
+                  إنشاء حساب مجاني
+                </a>
+              </div>
+            </div>
+            <div className="home-hero-art">
+              <div className="khait-preview-card" aria-label="معاينة خيط السجل الطبي">
+                <div className="khait-preview-head">
+                  <strong>{activeSlide.badge}</strong>
+                  <span className="khait-preview-pill">موثّق وآمن</span>
+                </div>
+                <ul className="khait-thread-list">
+                  {activeSlide.highlights.map((item, idx) => (
+                    <li className="khait-thread-item" key={item}>
+                      <span className="khait-thread-node" aria-hidden="true" />
+                      <strong>{item}</strong>
+                      <span>
+                        {idx === 0
+                          ? "متاح فورًا في سجلّك الموحّد"
+                          : idx === 1
+                            ? "مرتبط بالتاريخ المرضي والروشتات"
+                            : "صلاحيات وصول واضحة وقابلة للتحكم"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="khait-preview-foot">
+                  <span>بوابة mediTrust · عربي RTL</span>
+                  <bdi dir="ltr">QR · OIDC · TLS</bdi>
                 </div>
               </div>
-              <div className="home-hero-art" aria-hidden="true">
-                <div className="home-hero-art-card">
-                  <span className="home-hero-art-symbol">{activeSlide.symbol}</span>
-                  <ul>
-                    {activeSlide.highlights.map((item) => (
-                      <li key={item}>✓ {item}</li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </article>
-
-            <button
-              type="button"
-              className="home-carousel-arrow next"
-              onClick={nextSlide}
-              aria-label="الشريحة التالية"
-            >
-              ›
-            </button>
-          </div>
-
-          <div className="home-carousel-dots" role="tablist" aria-label="اختر الشريحة">
-            {homeSlides.map((slide, idx) => (
-              <button
-                key={slide.id}
-                type="button"
-                role="tab"
-                aria-selected={idx === slideIndex}
-                aria-label={slide.title}
-                className={`home-dot ${idx === slideIndex ? "is-active" : ""}`}
-                onClick={() => setSlideIndex(idx)}
-              />
-            ))}
-          </div>
+            </div>
+          </article>
         </section>
 
         <section className="home-container home-section" id="individuals">

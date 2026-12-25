@@ -1,43 +1,46 @@
 :root {
-  font-family: system-ui, "Segoe UI", Arial, sans-serif;
-  color: #102632;
-  background: #edf3f3;
+  font-family: "IBM Plex Sans Arabic", system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+  color: #0b1f3a;
+  background: #f4f8fc;
   font-size: 16px;
-  line-height: 1.55;
+  line-height: 1.6;
   font-synthesis: none;
-  --navy: #102632;
-  --muted: #435b64;
+  --navy: #0b1f3a;
+  --navy-deep: #071529;
+  --muted: #475e75;
   --primary: #163569;
-  --primary-hover: #102a55;
-  --primary-soft: #bcd4fa;
-  --pale: #e2ecfb;
-  --line: #cfdddd;
+  --primary-hover: #0f2750;
+  --sky: #0284c7;
+  --sky-hover: #0369a1;
+  --sky-light: #38bdf8;
+  --primary-soft: #bae6fd;
+  --pale: #e0f2fe;
+  --line: #d7e3f0;
 
-  /* mediTrust design system extension (--mt-* role-based tokens; existing tokens above preserved) */
-  /* Colour — contrast checked against WCAG AA */
+  /* mediTrust «خيط السجل» design system — strict Navy + Sky palette (zero warm/brown/amber/cream) */
   --mt-action-primary: var(--primary);          /* #163569 on #ffffff => 11.4:1 (AAA) */
   --mt-action-primary-hover: var(--primary-hover);
-  --mt-action-raised: #1d57b8;                  /* single raised action per screen; #ffffff on #1d57b8 => 6.6:1 (AA+) */
-  --mt-action-raised-hover: #164491;
-  --mt-brand-accent: #8a6108;                   /* single commercial CTA text/border; #8a6108 on #fdf6e3 => 5.1:1 (AA) */
-  --mt-brand-accent-surface: #fdf6e3;           /* restrained gold tint background */
-  --mt-surface-ground: #edf3f3;                 /* page ground; #102632 on #edf3f3 => 13.7:1 (AAA) */
-  --mt-surface-card: #ffffff;                   /* card surface; #435b64 muted text => 6.7:1 (AA+) */
-  --mt-surface-subtle: #f4f8fb;                 /* chip / slot idle surface */
+  --mt-action-raised: var(--sky);               /* crisp sky raised CTA */
+  --mt-action-raised-hover: var(--sky-hover);
+  --mt-brand-accent: #0369a1;                   /* accessible sky accent; 5.9:1 on #ffffff (AA+) */
+  --mt-brand-accent-surface: #e0f2fe;           /* sky wash tint background */
+  --mt-surface-ground: #f4f8fc;                 /* cool porcelain page ground */
+  --mt-surface-card: #ffffff;                   /* crisp white card surface */
+  --mt-surface-subtle: #f0f7ff;                 /* sky-tinted chip / slot idle surface */
   --mt-surface-selected: var(--pale);           /* selected chip / row */
-  --mt-cream: #F7F3E8;                          /* Addendum 4 specialty tile surface */
-  --mt-emergency-orange: #c2410c;               /* Addendum 4 emergency call action (5.2:1 on white) */
-  --mt-emergency-orange-surface: #fff7ed;
-  --mt-ink-primary: var(--navy);                /* primary ink */
-  --mt-ink-muted: var(--muted);                 /* secondary ink */
+  --mt-tile-surface: #f0f7ff;                   /* specialty tile cool sky porcelain */
+  --mt-emergency-action: #b91c1c;               /* clinical crimson emergency call action (6.4:1 on white) */
+  --mt-emergency-action-surface: #fef2f2;
+  --mt-ink-primary: var(--navy);                /* deep navy primary ink */
+  --mt-ink-muted: var(--muted);                 /* cool slate secondary ink */
   --mt-ink-on-action: #ffffff;
-  --mt-border-hairline: var(--line);            /* single hairline */
-  --mt-danger: #a61b1b;                         /* emergency & destructive; #ffffff on #a61b1b => 6.8:1 (AA+) */
-  --mt-danger-surface: #fdf2f2;                 /* emergency badge tint; #a61b1b on #fdf2f2 => 6.3:1 (AA+) */
-  --mt-success: #0e6045;                        /* confirmed status; #0e6045 on #e8f5ef => 6.9:1 (AA+) */
+  --mt-border-hairline: var(--line);            /* cool hairline border */
+  --mt-danger: #b91c1c;                         /* emergency & destructive; 6.4:1 on white (AA+) */
+  --mt-danger-surface: #fef2f2;                 /* emergency badge tint */
+  --mt-success: #0e6045;                        /* confirmed status; 6.9:1 on #e8f5ef (AA+) */
   --mt-success-surface: #e8f5ef;
-  --mt-warning: #7a4b00;                        /* pending / cutoff notice; #7a4b00 on #fff7e6 => 6.3:1 (AA+) */
-  --mt-warning-surface: #fff7e6;
+  --mt-warning: #0c4a6e;                        /* cool sky notice; 8.5:1 on #e0f2fe (AAA) */
+  --mt-warning-surface: #e0f2fe;
 
   /* Spacing (4px base) */
   --mt-space-1: 4px;
@@ -114,9 +117,9 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: clamp(2.5rem, 6vw, 5.4rem);
-  letter-spacing: -0.055em;
-  line-height: 1.16;
+  font-size: clamp(2.1rem, 4.8vw, 3.6rem);
+  letter-spacing: 0;
+  line-height: 1.24;
 }
 h2 {
   font-size: 1.35rem;

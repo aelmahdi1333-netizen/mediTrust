@@ -175,7 +175,12 @@ export function WorkspaceShell({
           aria-label="mediTrust، نظرة عامة"
         >
           <span className="portal-mark" aria-hidden="true">
-            ✚
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 3.5V20.5" stroke="#0284C7" strokeWidth="2.2" strokeLinecap="round" />
+              <circle cx="12" cy="6" r="2.5" fill="#0B1F3A" stroke="#0284C7" strokeWidth="1.6" />
+              <circle cx="12" cy="12" r="2.5" fill="#0284C7" />
+              <circle cx="12" cy="18" r="2.5" fill="#0B1F3A" stroke="#0284C7" strokeWidth="1.6" />
+            </svg>
           </span>
           <span>
             <strong>mediTrust</strong>
