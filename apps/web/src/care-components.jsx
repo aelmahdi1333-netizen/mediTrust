@@ -6,6 +6,7 @@ import {
   formatCareTime,
   getInitials,
 } from './care-copy.js';
+import { formatBookingReference } from './deep-link.js';
 
 // Reusable inline SVG icons (no new dependency). Directional arrows mirror via .mt-dir-icon in RTL.
 export function MtIcon({ name, size = 18 }) {
@@ -268,6 +269,7 @@ export function MtAppointmentCard({ appointment, onCancel, onReschedule, disable
   const isConfirmed = appointment.status === 'CONFIRMED';
   const isFuture = new Date(appointment.scheduledFor).getTime() > Date.now();
   const canModify = isConfirmed && isFuture && !disabled;
+  const bookingRef = formatBookingReference(appointment.id);
 
   return (
     <MtCard>
@@ -280,6 +282,11 @@ export function MtAppointmentCard({ appointment, onCancel, onReschedule, disable
         </div>
         <MtStatusChip status={appointment.status} />
       </div>
+      {bookingRef && (
+        <div className="mt-row-subtitle" data-testid="booking-reference">
+          {CARE_COPY.appointmentReferenceLabel}: <bdi dir="ltr"><strong>{bookingRef}</strong></bdi>
+        </div>
+      )}
       <div className="mt-row-subtitle">
         <bdi dir="ltr">{formatCareDateTime(appointment.scheduledFor)}</bdi>
         {' · '}

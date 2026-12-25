@@ -18,6 +18,7 @@ import "./workspace.css";
 import "./care.css";
 import { createCareApi } from "./care-api.js";
 import { CARE_COPY } from "./care-copy.js";
+import { resolveDeepLink } from "./deep-link.js";
 import { MtDependentSwitcher, MtFormField } from "./care-components.jsx";
 import {
   AppointmentsPage,
@@ -662,17 +663,19 @@ const homeSlides = [
   },
 ];
 
-function SignIn({ error }) {
-  const [slideIndex, setSlideIndex] = useState(0);
+function SignIn({ error, deepLink }) {
+  const [slideIndex, setSlideIndex] = useState(deepLink?.slideIndex ?? 0);
   const [bannerOpen, setBannerOpen] = useState(true);
   const activeSlide = homeSlides[slideIndex];
+  const primaryLoginHref = deepLink?.loginHref || "/v1/auth/login";
 
   useEffect(() => {
+    if (deepLink?.isDeepLink) return;
     const timer = setInterval(() => {
       setSlideIndex((prev) => (prev + 1) % homeSlides.length);
     }, 6500);
     return () => clearInterval(timer);
-  }, []);
+  }, [deepLink?.isDeepLink]);
 
   const prevSlide = () => setSlideIndex((prev) => (prev - 1 + homeSlides.length) % homeSlides.length);
   const nextSlide = () => setSlideIndex((prev) => (prev + 1) % homeSlides.length);
@@ -710,7 +713,7 @@ function SignIn({ error }) {
             </nav>
           </div>
           <div className="home-nav-actions">
-            <a className="button home-btn-login" href="/v1/auth/login">
+            <a className="button home-btn-login" href={primaryLoginHref}>
               تسجيل الدخول
             </a>
             <a className="button home-btn-signup" href="/v1/auth/register">
@@ -744,7 +747,7 @@ function SignIn({ error }) {
                 <h1>{activeSlide.title}</h1>
                 <p>{activeSlide.description}</p>
                 <div className="actions">
-                  <a className="button home-hero-cta" href={activeSlide.ctaHref}>
+                  <a className="button home-hero-cta" href={deepLink?.isDeepLink ? primaryLoginHref : activeSlide.ctaHref}>
                     {activeSlide.ctaLabel}
                   </a>
                   <a className="button home-hero-secondary" href="/v1/auth/register">
@@ -3043,18 +3046,13 @@ function resolveDefaultWorkspace(account) {
 }
 
 function Portal() {
-  const query = new URLSearchParams(location.search);
-  const requested = query.get("workspace");
-  const explicitMode =
-    requested === "individual" || requested === "company" || requested === "operations" || requested === "doctor" || requested === "callcenter"
-      ? requested
-      : null;
+  const deepLink = resolveDeepLink(location.pathname, location.search);
+  const explicitMode = deepLink.workspace;
   const [mode, setMode] = useState(explicitMode ?? "individual");
-  const target = query.get("page");
-  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && ["timeline", "emergency", "providers", "specialties", "doctors", "appointments"].includes(target)) ? target : "overview");
+  const [page, setPage] = useState(deepLink.page || "overview");
   const [careProviderId, setCareProviderId] = useState(null);
   const [careSpecialtyId, setCareSpecialtyId] = useState(null);
-  const [careDoctorId, setCareDoctorId] = useState(null);
+  const [careDoctorContext, setCareDoctorContext] = useState(null);
   const [careBookingDoctor, setCareBookingDoctor] = useState(null);
   const [careBookingDraft, setCareBookingDraft] = useState(null);
   const [careDependentId, setCareDependentId] = useState("");
@@ -3097,6 +3095,10 @@ function Portal() {
     setReview(null);
     setEditingEntry(null);
     setNote("");
+    if (options.clearDirectoryFilters) {
+      setCareProviderId(null);
+      setCareSpecialtyId(null);
+    }
     if (target !== "booking-flow") {
       setCareBookingDoctor(null);
       if (!options.preserveBookingDraft) setCareBookingDraft(null);
@@ -3391,7 +3393,7 @@ function Portal() {
         </section>
       </main>
     );
-  if (!user) return <SignIn error={error} onSignedIn={() => { setUser(undefined); loadAccount(); }} />;
+  if (!user) return <SignIn error={error} deepLink={deepLink} onSignedIn={() => { setUser(undefined); loadAccount(); }} />;
   const canManageModels =
     user.platformRole === "OPERATOR" ||
     (user.callCenterMemberships?.length ?? 0) > 0;
@@ -3575,9 +3577,11 @@ function Portal() {
               providerId={careProviderId}
               onBack={() => navigate("providers")}
               onOpenDoctor={(id, docProviderId, docSpecialtyId) => {
-                setCareDoctorId(id);
-                if (docProviderId) setCareProviderId(docProviderId);
-                if (docSpecialtyId) setCareSpecialtyId(docSpecialtyId);
+                setCareDoctorContext({
+                  doctorUserId: id,
+                  providerId: docProviderId || careProviderId,
+                  specialtyId: docSpecialtyId || null,
+                });
                 navigate("doctor-detail");
               }}
               onSeeDoctors={(id) => {
@@ -3608,9 +3612,11 @@ function Portal() {
                 setCareProviderId(null);
               }}
               onOpenDoctor={(id, docProviderId, docSpecialtyId) => {
-                setCareDoctorId(id);
-                if (docProviderId) setCareProviderId(docProviderId);
-                if (docSpecialtyId) setCareSpecialtyId(docSpecialtyId);
+                setCareDoctorContext({
+                  doctorUserId: id,
+                  providerId: docProviderId || careProviderId,
+                  specialtyId: docSpecialtyId || careSpecialtyId,
+                });
                 navigate("doctor-detail");
               }}
             />
@@ -3618,9 +3624,9 @@ function Portal() {
           {page === "doctor-detail" && (
             <DoctorProfilePage
               api={api}
-              doctorUserId={careDoctorId}
-              providerId={careProviderId}
-              specialtyId={careSpecialtyId}
+              doctorUserId={careDoctorContext?.doctorUserId}
+              providerId={careDoctorContext?.providerId}
+              specialtyId={careDoctorContext?.specialtyId}
               onBack={() => navigate("doctors")}
               onBook={(doc) => {
                 setCareBookingDoctor(doc);

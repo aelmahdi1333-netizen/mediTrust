@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createCareApi, createIdempotencyKey } from './care-api.js';
 import { CARE_COPY, careErrorMessage, careNumber, formatCareDateTime } from './care-copy.js';
+import { resolveRescheduleDay } from './deep-link.js';
 import {
   MtAppBar,
   MtAppointmentCard,
@@ -696,14 +697,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
         const list = res?.days || [];
         setAvailDays(list);
         if (list.length) {
-          let currentDay = '';
-          if (appt.startsAt) {
-            try {
-              currentDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date(appt.startsAt));
-            } catch {}
-          }
-          const matched = currentDay && list.find((d) => d.date === currentDay);
-          setNewDate(matched ? matched.date : list[0].date);
+          setNewDate(resolveRescheduleDay(appt, list));
         }
       })
       .catch((err) => {
@@ -765,7 +759,7 @@ export function AppointmentsPage({ api, dependents = [], selectedDependent, onSe
       <MtScreenTitle
         title={CARE_COPY.navAppointments}
         subtitle={CARE_COPY.appointmentsSubtitle}
-        action={<MtButton variant="raised" onClick={() => navigate('doctors')}>{CARE_COPY.homeBookAction}</MtButton>}
+        action={<MtButton variant="raised" onClick={() => navigate('doctors', { clearDirectoryFilters: true })}>{CARE_COPY.homeBookAction}</MtButton>}
       />
 
       <div className="mt-chip-row" role="tablist" aria-label={CARE_COPY.navAppointments}>

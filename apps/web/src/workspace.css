@@ -4,7 +4,7 @@
   --dash-muted: #4f666f;
   --dash-border: #d6e1e4;
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
+  grid-template-columns: 286px minmax(0, 1fr);
   min-height: 100vh;
   background: var(--dash-base);
 }
@@ -89,8 +89,9 @@
   background: transparent;
   font-weight: 550;
   text-align: start;
-  white-space: nowrap;
-  overflow: hidden;
+  white-space: normal;
+  line-height: 1.35;
+  overflow: visible;
 }
 .portal-nav button:hover {
   background: #254550;

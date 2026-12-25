@@ -144,6 +144,7 @@ export const CARE_COPY = {
   appointmentRescheduleTitle: 'اختيار موعد جديد',
   appointmentRescheduleConfirm: 'تأكيد التعديل',
   appointmentMinutesLabel: (mins) => `${mins} دقيقة`,
+  appointmentReferenceLabel: 'رقم الحجز',
 
   // Documents filter (7.9)
   documentsProviderFilter: 'الجهة الطبية',
