@@ -41,6 +41,20 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
    * delivers via Web Push when subscribed (and VAPID configured), and falls back to / includes SMTP email.
    */
   async dispatchDueReminders(now = new Date(), deliverPush?: PushDeliveryFn) {
+    const [lockRow] = await this.db.$queryRaw<{ locked: boolean }[]>`
+      SELECT pg_try_advisory_lock(73019) AS locked
+    `;
+    if (!lockRow?.locked) {
+      return { dispatched: 0, pushSent: 0, emailSent: 0 };
+    }
+    try {
+      return await this.runReminderSweep(now, deliverPush);
+    } finally {
+      await this.db.$queryRaw`SELECT pg_advisory_unlock(73019)`.catch(() => undefined);
+    }
+  }
+
+  private async runReminderSweep(now = new Date(), deliverPush?: PushDeliveryFn) {
     // The definer function exposes only due task identifiers. All task reads and writes
     // remain under the owning patient's normal RLS context.
     const dueTasks = await this.db.$queryRaw<{id:string; patientId:string}[]>`

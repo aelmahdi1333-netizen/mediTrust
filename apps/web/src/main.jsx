@@ -1641,12 +1641,13 @@ function EmergencySettings({ card, run, userName }) {
             {shareBloodType && (
               <select
                 aria-label="فصيلة الدم"
+                dir="ltr"
                 value={bloodType}
                 onChange={(e) => { setBloodType(e.target.value); setConsent(false); }}
               >
                 <option value="">اختر فصيلة الدم</option>
                 {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((bt) => (
-                  <option key={bt} value={bt}>{bt}</option>
+                  <option key={bt} value={bt}>{`\u2066${bt}\u2069`}</option>
                 ))}
               </select>
             )}

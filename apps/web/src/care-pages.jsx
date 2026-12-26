@@ -210,19 +210,29 @@ export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, d
 export function ProvidersPage({ api, onOpenProvider }) {
   const care = useMemo(() => createCareApi(api), [api]);
   const [items, setItems] = useState([]);
+  const [nextCursor, setNextCursor] = useState(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [q, setQ] = useState('');
   const [area, setArea] = useState('');
   const [type, setType] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const load = () => {
-    setLoading(true);
-    setError(null);
-    fetchAllPages((p) => care.providers({ q, area, type, ...p }))
-      .then((list) => setItems(list))
+  const load = (cursor) => {
+    if (cursor) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+      setError(null);
+    }
+    care.providers({ q, area, type, limit: 20, ...(cursor ? { cursor } : {}) })
+      .then((res) => {
+        const pageItems = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
+        setItems((prev) => (cursor ? [...prev, ...pageItems] : pageItems));
+        setNextCursor(res?.nextCursor || null);
+      })
       .catch((err) => setError(careErrorMessage(err)))
-      .finally(() => setLoading(false));
+      .finally(() => { setLoading(false); setLoadingMore(false); });
   };
 
   useEffect(() => { load(); }, [api, area, type]);
@@ -283,11 +293,20 @@ export function ProvidersPage({ api, onOpenProvider }) {
           onAction={() => { setQ(''); setArea(''); setType(''); }}
         />
       ) : (
-        <div className="mt-directory-grid">
-          {items.map((p) => (
-            <MtFacilityCard key={p.id} facility={p} onSelect={() => onOpenProvider(p.id)} />
-          ))}
-        </div>
+        <>
+          <div className="mt-directory-grid">
+            {items.map((p) => (
+              <MtFacilityCard key={p.id} facility={p} onSelect={() => onOpenProvider(p.id)} />
+            ))}
+          </div>
+          {nextCursor && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 12 }}>
+              <MtButton variant="secondary" disabled={loadingMore} onClick={() => load(nextCursor)}>
+                {loadingMore ? CARE_COPY.loading : 'عرض المزيد'}
+              </MtButton>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -476,18 +495,28 @@ export function SpecialtiesPage({ api, onOpenSpecialty, onBrowseProviders }) {
 export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpenDoctor }) {
   const care = useMemo(() => createCareApi(api), [api]);
   const [items, setItems] = useState([]);
+  const [nextCursor, setNextCursor] = useState(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const load = (overrideQ) => {
+  const load = (overrideQ, cursor) => {
     const query = overrideQ !== undefined ? overrideQ : q;
-    setLoading(true);
-    setError(null);
-    fetchAllPages((p) => care.doctors({ specialtyId, providerId, q: query, ...p }))
-      .then((list) => setItems(list))
+    if (cursor) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+      setError(null);
+    }
+    care.doctors({ specialtyId, providerId, q: query, limit: 20, ...(cursor ? { cursor } : {}) })
+      .then((res) => {
+        const pageItems = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
+        setItems((prev) => (cursor ? [...prev, ...pageItems] : pageItems));
+        setNextCursor(res?.nextCursor || null);
+      })
       .catch((err) => setError(careErrorMessage(err)))
-      .finally(() => setLoading(false));
+      .finally(() => { setLoading(false); setLoadingMore(false); });
   };
 
   useEffect(() => { load(); }, [api, specialtyId, providerId]);
@@ -538,32 +567,41 @@ export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpe
           onAction={clearAllFilters}
         />
       ) : (
-        <div className="mt-directory-grid">
-          {items.map((d) => (
-            <button
-              type="button"
-              key={d.doctorUserId}
-              className="mt-directory-card"
-              onClick={() => onOpenDoctor(d.doctorUserId, d.providerId || providerId, d.specialtyId)}
-            >
-              <MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} square />
-              <div className="mt-directory-card-body">
-                <span className="mt-directory-card-title">{[d.title, d.name].filter(Boolean).join(' ')}</span>
-                <span className="mt-directory-card-sub">
-                  {[d.specialtyNameAr, d.providerName].filter(Boolean).join(' · ')}
-                </span>
-                <div className="mt-directory-card-meta">
-                  {d.nextAvailableAt ? (
-                    <span>{CARE_COPY.doctorsNextAvailable}: <bdi dir="ltr">{formatCareDateTime(d.nextAvailableAt)}</bdi></span>
-                  ) : (
-                    <span style={{ color: 'var(--mt-ink-muted)', fontWeight: 500 }}>{CARE_COPY.doctorsNoSlotYet}</span>
-                  )}
+        <>
+          <div className="mt-directory-grid">
+            {items.map((d) => (
+              <button
+                type="button"
+                key={d.doctorUserId}
+                className="mt-directory-card"
+                onClick={() => onOpenDoctor(d.doctorUserId, d.providerId || providerId, d.specialtyId)}
+              >
+                <MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} square />
+                <div className="mt-directory-card-body">
+                  <span className="mt-directory-card-title">{[d.title, d.name].filter(Boolean).join(' ')}</span>
+                  <span className="mt-directory-card-sub">
+                    {[d.specialtyNameAr, d.providerName].filter(Boolean).join(' · ')}
+                  </span>
+                  <div className="mt-directory-card-meta">
+                    {d.nextAvailableAt ? (
+                      <span>{CARE_COPY.doctorsNextAvailable}: <bdi dir="ltr">{formatCareDateTime(d.nextAvailableAt)}</bdi></span>
+                    ) : (
+                      <span style={{ color: 'var(--mt-ink-muted)', fontWeight: 500 }}>{CARE_COPY.doctorsNoSlotYet}</span>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <MtIcon name="chevron" />
-            </button>
-          ))}
-        </div>
+                <MtIcon name="chevron" />
+              </button>
+            ))}
+          </div>
+          {nextCursor && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 12 }}>
+              <MtButton variant="secondary" disabled={loadingMore} onClick={() => load(undefined, nextCursor)}>
+                {loadingMore ? CARE_COPY.loading : 'عرض المزيد'}
+              </MtButton>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

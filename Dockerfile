@@ -26,7 +26,8 @@ FROM build AS runtime-dependencies
 RUN npm prune --omit=dev
 
 FROM base AS runtime
-ENV NODE_ENV=production HOST=0.0.0.0
+ARG COMMIT_SHA=unknown
+ENV NODE_ENV=production HOST=0.0.0.0 COMMIT_SHA=${COMMIT_SHA}
 RUN install -d -m 0700 -o node -g node /portal/uploads
 COPY --from=build /portal/package.json ./
 COPY --from=runtime-dependencies /portal/node_modules ./node_modules

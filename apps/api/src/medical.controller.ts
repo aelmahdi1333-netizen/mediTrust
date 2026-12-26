@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, Get, Header, Headers, NotFoundException, Param, ParseUUIDPipe, Post,
+  BadRequestException, Body, Controller, ForbiddenException, Get, Header, Headers, NotFoundException, Param, ParseUUIDPipe, Post,
   Query, StreamableFile, UseGuards,
 } from '@nestjs/common';
 import { Transform, Type } from 'class-transformer';
@@ -231,12 +231,14 @@ export class MedicalController {
     const providers = availableOcrProviders(models.map((item) => item.provider!).filter(Boolean));
     const eligibleModels = models.filter((item) => item.provider && (providers as readonly string[]).includes(item.provider));
     const defaultProvider = defaultOcrProvider(providers, eligibleModels.find((item) => item.isDefault)?.provider);
-    return { providers, defaultProvider, models: eligibleModels, quota };
+    const isOperator = user.platformRole === 'OPERATOR';
+    return { providers, defaultProvider, models: isOperator ? eligibleModels : [], quota };
   }
 
   @Get('mobile-models')
   async mobileModels(@CurrentIdentity() identity: Identity) {
-    await this.accounts.current(identity);
+    const user = await this.accounts.current(identity);
+    if (user.platformRole !== 'OPERATOR') throw new ForbiddenException();
     const rows = await this.db.aiModel.findMany({
       where: { target: 'MOBILE_GGUF', enabled: true },
       select: { id: true, name: true, modelId: true, endpointUrl: true, fileSizeBytes: true, sha256: true, isDefault: true },
@@ -248,19 +250,25 @@ export class MedicalController {
 
   @Get('ai-config')
   async aiConfig(@CurrentIdentity() identity: Identity) {
-    return this.patients.getAiConfig((await this.accounts.current(identity)).id);
+    const user = await this.accounts.current(identity);
+    if (user.platformRole !== 'OPERATOR') throw new ForbiddenException();
+    return this.patients.getAiConfig(user.id);
   }
 
   @Post('ai-config')
   async saveAiConfig(@CurrentIdentity() identity: Identity, @Body() dto: UserAiConfigDto) {
     const user = await this.accounts.current(identity);
+    if (user.platformRole !== 'OPERATOR') throw new ForbiddenException();
     requireActivated(user);
     return this.patients.saveAiConfig(user.id, dto);
   }
 
   @Get('ai-questions')
   async aiQuestions(@CurrentIdentity() identity: Identity) {
-    return this.patients.listAiQuestions((await this.accounts.current(identity)).id);
+    const user = await this.accounts.current(identity);
+    const result = await this.patients.listAiQuestions(user.id);
+    if (user.platformRole === 'OPERATOR') return result;
+    return { ...result, items: result.items.map((row) => ({ ...row, model: null })), availableModels: [], savedConfig: null };
   }
 
   @Get('quota')
@@ -303,14 +311,16 @@ export class MedicalController {
       tx.aiQuestion.count({ where: { patientId, createdAt: { gte: start, lt: end } } }),
     );
     await enforceMonthlyQuota('ai_question', aiUsed, plan);
-    return this.patients.askAiAboutReports(
+    const isOperator = user.platformRole === 'OPERATOR';
+    const answer = await this.patients.askAiAboutReports(
       user.id,
       dto.question,
       dto.documentId,
-      dto.aiModelId,
-      dto.usePersonalKey,
+      isOperator ? dto.aiModelId : undefined,
+      isOperator ? dto.usePersonalKey : false,
       dto.dependentId,
     );
+    return isOperator ? answer : { ...answer, model: null };
   }
 
   @Post('documents')

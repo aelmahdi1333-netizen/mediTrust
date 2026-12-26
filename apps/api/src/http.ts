@@ -42,11 +42,15 @@ export function limitPerAddress(limit: number, bucket = 'api') {
     }
     const address = request.ip ?? 'local';
     const count = requests.get(address) ?? 0;
-    if (count >= limit || (!count && requests.size >= 10_000)) {
+    if (count >= limit) {
       const ipHash = createHash('sha256').update(address).digest('hex').slice(0, 12);
       console.warn('Rate limit exceeded', { bucket, ipHash, limit });
       response.setHeader('Retry-After', String(Math.ceil((resetsAt - now) / 1000)));
       return response.status(429).json({ statusCode: 429, message: 'Too many requests' });
+    }
+    if (!count && requests.size >= 10_000) {
+      const oldest = requests.keys().next().value;
+      if (oldest !== undefined) requests.delete(oldest);
     }
     requests.set(address, count + 1);
     next();

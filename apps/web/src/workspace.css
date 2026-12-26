@@ -76,24 +76,26 @@
 }
 .portal-nav {
   display: grid;
-  gap: 0.14rem;
+  gap: 0.1rem;
   align-content: start;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 .portal-nav button {
   display: flex;
   align-items: center;
   justify-content: flex-start;
   gap: 0.55rem;
-  padding: 0.42rem 0.6rem;
+  padding: 0.36rem 0.6rem;
   border: 0;
   color: #e1eff0;
   background: transparent;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 550;
   text-align: start;
   white-space: normal;
-  line-height: 1.28;
+  line-height: 1.25;
   overflow: visible;
 }
 .portal-nav button:hover {

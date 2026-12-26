@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CARE_COPY,
   formatCareDate,
@@ -91,6 +91,7 @@ export function MtSectionHead({ label, onViewAll, viewAllLabel = CARE_COPY.viewA
 // Avatar with real photo fallback to initials (never illustrated avatars)
 export function MtAvatar({ src, name, large = false, square = false }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
   const showImg = Boolean(src) && !failed;
   const cls = `mt-avatar${large ? ' mt-avatar-lg' : ''}${square ? ' mt-avatar-square' : ''}`;
   return (
