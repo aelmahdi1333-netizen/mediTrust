@@ -931,7 +931,27 @@ class _SpecialtiesScreenState extends State<SpecialtiesScreen> {
     });
     try {
       final list = await widget.api.specialties();
-      if (mounted) setState(() => _items = list);
+      final byName = <String, Map<String, dynamic>>{};
+      for (final item in list) {
+        final key = (item['nameAr'] ?? item['nameEn'] ?? item['id'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase();
+        final count = (item['doctorCount'] as num?)?.toInt() ?? 0;
+        final prev = byName[key];
+        if (prev == null) {
+          byName[key] = {...item, 'doctorCount': count};
+        } else {
+          final prevCount = (prev['doctorCount'] as num?)?.toInt() ?? 0;
+          final winner = count > prevCount ? item : prev;
+          byName[key] = {...winner, 'doctorCount': prevCount + count};
+        }
+      }
+      final merged = byName.values.toList();
+      final activeOnly = merged
+          .where((s) => ((s['doctorCount'] as num?)?.toInt() ?? 0) > 0)
+          .toList();
+      if (mounted) setState(() => _items = activeOnly.isNotEmpty ? activeOnly : merged);
     } catch (e) {
       if (mounted) setState(() => _error = CareCopy.errorMessage(e));
     } finally {

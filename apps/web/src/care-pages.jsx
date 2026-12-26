@@ -54,6 +54,25 @@ async function fetchAllPages(fetchPage) {
   return collected;
 }
 
+function dedupeSpecialties(list = []) {
+  const byName = new Map();
+  for (const item of list) {
+    const key = String(item?.nameAr || item?.nameEn || item?.id || '').trim().toLowerCase();
+    const count = Number(item?.doctorCount || 0);
+    const prev = byName.get(key);
+    if (!prev) {
+      byName.set(key, { ...item, doctorCount: count });
+    } else {
+      const mergedCount = prev.doctorCount + count;
+      const winner = count > prev.doctorCount ? item : prev;
+      byName.set(key, { ...winner, doctorCount: mergedCount });
+    }
+  }
+  const merged = [...byName.values()];
+  const activeOnly = merged.filter((s) => (s.doctorCount || 0) > 0);
+  return activeOnly.length ? activeOnly : merged;
+}
+
 // 7.1 Home — single call to GET /v1/me/home, no carousel.
 export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, dependents = [], selectedDependent, onSelectDependent }) {
   const care = useMemo(() => createCareApi(api), [api]);
@@ -77,7 +96,7 @@ export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, d
 
   const counts = data?.counts || { documentsReadyForReview: 0, unreadNotifications: 0, upcomingAppointments: 0 };
   const providers = data?.providers || [];
-  const specialties = data?.specialties || [];
+  const specialties = dedupeSpecialties(data?.specialties || []);
 
   return (
     <div className="mt-page">
@@ -146,16 +165,9 @@ export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, d
         onViewAll={() => navigate('providers')}
       />
       {providers.length ? (
-        <div className="mt-list">
+        <div className="mt-directory-grid">
           {providers.map((p) => (
-            <MtListRow
-              key={p.id}
-              leading={<MtAvatar src={p.photoPath ? `/v1/me/providers/${p.id}/photo` : null} name={p.name} />}
-              title={p.name}
-              subtitle={[CARE_COPY.providerTypes[p.type] || p.type, p.area].filter(Boolean).join(' · ')}
-              badge={p.open24Hours ? <MtStatusChip status="OPEN24" label={CARE_COPY.providerOpen24} /> : null}
-              onClick={() => onOpenProvider(p.id)}
-            />
+            <MtFacilityCard key={p.id} facility={p} onSelect={() => onOpenProvider(p.id)} />
           ))}
         </div>
       ) : (
@@ -271,25 +283,9 @@ export function ProvidersPage({ api, onOpenProvider }) {
           onAction={() => { setQ(''); setArea(''); setType(''); }}
         />
       ) : (
-        <div className="mt-list">
+        <div className="mt-directory-grid">
           {items.map((p) => (
-            <MtCard key={p.id}>
-              <MtListRow
-                leading={<MtAvatar src={p.photoPath ? `/v1/me/providers/${p.id}/photo` : null} name={p.name} />}
-                title={p.name}
-                subtitle={[CARE_COPY.providerTypes[p.type] || p.type, p.area, p.city].filter(Boolean).join(' · ')}
-                badge={p.open24Hours ? <MtStatusChip status="OPEN24" label={CARE_COPY.providerOpen24} /> : null}
-                onClick={() => onOpenProvider(p.id)}
-              />
-              {p.emergencyPhone && (
-                <div className="mt-actions-wrap">
-                  <a className="mt-btn mt-btn-danger" href={`tel:${p.emergencyPhone}`}>
-                    <MtIcon name="phone" />
-                    <span>{CARE_COPY.providerEmergencyCall}: <bdi dir="ltr">{p.emergencyPhone}</bdi></span>
-                  </a>
-                </div>
-              )}
-            </MtCard>
+            <MtFacilityCard key={p.id} facility={p} onSelect={() => onOpenProvider(p.id)} />
           ))}
         </div>
       )}
@@ -376,22 +372,28 @@ export function ProviderDetailPage({ api, providerId, onBack, onOpenDoctor, onSe
           ? (data.doctors || []).filter((d) => d.specialtyId === selectedSpecId)
           : (data.doctors || []);
         return filteredDoctors.length ? (
-        <div className="mt-list">
+        <div className="mt-directory-grid">
           {filteredDoctors.map((d) => (
-            <MtListRow
+            <button
+              type="button"
               key={d.doctorUserId}
-              leading={<MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} />}
-              title={[d.title, d.name].filter(Boolean).join(' ')}
-              subtitle={(
-                <>
-                  {d.specialtyNameAr ? `${d.specialtyNameAr} · ` : ''}
-                  {d.nextAvailableAt ? (
-                    <>{CARE_COPY.doctorsNextAvailable}: <bdi dir="ltr">{formatCareDateTime(d.nextAvailableAt)}</bdi></>
-                  ) : CARE_COPY.doctorsNoSlotYet}
-                </>
-              )}
+              className="mt-directory-card"
               onClick={() => onOpenDoctor(d.doctorUserId, d.providerId || providerId, d.specialtyId)}
-            />
+            >
+              <MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} square />
+              <div className="mt-directory-card-body">
+                <span className="mt-directory-card-title">{[d.title, d.name].filter(Boolean).join(' ')}</span>
+                {d.specialtyNameAr && <span className="mt-directory-card-sub">{d.specialtyNameAr}</span>}
+                <div className="mt-directory-card-meta">
+                  {d.nextAvailableAt ? (
+                    <span>{CARE_COPY.doctorsNextAvailable}: <bdi dir="ltr">{formatCareDateTime(d.nextAvailableAt)}</bdi></span>
+                  ) : (
+                    <span style={{ color: 'var(--mt-ink-muted)', fontWeight: 500 }}>{CARE_COPY.doctorsNoSlotYet}</span>
+                  )}
+                </div>
+              </div>
+              <MtIcon name="chevron" />
+            </button>
           ))}
         </div>
       ) : (
@@ -422,9 +424,10 @@ export function SpecialtiesPage({ api, onOpenSpecialty, onBrowseProviders }) {
   useEffect(() => { load(); }, [api]);
 
   const filtered = useMemo(() => {
+    const deduped = dedupeSpecialties(items);
     const needle = q.trim().toLowerCase();
-    if (!needle) return items;
-    return items.filter((s) =>
+    if (!needle) return deduped;
+    return deduped.filter((s) =>
       (s.nameAr || '').toLowerCase().includes(needle) || (s.nameEn || '').toLowerCase().includes(needle),
     );
   }, [items, q]);
@@ -535,23 +538,30 @@ export function DoctorsPage({ api, specialtyId, providerId, onClearFilter, onOpe
           onAction={clearAllFilters}
         />
       ) : (
-        <div className="mt-list">
+        <div className="mt-directory-grid">
           {items.map((d) => (
-            <MtListRow
+            <button
+              type="button"
               key={d.doctorUserId}
-              leading={<MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} />}
-              title={[d.title, d.name].filter(Boolean).join(' ')}
-              subtitle={(
-                <>
-                  {[d.specialtyNameAr, d.providerName].filter(Boolean).join(' · ')}
-                  {(d.specialtyNameAr || d.providerName) ? ' · ' : ''}
-                  {d.nextAvailableAt ? (
-                    <>{CARE_COPY.doctorsNextAvailable}: <bdi dir="ltr">{formatCareDateTime(d.nextAvailableAt)}</bdi></>
-                  ) : CARE_COPY.doctorsNoSlotYet}
-                </>
-              )}
+              className="mt-directory-card"
               onClick={() => onOpenDoctor(d.doctorUserId, d.providerId || providerId, d.specialtyId)}
-            />
+            >
+              <MtAvatar src={d.photoPath ? `/v1/me/doctors/${d.doctorUserId}/photo` : null} name={d.name} square />
+              <div className="mt-directory-card-body">
+                <span className="mt-directory-card-title">{[d.title, d.name].filter(Boolean).join(' ')}</span>
+                <span className="mt-directory-card-sub">
+                  {[d.specialtyNameAr, d.providerName].filter(Boolean).join(' · ')}
+                </span>
+                <div className="mt-directory-card-meta">
+                  {d.nextAvailableAt ? (
+                    <span>{CARE_COPY.doctorsNextAvailable}: <bdi dir="ltr">{formatCareDateTime(d.nextAvailableAt)}</bdi></span>
+                  ) : (
+                    <span style={{ color: 'var(--mt-ink-muted)', fontWeight: 500 }}>{CARE_COPY.doctorsNoSlotYet}</span>
+                  )}
+                </div>
+              </div>
+              <MtIcon name="chevron" />
+            </button>
           ))}
         </div>
       )}
@@ -603,17 +613,19 @@ export function DoctorProfilePage({ api, doctorUserId, providerId, specialtyId, 
         ) : doctor.canBook === false ? (
           <div className="mt-notice-warning" role="status">{CARE_COPY.doctorNoSlotsAtFacility}</div>
         ) : null}
-        <MtButton
-          variant="raised"
-          disabled={!(doctor.specialtyId || specialtyId) || doctor.canBook === false}
-          onClick={() => onBook({
-            ...doctor,
-            providerId: doctor.providerId || providerId || doctor.providers?.[0]?.id || '',
-            specialtyId: doctor.specialtyId || specialtyId || '',
-          })}
-        >
-          {CARE_COPY.doctorsBookButton}
-        </MtButton>
+        <div className="mt-doctor-book-cta">
+          <MtButton
+            variant="raised"
+            disabled={!(doctor.specialtyId || specialtyId) || doctor.canBook === false}
+            onClick={() => onBook({
+              ...doctor,
+              providerId: doctor.providerId || providerId || doctor.providers?.[0]?.id || '',
+              specialtyId: doctor.specialtyId || specialtyId || '',
+            })}
+          >
+            {CARE_COPY.doctorsBookButton}
+          </MtButton>
+        </div>
 
         {doctor.bioAr && (
           <div>

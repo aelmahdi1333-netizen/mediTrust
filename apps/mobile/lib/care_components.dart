@@ -1041,141 +1041,153 @@ class MtFacilityCard extends StatelessWidget {
         : CareCopy.providerHoursByAppointment;
     final emergencyPhone = facility['emergencyPhone']?.toString() ?? '';
 
-    final placeholder = AspectRatio(
-      aspectRatio: 16 / 9,
-      child: Container(
-        width: double.infinity,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.all(MtTokens.space4),
-        decoration: const BoxDecoration(
-          color: Color(0xffe6ecef),
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(MtTokens.radiusPhoto),
-          ),
-        ),
-        child: Text(
-          name,
-          textAlign: TextAlign.center,
-          style: MtTokens.sectionHead.copyWith(color: MtTokens.inkMuted),
+    final thumbPlaceholder = Container(
+      width: 68,
+      height: 68,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: MtTokens.actionPrimary,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        CareCopy.initials(name),
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w700,
+          fontSize: 18,
         ),
       ),
     );
 
+    final thumb = (photoUrl != null && photoUrl!.isNotEmpty)
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.network(
+              photoUrl!,
+              width: 68,
+              height: 68,
+              fit: BoxFit.cover,
+              headers: authToken != null && authToken!.isNotEmpty
+                  ? {'Authorization': 'Bearer $authToken'}
+                  : null,
+              errorBuilder: (_, _, _) => thumbPlaceholder,
+            ),
+          )
+        : thumbPlaceholder;
+
     return MtCard(
       onTap: onTap,
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          if (photoUrl != null && photoUrl!.isNotEmpty)
-            ClipRRect(
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(MtTokens.radiusPhoto),
-              ),
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Image.network(
-                  photoUrl!,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  headers: authToken != null && authToken!.isNotEmpty
-                      ? {'Authorization': 'Bearer $authToken'}
-                      : null,
-                  errorBuilder: (_, _, _) => placeholder,
-                ),
-              ),
-            )
-          else
-            placeholder,
-          Padding(
-            padding: const EdgeInsets.all(MtTokens.space4),
+          thumb,
+          const SizedBox(width: 12),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
                   name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: MtTokens.sectionHead.copyWith(
-                    fontSize: 20,
+                    fontSize: 15.5,
+                    height: 1.3,
                     color: MtTokens.actionPrimary,
                   ),
                 ),
                 if (area.isNotEmpty) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 4),
                   Row(
                     children: [
                       const Icon(Icons.location_on_outlined,
-                          size: 16, color: MtTokens.inkMuted),
-                      const SizedBox(width: MtTokens.space1),
-                      Expanded(child: Text(area, style: MtTokens.rowSubtitle)),
-                    ],
-                  ),
-                ],
-                if (hours.isNotEmpty) ...[
-                  const SizedBox(height: MtTokens.space1),
-                  Row(
-                    children: [
-                      const Icon(Icons.schedule_outlined,
-                          size: 16, color: MtTokens.inkMuted),
-                      const SizedBox(width: MtTokens.space1),
-                      Expanded(child: Text(hours, style: MtTokens.rowSubtitle)),
-                    ],
-                  ),
-                ],
-                if (emergencyPhone.isNotEmpty) ...[
-                  const SizedBox(height: MtTokens.space3),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(MtTokens.radiusPill),
-                    onTap: () => launchUrl(
-                      Uri(scheme: 'tel', path: emergencyPhone),
-                    ),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius:
-                            BorderRadius.circular(MtTokens.radiusPill),
-                        border: Border.all(
-                          color: MtTokens.emergencyOrange,
-                          width: 1.5,
+                          size: 14, color: MtTokens.inkMuted),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          area,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: MtTokens.rowSubtitle.copyWith(fontSize: 12.5),
                         ),
                       ),
-                      child: Row(
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (hours.isNotEmpty)
+                      Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: const BoxDecoration(
-                              color: MtTokens.emergencyOrange,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.call,
-                              size: 16,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
+                          const Icon(Icons.schedule_outlined,
+                              size: 13, color: MtTokens.inkMuted),
+                          const SizedBox(width: 3),
                           Text(
-                            emergencyPhone,
-                            textDirection: TextDirection.ltr,
-                            style: MtTokens.label.copyWith(
-                              fontSize: 15,
-                              color: MtTokens.emergencyOrange,
-                              fontWeight: FontWeight.w700,
-                            ),
+                            hours,
+                            style: MtTokens.rowSubtitle.copyWith(fontSize: 12),
                           ),
                         ],
                       ),
-                    ),
-                  ),
-                ],
+                    if (emergencyPhone.isNotEmpty)
+                      InkWell(
+                        borderRadius:
+                            BorderRadius.circular(MtTokens.radiusPill),
+                        onTap: () => launchUrl(
+                          Uri(scheme: 'tel', path: emergencyPhone),
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius:
+                                BorderRadius.circular(MtTokens.radiusPill),
+                            border: Border.all(
+                              color: MtTokens.emergencyOrange,
+                              width: 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.call,
+                                size: 12,
+                                color: MtTokens.emergencyOrange,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                emergencyPhone,
+                                textDirection: TextDirection.ltr,
+                                style: MtTokens.label.copyWith(
+                                  fontSize: 12,
+                                  color: MtTokens.emergencyOrange,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ],
             ),
+          ),
+          const SizedBox(width: 6),
+          const Icon(
+            Icons.chevron_left,
+            size: 20,
+            color: MtTokens.inkMuted,
           ),
         ],
       ),

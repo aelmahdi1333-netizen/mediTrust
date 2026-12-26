@@ -14,7 +14,7 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  padding: 1.55rem 1rem;
+  padding: 1rem 0.85rem;
   color: #f0f7ff;
   background: #0b1f3a;
   border-inline-end: 1px solid rgba(56, 189, 248, 0.14);
@@ -56,9 +56,9 @@
 .portal-space {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
-  margin: 1.75rem 0 1.05rem;
-  padding: 0.75rem 0.65rem;
+  gap: 0.6rem;
+  margin: 0.85rem 0 0.7rem;
+  padding: 0.55rem 0.6rem;
   border: 1px solid rgba(56, 189, 248, 0.22);
   border-radius: 12px;
   background: #122b4d;
@@ -76,7 +76,7 @@
 }
 .portal-nav {
   display: grid;
-  gap: 0.3rem;
+  gap: 0.14rem;
   align-content: start;
   overflow-y: auto;
 }
@@ -84,14 +84,16 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 0.65rem;
+  gap: 0.55rem;
+  padding: 0.42rem 0.6rem;
   border: 0;
   color: #e1eff0;
   background: transparent;
+  font-size: 0.9rem;
   font-weight: 550;
   text-align: start;
   white-space: normal;
-  line-height: 1.35;
+  line-height: 1.28;
   overflow: visible;
 }
 .portal-nav button:hover {
@@ -123,7 +125,7 @@
   gap: 0.6rem;
   align-items: center;
   margin-top: auto;
-  padding-block-start: 1.35rem;
+  padding-block-start: 0.85rem;
   border-top: 1px solid #35515b;
 }
 .portal-sidebar-foot small {
@@ -132,7 +134,14 @@
   text-align: right;
   white-space: nowrap;
 }
-.portal-sidebar-foot strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.portal-sidebar-foot strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.3;
+  white-space: normal;
+}
 .portal-avatar {
   display: grid;
   place-items: center;
@@ -181,9 +190,9 @@
   color: #a3b2b7;
 }
 .portal-workspace {
-  width: min(1500px, 100%);
+  width: min(1240px, 100%);
   margin-inline: auto;
-  padding: 1.2rem clamp(1rem, 3vw, 2.75rem) 3rem;
+  padding: 1.1rem clamp(1rem, 2.5vw, 2rem) 2.5rem;
 }
 .portal-workspace .notice {
   max-width: 100%;

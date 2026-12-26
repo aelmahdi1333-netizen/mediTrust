@@ -89,11 +89,12 @@ export function MtSectionHead({ label, onViewAll, viewAllLabel = CARE_COPY.viewA
 }
 
 // Avatar with real photo fallback to initials (never illustrated avatars)
-export function MtAvatar({ src, name, large = false }) {
+export function MtAvatar({ src, name, large = false, square = false }) {
   const [failed, setFailed] = useState(false);
   const showImg = Boolean(src) && !failed;
+  const cls = `mt-avatar${large ? ' mt-avatar-lg' : ''}${square ? ' mt-avatar-square' : ''}`;
   return (
-    <div className={`mt-avatar${large ? ' mt-avatar-lg' : ''}`} aria-hidden={!showImg}>
+    <div className={cls} aria-hidden={!showImg}>
       {showImg ? (
         <img src={src} alt={name || ''} onError={() => setFailed(true)} />
       ) : (
@@ -450,67 +451,44 @@ export function MtSpecialtyTile({ specialty, onClick }) {
   );
 }
 
-// Contract Addendum 4: Facility card with full-width photo/placeholder, pin+area, clock+hours, orange emergency pill
+// Compact Facility card: 64px rounded-square photo, 16px title, 13px area/type, meta line, chevron
 export function MtFacilityCard({ facility, onSelect }) {
-  const [imgFailed, setImgFailed] = useState(false);
   const photoSrc = facility.photoUrl || (facility.photoPath ? `/v1/me/providers/${encodeURIComponent(facility.id)}/photo` : null);
-  const showPhoto = Boolean(photoSrc) && !imgFailed;
-  const areaText = [facility.area, facility.city].filter(Boolean).join(' · ');
+  const typeLabel = CARE_COPY.providerTypes[facility.type] || facility.type;
+  const subText = [typeLabel, facility.area, facility.city].filter(Boolean).join(' · ');
   const hoursText = facility.open24Hours ? CARE_COPY.providerOpen24 : CARE_COPY.providerHoursByAppointment;
 
   return (
     <div
-      className="mt-facility-card"
+      className="mt-directory-card"
       role="button"
       tabIndex={0}
       onClick={onSelect}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
     >
-      {showPhoto ? (
-        <img
-          className="mt-facility-photo"
-          src={photoSrc}
-          alt={facility.name}
-          onError={() => setImgFailed(true)}
-        />
-      ) : (
-        <div className="mt-facility-placeholder">{facility.name}</div>
-      )}
-      <div className="mt-facility-body">
-        <h3 className="mt-facility-name">{facility.name}</h3>
-        {areaText && (
-          <div className="mt-facility-meta">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
-              <path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z" />
-              <circle cx="12" cy="10" r="2.5" />
-            </svg>
-            <span>{areaText}</span>
-          </div>
-        )}
-        {hoursText && (
-          <div className="mt-facility-meta">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 7v5l3 2" />
-            </svg>
+      <MtAvatar src={photoSrc} name={facility.name} square />
+      <div className="mt-directory-card-body">
+        <span className="mt-directory-card-title">{facility.name}</span>
+        {subText && <span className="mt-directory-card-sub">{subText}</span>}
+        <div className="mt-directory-card-meta">
+          {facility.open24Hours ? (
+            <MtStatusChip status="OPEN24" label={CARE_COPY.providerOpen24} />
+          ) : (
             <span>{hoursText}</span>
-          </div>
-        )}
-        {facility.emergencyPhone && (
-          <a
-            className="mt-emergency-pill"
-            href={`tel:${facility.emergencyPhone}`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <span className="mt-emergency-pill-icon" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-              </svg>
-            </span>
-            <bdi dir="ltr">{facility.emergencyPhone}</bdi>
-          </a>
-        )}
+          )}
+          {facility.emergencyPhone && (
+            <a
+              className="quiet"
+              style={{ color: 'var(--mt-emergency-action)', fontWeight: 700 }}
+              href={`tel:${facility.emergencyPhone}`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              طوارئ: <bdi dir="ltr">{facility.emergencyPhone}</bdi>
+            </a>
+          )}
+        </div>
       </div>
+      <MtIcon name="chevron" />
     </div>
   );
 }

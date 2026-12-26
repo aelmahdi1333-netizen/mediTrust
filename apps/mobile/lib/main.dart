@@ -1381,7 +1381,7 @@ class _HomeState extends State<Home> {
                           if (bloodType != null && bloodType.isNotEmpty) ...[
                             const SizedBox(height: 2),
                             Text(
-                              'فصيلة الدم: $bloodType',
+                              'فصيلة الدم: \u2066$bloodType\u2069',
                               style: const TextStyle(
                                 color: Color(0xFF991B1B),
                                 fontWeight: FontWeight.bold,
@@ -2167,7 +2167,7 @@ class _HomeState extends State<Home> {
                         ),
                       if ((card!['summary'] as Map)['bloodType'] != null)
                         Text(
-                          'فصيلة الدم: ${(card!['summary'] as Map)['bloodType']}',
+                          'فصيلة الدم: \u2066${(card!['summary'] as Map)['bloodType']}\u2069',
                         ),
                       if ((card!['summary'] as Map)['emergencyContact'] != null)
                         Text(

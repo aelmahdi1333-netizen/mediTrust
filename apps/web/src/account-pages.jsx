@@ -205,7 +205,7 @@ export function AccountPage({ user, mode, api, run, saving, onName }) {
       <section className="panel form">
         <h2>كلمة المرور والجلسات</h2>
         <a className="button secondary" href={`/v1/auth/password?mode=${mode}`}>تغيير كلمة المرور</a>
-        <a className="quiet" href="/v1/auth/sessions">عرض جلسات الدخول وإنهاؤها في Keycloak</a>
+        <a className="quiet" href="/v1/auth/sessions">عرض جلسات الدخول وإنهاؤها</a>
         <a className="quiet" href="/privacy">خصوصية بياناتك</a>
       </section>
     </div>

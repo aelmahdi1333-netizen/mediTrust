@@ -1376,17 +1376,35 @@ function HealthFileQrPanel({
             ctx.textAlign = "center";
             ctx.fillText("mediTrust · الملف الصحي", canvas.width / 2, 54);
             const displayName = card.summary?.name || userName || "";
+            let nextY = 86;
             if (displayName) {
               ctx.fillStyle = "#1f2937";
-              ctx.font = "600 19px sans-serif";
-              ctx.fillText(displayName, canvas.width / 2, 88);
+              ctx.font = "600 18px sans-serif";
+              const words = displayName.trim().split(/\s+/);
+              const lines = [];
+              let current = "";
+              for (const w of words) {
+                const candidate = current ? `${current} ${w}` : w;
+                if (ctx.measureText(candidate).width <= canvas.width - 64 || !current) {
+                  current = candidate;
+                } else {
+                  lines.push(current);
+                  current = w;
+                }
+              }
+              if (current) lines.push(current);
+              lines.slice(0, 2).forEach((ln) => {
+                ctx.fillText(ln, canvas.width / 2, nextY);
+                nextY += 24;
+              });
             }
             if (card.summary?.bloodType) {
               ctx.fillStyle = "#991b1b";
               ctx.font = "bold 17px sans-serif";
-              ctx.fillText(`فصيلة الدم: ${card.summary.bloodType}`, canvas.width / 2, 116);
+              ctx.fillText(`فصيلة الدم: \u2066${card.summary.bloodType}\u2069`, canvas.width / 2, nextY + 4);
+              nextY += 26;
             }
-            ctx.drawImage(img, 60, 136, 400, 400);
+            ctx.drawImage(img, 60, Math.max(136, nextY + 6), 400, 400);
             ctx.fillStyle = "#4b5563";
             ctx.font = "16px sans-serif";
             ctx.fillText("امسح الرمز بالكاميرا لفتح الملف الصحي", canvas.width / 2, 578);
@@ -1555,7 +1573,7 @@ function EmergencySettings({ card, run, userName }) {
   const publishedNotes = shareEmergencyNotes ? emergencyNotes.trim() : "";
   const willPublishSummary = [
     ...(publishedName ? [`الاسم: ${publishedName}`] : []),
-    ...(publishedBloodType ? [`فصيلة الدم: ${publishedBloodType}`] : []),
+    ...(publishedBloodType ? [`فصيلة الدم: \u2066${publishedBloodType}\u2069`] : []),
     ...(publishedContact ? [`رقم تواصل الطوارئ: ${publishedContact}`] : []),
     ...(publishedNotes ? [`ملاحظات الطوارئ: ${publishedNotes}`] : []),
     ...(chosen.length > 0 ? [`البنود الطبية المحددة (${number.format(chosen.length)})`] : []),
@@ -2889,6 +2907,7 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
   const [consent, setConsent] = useState(false);
   const [optionsError, setOptionsError] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const [selectedFileName, setSelectedFileName] = useState("");
   const external = isExternalProvider(provider);
 
   useEffect(() => {
@@ -3039,11 +3058,24 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
             }}>أعد تحميل طرق القراءة</button>
           </>
         )}
-        <label className="upload-label">
-          صورة أو ملف PDF للورقة
-          <input name="image" required type="file" accept="image/jpeg,image/png,application/pdf" />
-          <small>JPG أو PNG أو PDF · لحد 10 ميجابايت</small>
-        </label>
+        <div className="mt-field">
+          <label>صورة أو ملف PDF للورقة</label>
+          <div className="mt-dropzone">
+            <input
+              name="image"
+              required
+              type="file"
+              accept="image/jpeg,image/png,application/pdf"
+              aria-label="اختر صورة أو ملف PDF"
+              onChange={(e) => setSelectedFileName(e.target.files?.[0]?.name || "")}
+            />
+            <span className="mt-dropzone-btn">اختر ملفًا أو اسحبه هنا</span>
+            <span className="mt-dropzone-file">
+              {selectedFileName || "لم يتم اختيار ملف بعد"}
+            </span>
+            <small className="muted">JPG أو PNG أو PDF · حتى 10 ميجابايت</small>
+          </div>
+        </div>
         <button disabled={saving || !canUpload}>رفع المستند</button>
       </form>
     </section>
@@ -3408,7 +3440,7 @@ function Portal() {
       </main>
     );
   if (!user) return <SignIn error={error} deepLink={deepLink} onSignedIn={() => { setUser(undefined); loadAccount(); }} />;
-  const canManageModels = user.platformRole === "OPERATOR";
+  const canManageModels = user.platformRole === "OPERATOR" && mode === "operations";
   const displayed = filtered?.items ?? entries;
   const timelineCursor = filtered ? filtered.next : next;
   const visibleDocuments = documents.filter(
@@ -4062,40 +4094,45 @@ function Portal() {
                           >
                             {doc.mimeType === "application/pdf" ? "ملف PDF" : "الصورة"}
                           </a>
-                          <button
-                            type="button"
-                            className="ghost"
-                            disabled={saving}
-                            onClick={() => {
-                              setReviewDocId(doc.id);
-                              navigate("reviews");
-                            }}
-                          >
-                            مراجعة كول سنتر
-                          </button>
-                          <button
-                            type="button"
-                            className="ghost"
-                            disabled={saving}
-                            onClick={() => setSharingDoc(doc)}
-                          >
-                            إرسال
-                          </button>
-                          <button
-                            type="button"
-                            className="ghost danger"
-                            disabled={saving}
-                            onClick={() => {
-                              if (!window.confirm("حذف هذا المستند نهائيًا؟")) return;
-                              run(async () => {
-                                await api(`/me/documents/${doc.id}/delete`, { body: {} });
-                                if (sharingDoc?.id === doc.id) setSharingDoc(null);
-                                if (reprocessingDoc?.id === doc.id) setReprocessingDoc(null);
-                              });
-                            }}
-                          >
-                            حذف
-                          </button>
+                          <details className="doc-more-menu">
+                            <summary>المزيد ▾</summary>
+                            <div className="doc-more-popover">
+                              <button
+                                type="button"
+                                className="ghost"
+                                disabled={saving}
+                                onClick={() => {
+                                  setReviewDocId(doc.id);
+                                  navigate("reviews");
+                                }}
+                              >
+                                مراجعة كول سنتر
+                              </button>
+                              <button
+                                type="button"
+                                className="ghost"
+                                disabled={saving}
+                                onClick={() => setSharingDoc(doc)}
+                              >
+                                إرسال
+                              </button>
+                              <button
+                                type="button"
+                                className="ghost danger"
+                                disabled={saving}
+                                onClick={() => {
+                                  if (!window.confirm("حذف هذا المستند نهائيًا؟")) return;
+                                  run(async () => {
+                                    await api(`/me/documents/${doc.id}/delete`, { body: {} });
+                                    if (sharingDoc?.id === doc.id) setSharingDoc(null);
+                                    if (reprocessingDoc?.id === doc.id) setReprocessingDoc(null);
+                                  });
+                                }}
+                              >
+                                حذف
+                              </button>
+                            </div>
+                          </details>
                         </div>
                       </div>
                     ))}
