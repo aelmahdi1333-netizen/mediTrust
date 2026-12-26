@@ -26,12 +26,21 @@ import 'care_copy.dart';
 import 'care_screens.dart';
 import 'care_theme.dart';
 
-const apiOrigin = String.fromEnvironment('PORTAL_API_ORIGIN');
-const oidcIssuer = String.fromEnvironment('PORTAL_OIDC_ISSUER');
-const clientId = String.fromEnvironment('PORTAL_OIDC_CLIENT_ID');
+const apiOrigin = String.fromEnvironment(
+  'PORTAL_API_ORIGIN',
+  defaultValue: 'https://51.21.160.175',
+);
+const oidcIssuer = String.fromEnvironment(
+  'PORTAL_OIDC_ISSUER',
+  defaultValue: 'https://lemur-0.cloud-iam.com/auth/realms/meditrust',
+);
+const clientId = String.fromEnvironment(
+  'PORTAL_OIDC_CLIENT_ID',
+  defaultValue: 'medical-portal-mobile',
+);
 const mfaAcr = String.fromEnvironment(
   'PORTAL_MFA_ACR',
-  defaultValue: 'medical-mfa',
+  defaultValue: '1',
 );
 const redirect = 'com.medicalportal.mobile:/oauth2redirect';
 const brandBlue = Color(0xff0b1f3a);
