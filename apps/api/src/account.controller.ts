@@ -15,7 +15,8 @@ import { getPrivacyConfig } from './privacy-config.js';
 import { Db } from './db.js';
 import { encryptModelApiKey } from './model-secrets.js';
 import { createUserNotification } from './v2-helpers.js';
-import { Prisma, type CompanyType, type MembershipRole, type ModelTarget, type OcrProvider, type PlatformRole, type SupportKind, type SupportStatus } from './generated/prisma/client.js';
+import { syncGoldTierOnMembershipChange } from './membership-tier.js';
+import { Prisma, type CompanyType, type MembershipRole, type MembershipTier, type ModelTarget, type OcrProvider, type PlatformRole, type SupportKind, type SupportStatus } from './generated/prisma/client.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 const emptyToUndefined = ({ value }: { value: unknown }) => {
@@ -27,7 +28,7 @@ const lowerEmail = ({ value }: { value: unknown }) => typeof value === 'string' 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
 const accountSelect = {
-  id: true, subject: true, email: true, displayName: true, platformRole: true, dailyDocumentLimit: true, dailyQuestionLimit: true, activatedAt: true, disabledAt: true, createdAt: true,
+  id: true, subject: true, email: true, displayName: true, platformRole: true, membershipTier: true, dailyDocumentLimit: true, dailyQuestionLimit: true, activatedAt: true, disabledAt: true, createdAt: true,
   memberships: {
     where: { endedAt: null },
     select: { id: true, role: true, companyId: true, company: { select: { name: true } } },
@@ -42,7 +43,7 @@ const platformActions = [
   'company.requested', 'company.created', 'company.activated', 'company.settings.updated', 'company.join_code.rotated',
   'invitation.created', 'invitation.revoked', 'invitation.accepted', 'membership.created', 'membership.ended',
   'platform.account.created', 'platform.account.activated', 'platform.account.disabled', 'platform.account.enabled', 'platform.account.role_changed',
-  'platform.account.limit_changed', 'platform.policy.updated', 'guest.registered',
+  'platform.account.limit_changed', 'platform.account.tier_changed', 'platform.policy.updated', 'guest.registered',
   'platform.model.created', 'platform.model.updated', 'platform.model.deleted', 'support.status.changed',
   'doctor.document.added', 'doctor.entry.added', 'doctor.clinic_qr.opened',
   'review.submitted', 'review.call_center.updated', 'review.doctor.responded',
@@ -54,6 +55,7 @@ function serializeAccount(row: Prisma.UserGetPayload<{ select: typeof accountSel
     email: row.email,
     displayName: row.displayName,
     platformRole: row.platformRole,
+    membershipTier: row.membershipTier,
     dailyDocumentLimit: row.dailyDocumentLimit,
     dailyQuestionLimit: row.dailyQuestionLimit,
     activatedAt: row.activatedAt,
@@ -126,6 +128,10 @@ class AccountRoleDto {
   @IsIn(['USER', 'OPERATOR']) platformRole!: PlatformRole;
 }
 
+class AccountTierDto {
+  @IsIn(['NORMAL', 'GOLD', 'DIAMOND']) membershipTier!: MembershipTier;
+}
+
 class AccountLimitDto {
   @IsOptional() @IsInt() @Min(0) @Max(1000) dailyDocumentLimit?: number | null;
   @IsOptional() @IsInt() @Min(0) @Max(1000) dailyQuestionLimit?: number | null;
@@ -139,6 +145,10 @@ class ActivateGuestDto {
 class PlatformPolicyDto {
   @IsOptional() @IsInt() @Min(0) @Max(1000) defaultDailyDocumentLimit?: number;
   @IsOptional() @IsInt() @Min(0) @Max(1000) defaultDailyQuestionLimit?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(1000) goldDailyDocumentLimit?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(1000) goldDailyQuestionLimit?: number;
+  @IsOptional() @IsUUID('4') goldAiModelId?: string | null;
+  @IsOptional() @IsUUID('4') diamondAiModelId?: string | null;
 }
 
 class CreateAccountDto {
@@ -453,6 +463,7 @@ export class AccountController {
           data: { companyId: company.id, userId: targetUser.id, role },
           select: { id: true },
         });
+        await syncGoldTierOnMembershipChange(tx, targetUser.id);
         await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: membership.id, action: 'membership.created' } });
         await tx.auditEvent.create({ data: { actorId: actor.id, companyId: company.id, resourceId: targetUser.id, action: 'platform.account.activated' } });
       } else {
@@ -559,13 +570,57 @@ export class AccountController {
     });
   }
 
+  @Post('operations/accounts/:id/tier')
+  async setTier(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() input: AccountTierDto) {
+    const actor = await this.operator(identity, true);
+    return this.db.$transaction(async (tx) => {
+      const existing = await tx.user.findUnique({ where: { id }, select: { id: true, membershipTier: true } });
+      if (!existing) throw new NotFoundException();
+      const account = await tx.user.update({
+        where: { id },
+        data: { membershipTier: input.membershipTier },
+        select: accountSelect,
+      });
+      if (existing.membershipTier !== input.membershipTier) {
+        await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: id, action: 'platform.account.tier_changed' } });
+        const tierLabel = input.membershipTier === 'DIAMOND' ? 'Diamond' : input.membershipTier === 'GOLD' ? 'Gold' : 'Normal';
+        await createUserNotification(
+          tx,
+          id,
+          'QUOTA_UPDATE',
+          `تم تحديث مستوى العضوية إلى ${tierLabel}`,
+          input.membershipTier === 'DIAMOND'
+            ? 'تمت ترقية حسابك إلى عضوية Diamond: تحليل ذكاء اصطناعي غير محدود بأعلى دقة.'
+            : input.membershipTier === 'GOLD'
+              ? 'تم تعيين حسابك على عضوية Gold: تحليل حتى 10 ملفات يومياً بالذكاء الاصطناعي.'
+              : 'تم تعيين حسابك على العضوية الأساسية Normal.',
+        );
+      }
+      return serializeAccount(account);
+    });
+  }
+
   @Get('operations/policy')
   async getPolicy(@CurrentIdentity() identity: Identity) {
     await this.operator(identity);
-    const policy = await this.db.platformPolicy.findUnique({ where: { id: 1 }, select: { defaultDailyDocumentLimit: true, defaultDailyQuestionLimit: true } });
+    const policy = await this.db.platformPolicy.findUnique({
+      where: { id: 1 },
+      select: {
+        defaultDailyDocumentLimit: true,
+        defaultDailyQuestionLimit: true,
+        goldDailyDocumentLimit: true,
+        goldDailyQuestionLimit: true,
+        goldAiModelId: true,
+        diamondAiModelId: true,
+      },
+    });
     return {
       defaultDailyDocumentLimit: policy?.defaultDailyDocumentLimit ?? 5,
       defaultDailyQuestionLimit: policy?.defaultDailyQuestionLimit ?? 5,
+      goldDailyDocumentLimit: policy?.goldDailyDocumentLimit ?? 10,
+      goldDailyQuestionLimit: policy?.goldDailyQuestionLimit ?? 10,
+      goldAiModelId: policy?.goldAiModelId ?? null,
+      diamondAiModelId: policy?.diamondAiModelId ?? null,
     };
   }
 
@@ -573,18 +628,39 @@ export class AccountController {
   async updatePolicy(@CurrentIdentity() identity: Identity, @Body() input: PlatformPolicyDto) {
     const actor = await this.operator(identity, true);
     return this.db.$transaction(async (tx) => {
+      for (const modelId of [input.goldAiModelId, input.diamondAiModelId]) {
+        if (modelId) {
+          const found = await tx.aiModel.findFirst({ where: { id: modelId, target: 'SERVER_OCR' }, select: { id: true } });
+          if (!found) throw new BadRequestException('Selected tier AI model was not found');
+        }
+      }
       const updated = await tx.platformPolicy.upsert({
         where: { id: 1 },
         create: {
           id: 1,
           defaultDailyDocumentLimit: input.defaultDailyDocumentLimit ?? 5,
           defaultDailyQuestionLimit: input.defaultDailyQuestionLimit ?? 5,
+          goldDailyDocumentLimit: input.goldDailyDocumentLimit ?? 10,
+          goldDailyQuestionLimit: input.goldDailyQuestionLimit ?? 10,
+          goldAiModelId: input.goldAiModelId ?? null,
+          diamondAiModelId: input.diamondAiModelId ?? null,
         },
         update: {
           ...(input.defaultDailyDocumentLimit !== undefined ? { defaultDailyDocumentLimit: input.defaultDailyDocumentLimit } : {}),
           ...(input.defaultDailyQuestionLimit !== undefined ? { defaultDailyQuestionLimit: input.defaultDailyQuestionLimit } : {}),
+          ...(input.goldDailyDocumentLimit !== undefined ? { goldDailyDocumentLimit: input.goldDailyDocumentLimit } : {}),
+          ...(input.goldDailyQuestionLimit !== undefined ? { goldDailyQuestionLimit: input.goldDailyQuestionLimit } : {}),
+          ...(input.goldAiModelId !== undefined ? { goldAiModelId: input.goldAiModelId } : {}),
+          ...(input.diamondAiModelId !== undefined ? { diamondAiModelId: input.diamondAiModelId } : {}),
         },
-        select: { defaultDailyDocumentLimit: true, defaultDailyQuestionLimit: true },
+        select: {
+          defaultDailyDocumentLimit: true,
+          defaultDailyQuestionLimit: true,
+          goldDailyDocumentLimit: true,
+          goldDailyQuestionLimit: true,
+          goldAiModelId: true,
+          diamondAiModelId: true,
+        },
       });
       await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: actor.id, action: 'platform.policy.updated' } });
       return updated;
@@ -770,6 +846,7 @@ export class AccountController {
             select: { id: true, role: true, joinedAt: true, endedAt: true, user: { select: { id: true, email: true, displayName: true } } },
           });
           await tx.user.updateMany({where:{id:user.id,activatedAt:null},data:{activatedAt:new Date()}});
+          await syncGoldTierOnMembershipChange(tx, user.id);
           await tx.auditEvent.create({ data: { actorId: actor.id, companyId, resourceId: membership.id, action: 'membership.created' } });
           return { membership, invitation: null as null | { id: string; email: string; token: string; role: MembershipRole; expiresAt: Date } };
         } catch (error) {
@@ -812,6 +889,7 @@ export class AccountController {
       if (!current) throw new NotFoundException();
       if (current.endedAt) return current;
       const ended = await tx.membership.update({ where: { id: membershipId }, data: { endedAt: new Date() } });
+      await syncGoldTierOnMembershipChange(tx, current.userId);
       await tx.auditEvent.create({ data: { actorId: actor.id, companyId, resourceId: membershipId, action: 'membership.ended' } });
       return ended;
     });

@@ -4,7 +4,14 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Db } from './db.js';
-import { Prisma, type DocumentKind, type EntryKind, type OcrProvider, type TaskKind } from './generated/prisma/client.js';
+import { cairoDayWindow } from './cairo-time.js';
+import { Prisma, type DocumentKind, type EntryKind, type MembershipTier, type OcrProvider, type TaskKind } from './generated/prisma/client.js';
+import {
+  assertAiTierEligible,
+  resolveEffectiveAiEntitlement,
+  resolveTierServerModel,
+  throwGoldDailyQuotaExceeded,
+} from './membership-tier.js';
 import { claudeReportQa, geminiReportQa, openAiReportQa } from './ocr-adapters.js';
 import { decryptModelApiKey, encryptModelApiKey } from './model-secrets.js';
 import type { OcrSelection } from './ocr-policy.js';
@@ -31,7 +38,7 @@ export type EntryInput = { kind: EntryKind; title: string; details?: unknown; oc
 const entrySelect = { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true,
   documentId: true, editedAt: true, archivedAt: true, version: true } as const;
 const docSelect = { id: true, kind: true, status: true, mimeType: true, createdAt: true, version: true, draft: true, provider: true,
-  requestedProvider: true, dependentId: true } as const;
+  requestedProvider: true, dependentId: true, aiTier: true, failureReason: true } as const;
 const taskSelect = { id: true, kind: true, title: true, dueAt: true, completedAt: true } as const;
 const activityActions = ['medical.entry.created', 'medical.entry.edited', 'medical.entry.archived', 'medical.entry.restored',
   'medical.timeline.exported', 'medical.document.created', 'medical.document.read',
@@ -300,15 +307,55 @@ export class PatientData {
   }
 
   private async quotaFor(tx: Prisma.TransactionClient, userId: string, patientId: string) {
-    const startOfDay = new Date();
-    startOfDay.setUTCHours(0, 0, 0, 0);
-    const [user, policy, usedToday] = await Promise.all([
+    const { start, end, dateKey } = cairoDayWindow();
+    const [entitlement, user, usedToday] = await Promise.all([
+      resolveEffectiveAiEntitlement(tx, userId),
       tx.user.findUnique({ where: { id: userId }, select: { dailyDocumentLimit: true } }),
-      tx.platformPolicy?.findUnique?.({ where: { id: 1 }, select: { defaultDailyDocumentLimit: true } }),
-      tx.document.count({ where: { patientId, createdAt: { gte: startOfDay } } }),
+      tx.document.count({
+        where: {
+          patientId,
+          createdAt: { gte: start, lt: end },
+          status: { not: 'FAILED' },
+          requestedProvider: { not: 'manual' },
+        },
+      }),
     ]);
-    const dailyLimit = user?.dailyDocumentLimit ?? policy?.defaultDailyDocumentLimit ?? 5;
-    return { dailyLimit, usedToday, remainingToday: Math.max(0, dailyLimit - usedToday) };
+
+    if (entitlement.effectiveTier === 'NORMAL') {
+      return {
+        tier: entitlement.effectiveTier,
+        storedTier: entitlement.storedTier,
+        aiEligible: false,
+        unlimited: false,
+        dailyLimit: 0,
+        usedToday: 0,
+        remainingToday: 0,
+        dateKey,
+      };
+    }
+    if (entitlement.effectiveTier === 'DIAMOND') {
+      return {
+        tier: entitlement.effectiveTier,
+        storedTier: entitlement.storedTier,
+        aiEligible: true,
+        unlimited: true,
+        dailyLimit: null as number | null,
+        usedToday,
+        remainingToday: null as number | null,
+        dateKey,
+      };
+    }
+    const dailyLimit = user?.dailyDocumentLimit ?? entitlement.goldDailyDocumentLimit;
+    return {
+      tier: entitlement.effectiveTier,
+      storedTier: entitlement.storedTier,
+      aiEligible: true,
+      unlimited: false,
+      dailyLimit,
+      usedToday,
+      remainingToday: Math.max(0, dailyLimit - usedToday),
+      dateKey,
+    };
   }
 
   documentQuota(userId: string) {
@@ -323,8 +370,17 @@ export class PatientData {
     });
   }
 
-  async upload(userId: string, kind: DocumentKind, bytes: unknown, contentType: string, selection: OcrSelection, dependentId?: string | null) {
+  async upload(
+    userId: string,
+    kind: DocumentKind,
+    bytes: unknown,
+    contentType: string,
+    selection: OcrSelection,
+    dependentId?: string | null,
+    tierMeta?: { resolvedModelId?: string | null; aiTier?: MembershipTier | null },
+  ) {
     const targetDependentId = dependentId?.toLowerCase() ?? null;
+    const isAiRequest = selection.provider !== 'manual';
     const { bytes: normalized, mimeType, ext } = await safeDocument(bytes, contentType);
     const digest = sha256(normalized);
     const precheck = await this.scoped(userId, async (tx, patientId) => {
@@ -333,10 +389,14 @@ export class PatientData {
         where: { patientId_kind_sha256: { patientId, kind, sha256: digest } },
         select: { ...docSelect, dependentId: true },
       });
-      if (!existing) {
-        const quota = await this.quotaFor(tx, userId, patientId);
-        if (quota.usedToday >= quota.dailyLimit) {
-          throw new HttpException('Daily document upload limit reached', HttpStatus.TOO_MANY_REQUESTS);
+      if (isAiRequest) {
+        const entitlement = await resolveEffectiveAiEntitlement(tx, userId);
+        assertAiTierEligible(entitlement);
+        if (!existing || existing.status === 'FAILED') {
+          const quota = await this.quotaFor(tx, userId, patientId);
+          if (!quota.unlimited && quota.dailyLimit !== null && quota.usedToday >= quota.dailyLimit) {
+            throwGoldDailyQuotaExceeded(quota.dailyLimit, quota.usedToday, 'document');
+          }
         }
       }
       if (existing && (existing.dependentId ?? null) !== targetDependentId) throw new ConflictException('This image is already registered for a different patient profile');
@@ -345,15 +405,29 @@ export class PatientData {
     if (precheck.existing) {
       if (precheck.existing.status === 'FAILED' || precheck.existing.status === 'REJECTED') {
         await this.storage.save(precheck.objectKey, normalized);
-        return this.scoped(userId, async (tx) => {
+        return this.scoped(userId, async (tx, patientId) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${patientId}))`;
+          if (isAiRequest) {
+            const entitlement = await resolveEffectiveAiEntitlement(tx, userId);
+            assertAiTierEligible(entitlement);
+            if (precheck.existing!.status === 'FAILED') {
+              const quota = await this.quotaFor(tx, userId, patientId);
+              if (!quota.unlimited && quota.dailyLimit !== null && quota.usedToday >= quota.dailyLimit) {
+                throwGoldDailyQuotaExceeded(quota.dailyLimit, quota.usedToday, 'document');
+              }
+            }
+          }
           const reset = await tx.document.update({
             where: { id: precheck.existing!.id },
             data: {
               status: 'QUEUED',
+              failureReason: null,
               mimeType,
               attempts: 0,
               availableAt: new Date(),
               requestedProvider: selection.provider,
+              resolvedModelId: tierMeta?.resolvedModelId ?? null,
+              aiTier: tierMeta?.aiTier ?? null,
               externalConsentAt: selection.externalConsentAt,
               version: { increment: 1 },
             },
@@ -380,16 +454,20 @@ export class PatientData {
         where: { patientId_kind_sha256: { patientId, kind, sha256: digest } },
         select: { ...docSelect, dependentId: true },
       });
-      if (!existing) {
+      if (!existing && isAiRequest) {
+        const entitlement = await resolveEffectiveAiEntitlement(tx, userId);
+        assertAiTierEligible(entitlement);
         const quota = await this.quotaFor(tx, userId, patientId);
-        if (quota.usedToday >= quota.dailyLimit) {
-          throw new HttpException('Daily document upload limit reached', HttpStatus.TOO_MANY_REQUESTS);
+        if (!quota.unlimited && quota.dailyLimit !== null && quota.usedToday >= quota.dailyLimit) {
+          throwGoldDailyQuotaExceeded(quota.dailyLimit, quota.usedToday, 'document');
         }
       }
+      const resolvedModelId = tierMeta?.resolvedModelId ?? null;
+      const aiTier = tierMeta?.aiTier ?? null;
       const inserted = await tx.$executeRaw`INSERT INTO "Document"
-        (id, "patientId", "dependentId", kind, "mimeType", "objectKey", sha256, "requestedProvider", "externalConsentAt")
+        (id, "patientId", "dependentId", kind, "mimeType", "objectKey", sha256, "requestedProvider", "resolvedModelId", "aiTier", "externalConsentAt")
         VALUES (${randomUUID()}::uuid, ${patientId}::uuid, ${targetDependentId}::uuid, ${kind}::"DocumentKind", ${mimeType}, ${precheck.objectKey}, ${digest},
-          ${selection.provider}::"OcrProvider", ${selection.externalConsentAt}) ON CONFLICT DO NOTHING`;
+          ${selection.provider}::"OcrProvider", ${resolvedModelId}::uuid, ${aiTier}::"MembershipTier", ${selection.externalConsentAt}) ON CONFLICT DO NOTHING`;
       const doc = await tx.document.findUniqueOrThrow({ where: { patientId_kind_sha256: { patientId, kind, sha256: digest } }, select: { ...docSelect, dependentId: true } });
       if (doc.dependentId !== targetDependentId) throw new ConflictException('This image is already registered for a different patient profile');
       if (!inserted && selection.explicit && (doc.requestedProvider ?? 'manual') !== selection.provider) {
@@ -457,8 +535,14 @@ export class PatientData {
     });
   }
 
-  reprocessDocument(userId: string, id: string, selection: OcrSelection) {
+  reprocessDocument(
+    userId: string,
+    id: string,
+    selection: OcrSelection,
+    tierMeta?: { resolvedModelId?: string | null; aiTier?: MembershipTier | null },
+  ) {
     return this.scoped(userId, async (tx, patientId) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${patientId}))`;
       const doc = await tx.document.findFirst({ where: { id, patientId }, select: docSelect });
       if (!doc) throw new NotFoundException();
       if (doc.status === 'PROCESSING') {
@@ -468,6 +552,23 @@ export class PatientData {
         throw new ConflictException('Approved documents cannot be reprocessed. Edit entries in your timeline or request a Call Center or Doctor review.');
       }
       const isManual = selection.provider === 'manual';
+      if (!isManual) {
+        const entitlement = await resolveEffectiveAiEntitlement(tx, userId);
+        assertAiTierEligible(entitlement);
+        // Only check quota if this document is not already counted in today's non-failed AI quota
+        const { start, end } = cairoDayWindow();
+        const alreadyCountedToday =
+          doc.createdAt >= start &&
+          doc.createdAt < end &&
+          doc.status !== 'FAILED' &&
+          doc.requestedProvider !== 'manual';
+        if (!alreadyCountedToday) {
+          const quota = await this.quotaFor(tx, userId, patientId);
+          if (!quota.unlimited && quota.dailyLimit !== null && quota.usedToday >= quota.dailyLimit) {
+            throwGoldDailyQuotaExceeded(quota.dailyLimit, quota.usedToday, 'document');
+          }
+        }
+      }
       const existingDraft =
         doc.draft && typeof doc.draft === 'object'
           ? doc.draft
@@ -482,8 +583,10 @@ export class PatientData {
         data: isManual
           ? {
               status: 'REVIEW',
+              failureReason: null,
               forcedDocumentType: null,
               requestedProvider: 'manual',
+              resolvedModelId: null,
               externalConsentAt: null,
               provider: 'manual',
               attempts: 0,
@@ -493,7 +596,10 @@ export class PatientData {
             }
           : {
               status: 'QUEUED',
+              failureReason: null,
               requestedProvider: selection.provider,
+              resolvedModelId: tierMeta?.resolvedModelId ?? null,
+              aiTier: tierMeta?.aiTier ?? null,
               externalConsentAt: selection.externalConsentAt,
               provider: null,
               attempts: 0,
@@ -806,21 +912,51 @@ export class PatientData {
   }
 
   private async questionQuotaFor(tx: Prisma.TransactionClient, userId: string, patientId: string) {
-    const startOfDay = new Date();
-    startOfDay.setUTCHours(0, 0, 0, 0);
-    const [user, policy, usedToday, personalUsedToday] = await Promise.all([
+    const { start, end, dateKey } = cairoDayWindow();
+    const [entitlement, user, usedToday, personalUsedToday] = await Promise.all([
+      resolveEffectiveAiEntitlement(tx, userId),
       tx.user.findUnique({ where: { id: userId }, select: { dailyQuestionLimit: true } }),
-      tx.platformPolicy?.findUnique?.({ where: { id: 1 }, select: { defaultDailyQuestionLimit: true } }),
-      tx.aiQuestion.count({ where: { patientId, usedPersonalKey: false, createdAt: { gte: startOfDay } } }),
-      tx.aiQuestion.count({ where: { patientId, usedPersonalKey: true, createdAt: { gte: startOfDay } } }),
+      tx.aiQuestion.count({ where: { patientId, usedPersonalKey: false, createdAt: { gte: start, lt: end } } }),
+      tx.aiQuestion.count({ where: { patientId, usedPersonalKey: true, createdAt: { gte: start, lt: end } } }),
     ]);
-    const dailyLimit = user?.dailyQuestionLimit ?? policy?.defaultDailyQuestionLimit ?? 5;
+
+    if (entitlement.effectiveTier === 'NORMAL') {
+      return {
+        tier: entitlement.effectiveTier,
+        aiEligible: false,
+        unlimited: false,
+        dailyLimit: 0,
+        usedToday: 0,
+        remainingToday: 0,
+        personalUsedToday: 0,
+        personalDailyCap: 0,
+        dateKey,
+      };
+    }
+    if (entitlement.effectiveTier === 'DIAMOND') {
+      return {
+        tier: entitlement.effectiveTier,
+        aiEligible: true,
+        unlimited: true,
+        dailyLimit: null as number | null,
+        usedToday,
+        remainingToday: null as number | null,
+        personalUsedToday,
+        personalDailyCap: PatientData.PERSONAL_DAILY_CAP,
+        dateKey,
+      };
+    }
+    const dailyLimit = user?.dailyQuestionLimit ?? entitlement.goldDailyQuestionLimit;
     return {
+      tier: entitlement.effectiveTier,
+      aiEligible: true,
+      unlimited: false,
       dailyLimit,
       usedToday,
       remainingToday: Math.max(0, dailyLimit - usedToday),
       personalUsedToday,
       personalDailyCap: PatientData.PERSONAL_DAILY_CAP,
+      dateKey,
     };
   }
 
@@ -934,12 +1070,15 @@ export class PatientData {
 
   async askAiAboutReports(userId: string, question: string, documentId?: string, aiModelId?: string, usePersonalKey?: boolean, dependentId?:string) {
     const prepared = await this.scoped(userId, async (tx, patientId) => {
-      const [quota, configRow] = await Promise.all([
+      const [entitlement, quota, configRow] = await Promise.all([
+        resolveEffectiveAiEntitlement(tx, userId),
         this.questionQuotaFor(tx, userId, patientId),
         tx.userAiConfig.findUnique({ where: { patientId } }),
       ]);
-      const usingPersonal = usePersonalKey === true ||
-        (usePersonalKey === undefined && Boolean(configRow?.usePersonalKey && configRow?.apiKeyEncrypted && configRow?.personalProvider));
+      assertAiTierEligible(entitlement);
+      const isOperator = entitlement.platformRole === 'OPERATOR';
+      const usingPersonal = isOperator && (usePersonalKey === true ||
+        (usePersonalKey === undefined && Boolean(configRow?.usePersonalKey && configRow?.apiKeyEncrypted && configRow?.personalProvider)));
 
       if (usingPersonal) {
         if (!configRow?.apiKeyEncrypted || !configRow?.personalProvider ||
@@ -949,8 +1088,8 @@ export class PatientData {
         if (quota.personalUsedToday >= quota.personalDailyCap) {
           throw new HttpException('Daily personal AI question limit reached', HttpStatus.TOO_MANY_REQUESTS);
         }
-      } else if (quota.usedToday >= quota.dailyLimit) {
-        throw new HttpException('Daily AI question limit reached', HttpStatus.TOO_MANY_REQUESTS);
+      } else if (!quota.unlimited && quota.dailyLimit !== null && quota.usedToday >= quota.dailyLimit) {
+        throwGoldDailyQuotaExceeded(quota.dailyLimit, quota.usedToday, 'ai_question');
       }
 
       if (dependentId && !await tx.familyDependent.findFirst({where:{id:dependentId,patientId},select:{id:true}})) throw new NotFoundException();
@@ -982,20 +1121,23 @@ export class PatientData {
         return { docs, entries, provider, modelId, apiKey, usedPersonalKey: true };
       }
 
-      const models = await this.usableQaModels(tx);
-      const preferredId = aiModelId || configRow?.selectedModelId || undefined;
-      const selected = (preferredId ? models.find((m) => m.id === preferredId) : undefined) ?? models[0];
-      if (aiModelId && selected && configRow?.selectedModelId !== selected.id) {
+      const tierModel = await resolveTierServerModel(
+        tx,
+        entitlement.effectiveTier,
+        entitlement,
+        isOperator ? (aiModelId || configRow?.selectedModelId || null) : null,
+      );
+      if (isOperator && aiModelId && tierModel?.id && configRow?.selectedModelId !== tierModel.id) {
         await tx.userAiConfig.upsert({
           where: { patientId },
-          create: { patientId, selectedModelId: selected.id },
-          update: { selectedModelId: selected.id },
+          create: { patientId, selectedModelId: tierModel.id },
+          update: { selectedModelId: tierModel.id },
         });
       }
-      const provider = selected?.provider ?? (process.env.GEMINI_API_KEY?.trim() ? 'gemini' : null);
-      const modelId = selected?.modelId || process.env.GEMINI_OCR_MODEL?.trim() || 'gemini-3.5-flash';
-      const apiKey = selected?.apiKeyEncrypted ? decryptModelApiKey(selected.apiKeyEncrypted) : this.envKeyFor(provider);
-      if (!provider || !apiKey) {
+      const provider = tierModel?.provider ?? null;
+      const modelId = tierModel?.modelId || process.env.GEMINI_OCR_MODEL?.trim() || 'gemini-3.5-flash';
+      const apiKey = tierModel?.apiKeyEncrypted ? decryptModelApiKey(tierModel.apiKeyEncrypted) : this.envKeyFor(provider);
+      if (!provider || !apiKey || provider === 'local' || provider === 'manual' || provider === 'mock') {
         throw new ServiceUnavailableException('No AI model with an API key is configured on the server');
       }
       return { docs, entries, provider, modelId, apiKey, usedPersonalKey: false };
@@ -1031,8 +1173,8 @@ export class PatientData {
         if (quota.personalUsedToday >= quota.personalDailyCap) {
           throw new HttpException('Daily personal AI question limit reached', HttpStatus.TOO_MANY_REQUESTS);
         }
-      } else if (quota.usedToday >= quota.dailyLimit) {
-        throw new HttpException('Daily AI question limit reached', HttpStatus.TOO_MANY_REQUESTS);
+      } else if (!quota.unlimited && quota.dailyLimit !== null && quota.usedToday >= quota.dailyLimit) {
+        throwGoldDailyQuotaExceeded(quota.dailyLimit, quota.usedToday, 'ai_question');
       }
       const modelLabel = `${prepared.usedPersonalKey ? 'personal:' : ''}${prepared.provider}:${prepared.modelId}`;
       const item = await tx.aiQuestion.create({

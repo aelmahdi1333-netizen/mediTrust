@@ -16,7 +16,8 @@ import { PrivateImages } from './storage.js';
 const attemptLimit = 3;
 const leaseSeconds = 120;
 type Job = { id: string; kind: DocumentKind; mimeType?: string | null; objectKey: string; sha256: string; attempts: number;
-  requestedProvider: OcrProvider | null; externalConsentAt: Date | null; forcedDocumentType?: DetectedDocumentType | null };
+  requestedProvider: OcrProvider | null; resolvedModelId?: string | null; aiTier?: string | null;
+  externalConsentAt: Date | null; forcedDocumentType?: DetectedDocumentType | null };
 type Adapter = { label: string; extract: (job: Job, image: Buffer, forcedType?: DetectedDocumentType) => Promise<OcrResult> };
 const manualResult = (kind: DocumentKind): OcrResult => ({
   detectedType: kind,
@@ -146,45 +147,75 @@ export class ExtractionWorker {
 
   constructor(private readonly db: PrismaClient) {}
 
-  private async resolveProvider(requested: OcrProvider): Promise<Adapter | undefined> {
-    if (requested === 'manual' || requested === 'mock') return this.providers.get(requested);
+  private buildAdapterFromModel(dbModel: { provider: OcrProvider | null; modelId: string; apiKeyEncrypted: string | null; endpointUrl: string | null }): Adapter | undefined {
+    const provider = dbModel.provider;
+    if (!provider || provider === 'manual' || provider === 'mock') return undefined;
+    const storedKey = dbModel.apiKeyEncrypted ? decryptModelApiKey(dbModel.apiKeyEncrypted) : null;
+    if (provider === 'openai') {
+      const apiKey = storedKey || process.env.OPENAI_API_KEY?.trim();
+      if (apiKey) return { label: `openai:${dbModel.modelId}`, extract: (job, image, forcedType) => openAiExtraction(dbModel.modelId, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) };
+    } else if (provider === 'claude') {
+      const apiKey = storedKey || process.env.ANTHROPIC_API_KEY?.trim();
+      if (apiKey) return { label: `claude:${dbModel.modelId}`, extract: (job, image, forcedType) => claudeExtraction(dbModel.modelId, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) };
+    } else if (provider === 'gemini') {
+      const apiKey = storedKey || process.env.GEMINI_API_KEY?.trim();
+      if (apiKey) return { label: `gemini:${dbModel.modelId}`, extract: (job, image, forcedType) => geminiExtraction(dbModel.modelId, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) };
+    } else if (provider === 'local') {
+      const rawUrl = dbModel.endpointUrl?.trim() || process.env.OLLAMA_OCR_URL?.trim();
+      if (rawUrl) {
+        const endpoint = new URL(rawUrl);
+        const host = endpoint.hostname;
+        const ip = isIP(host.replace(/^\[|\]$/g, ''));
+        const privateHost = ['localhost', 'ollama', 'host.docker.internal'].includes(host) ||
+          (ip === 4 && /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host)) ||
+          (ip === 6 && (host === '[::1]' || /^\[f[cd][0-9a-f]{2}:/i.test(host)));
+        if (!privateHost || !['http:', 'https:'].includes(endpoint.protocol) || endpoint.pathname !== '/api/chat' ||
+            endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+          throw new Error('OLLAMA_OCR_URL must be a private Ollama endpoint ending in /api/chat');
+        }
+        return { label: `local:${dbModel.modelId}`, extract: (job, image, forcedType) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult(job.kind)) : localExtraction(endpoint, dbModel.modelId, forcedType ?? job.kind, image, !forcedType) };
+      }
+    }
+    return undefined;
+  }
+
+  private async resolveProvider(requested: OcrProvider, resolvedModelId?: string | null): Promise<{ adapter?: Adapter; dbConfigured: boolean; effectiveProvider: OcrProvider }> {
+    if (requested === 'manual' || requested === 'mock') {
+      return { adapter: this.providers.get(requested), dbConfigured: false, effectiveProvider: requested };
+    }
+    if (resolvedModelId) {
+      const exact = await this.db.aiModel?.findFirst?.({
+        where: { id: resolvedModelId, target: 'SERVER_OCR', enabled: true },
+      });
+      if (exact?.provider) {
+        const adapter = this.buildAdapterFromModel(exact);
+        if (adapter) return { adapter, dbConfigured: true, effectiveProvider: exact.provider };
+      }
+    }
     const dbModel = await this.db.aiModel?.findFirst?.({
       where: { target: 'SERVER_OCR', provider: requested, enabled: true },
       orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
     });
-    if (dbModel) {
-      const storedKey = dbModel.apiKeyEncrypted ? decryptModelApiKey(dbModel.apiKeyEncrypted) : null;
-      if (requested === 'openai') {
-        const apiKey = storedKey || process.env.OPENAI_API_KEY?.trim();
-        if (apiKey) return { label: `openai:${dbModel.modelId}`, extract: (job, image, forcedType) => openAiExtraction(dbModel.modelId, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) };
-      } else if (requested === 'claude') {
-        const apiKey = storedKey || process.env.ANTHROPIC_API_KEY?.trim();
-        if (apiKey) return { label: `claude:${dbModel.modelId}`, extract: (job, image, forcedType) => claudeExtraction(dbModel.modelId, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) };
-      } else if (requested === 'gemini') {
-        const apiKey = storedKey || process.env.GEMINI_API_KEY?.trim();
-        if (apiKey) return { label: `gemini:${dbModel.modelId}`, extract: (job, image, forcedType) => geminiExtraction(dbModel.modelId, apiKey, forcedType ?? job.kind, image, job.mimeType === 'application/pdf' ? 'application/pdf' : 'image/jpeg', !forcedType) };
-      } else if (requested === 'local') {
-        const rawUrl = dbModel.endpointUrl?.trim() || process.env.OLLAMA_OCR_URL?.trim();
-        if (rawUrl) {
-          const endpoint = new URL(rawUrl);
-          const host = endpoint.hostname;
-          const ip = isIP(host.replace(/^\[|\]$/g, ''));
-          const privateHost = ['localhost', 'ollama', 'host.docker.internal'].includes(host) ||
-            (ip === 4 && /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host)) ||
-            (ip === 6 && (host === '[::1]' || /^\[f[cd][0-9a-f]{2}:/i.test(host)));
-          if (!privateHost || !['http:', 'https:'].includes(endpoint.protocol) || endpoint.pathname !== '/api/chat' ||
-              endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
-            throw new Error('OLLAMA_OCR_URL must be a private Ollama endpoint ending in /api/chat');
-          }
-          return { label: `local:${dbModel.modelId}`, extract: (job, image, forcedType) => job.mimeType === 'application/pdf' ? Promise.resolve(manualResult(job.kind)) : localExtraction(endpoint, dbModel.modelId, forcedType ?? job.kind, image, !forcedType) };
-        }
-      }
+    if (dbModel?.provider) {
+      const adapter = this.buildAdapterFromModel(dbModel);
+      if (adapter) return { adapter, dbConfigured: true, effectiveProvider: dbModel.provider };
     }
-    return this.providers.get(requested);
+    // Safe fallback to any enabled SERVER_OCR model with a valid key
+    const fallbackModels = await this.db.aiModel?.findMany?.({
+      where: { target: 'SERVER_OCR', enabled: true, provider: { not: null } },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      take: 10,
+    }) ?? [];
+    for (const candidate of fallbackModels) {
+      if (!candidate.provider) continue;
+      const adapter = this.buildAdapterFromModel(candidate);
+      if (adapter) return { adapter, dbConfigured: true, effectiveProvider: candidate.provider };
+    }
+    return { adapter: this.providers.get(requested), dbConfigured: false, effectiveProvider: requested };
   }
 
   async tick(): Promise<boolean> {
-    await this.db.$executeRaw`UPDATE "Document" SET status = 'FAILED', "leaseId" = NULL, "leaseUntil" = NULL
+    await this.db.$executeRaw`UPDATE "Document" SET status = 'FAILED', "failureReason" = COALESCE("failureReason", 'AI_PROCESSING_TIMEOUT'), "leaseId" = NULL, "leaseUntil" = NULL
       WHERE status = 'PROCESSING' AND "leaseUntil" <= now() AND attempts >= ${attemptLimit}`;
     const lease = randomUUID();
     const [job] = await this.db.$queryRaw<Job[]>`
@@ -196,21 +227,19 @@ export class ExtractionWorker {
       UPDATE "Document" AS d SET status = 'PROCESSING', attempts = d.attempts + 1,
         "leaseId" = ${lease}::uuid, "leaseUntil" = now() + ${leaseSeconds} * interval '1 second'
       FROM candidate WHERE d.id = candidate.id
-      RETURNING d.id, d.kind::text, d."mimeType", d."objectKey", d.sha256, d.attempts, d."requestedProvider"::text, d."externalConsentAt", d."forcedDocumentType"`;
+      RETURNING d.id, d.kind::text, d."mimeType", d."objectKey", d.sha256, d.attempts, d."requestedProvider"::text, d."resolvedModelId"::text, d."aiTier"::text, d."externalConsentAt", d."forcedDocumentType"`;
     if (!job) return false;
     const requested = job.requestedProvider ?? 'manual';
-    const provider = await this.resolveProvider(requested);
-    const dbConfigured = requested !== 'manual' && requested !== 'mock' && Boolean(await this.db.aiModel?.findFirst?.({
-      where: { target: 'SERVER_OCR', provider: requested, enabled: true }, select: { id: true },
-    }));
+    const { adapter: provider, dbConfigured, effectiveProvider } = await this.resolveProvider(requested, job.resolvedModelId);
     const externalApproved = process.env.OCR_EXTERNAL_APPROVED === 'true';
-    const ineligible = needsExternalConsent(requested) &&
-      (!job.externalConsentAt || !externalApproved || (!availableOcrProviders().includes(requested) && !dbConfigured));
+    const ineligible = needsExternalConsent(effectiveProvider) &&
+      (!job.externalConsentAt || !externalApproved || (!availableOcrProviders().includes(effectiveProvider) && !dbConfigured));
     const where = { id: job.id, status: 'PROCESSING' as const, leaseId: lease };
     if (!provider || ineligible) {
-      await this.db.document.updateMany({ where, data: { status: 'FAILED', leaseId: null, leaseUntil: null } });
+      await this.db.document.updateMany({ where, data: { status: 'FAILED', failureReason: 'AI_MODEL_UNAVAILABLE', leaseId: null, leaseUntil: null } });
       return true;
     }
+    const startedAt = Date.now();
     try {
       const forcedType = job.forcedDocumentType ?? undefined;
       const result = await provider.extract(job, await this.files.read(job.objectKey, job.sha256), forcedType);
@@ -221,18 +250,37 @@ export class ExtractionWorker {
             ? 'NEEDS_TYPE_CONFIRMATION'
             : 'REVIEW';
       await this.db.document.updateMany({ where, data: {
-        status: nextStatus, forcedDocumentType: null, draft: JSON.parse(JSON.stringify(result)), provider: provider.label,
-        version: { increment: 1 }, leaseId: null, leaseUntil: null,
+        status: nextStatus,
+        failureReason: nextStatus === 'FAILED' ? 'AI_READ_FAILED' : null,
+        forcedDocumentType: null,
+        draft: JSON.parse(JSON.stringify(result)),
+        provider: provider.label,
+        version: { increment: 1 },
+        leaseId: null,
+        leaseUntil: null,
       } });
+      console.info('OCR extraction completed', {
+        jobId: job.id,
+        tier: job.aiTier ?? null,
+        provider: provider.label,
+        status: nextStatus,
+        durationMs: Date.now() - startedAt,
+      });
     } catch (err) {
+      const exhausted = job.attempts >= attemptLimit;
       console.error('OCR extraction failed', {
         jobId: job.id,
+        tier: job.aiTier ?? null,
         provider: provider.label,
         attempt: job.attempts,
+        durationMs: Date.now() - startedAt,
         error: err instanceof Error ? err.message : 'UnknownError',
       });
       await this.db.document.updateMany({ where, data: {
-        status: job.attempts >= attemptLimit ? 'FAILED' : 'QUEUED', leaseId: null, leaseUntil: null,
+        status: exhausted ? 'FAILED' : 'QUEUED',
+        failureReason: exhausted ? 'AI_PROCESSING_FAILED' : null,
+        leaseId: null,
+        leaseUntil: null,
         availableAt: new Date(Date.now() + 10_000 * job.attempts),
       } });
     }

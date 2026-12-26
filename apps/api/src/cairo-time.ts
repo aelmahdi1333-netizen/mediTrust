@@ -7,6 +7,15 @@ export function cairoTimestamp(value:Date):string {
  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}.${fraction}${offset}`;
 }
 export function cairoDate(value:Date):string {return cairoTimestamp(value).slice(0,10);}
+export function cairoDayWindow(now = new Date()): { start: Date; end: Date; dateKey: string } {
+ const dateKey = cairoDate(now);
+ const start = cairoLocalInstant(dateKey, 0, 0);
+ const [y, m, d] = dateKey.split('-').map(Number);
+ const nextUtc = new Date(Date.UTC(y, m - 1, d + 1));
+ const nextKey = `${nextUtc.getUTCFullYear()}-${String(nextUtc.getUTCMonth() + 1).padStart(2, '0')}-${String(nextUtc.getUTCDate()).padStart(2, '0')}`;
+ const end = cairoLocalInstant(nextKey, 0, 0);
+ return { start, end, dateKey };
+}
 export function cairoLocalInstant(date:string,hour:number,minute=0):Date {
  // Demo schedules use daytime hours, so the local instant is never ambiguous at a DST transition.
  const desired=Date.parse(date+'T'+String(hour).padStart(2,'0')+':'+String(minute).padStart(2,'0')+':00Z');

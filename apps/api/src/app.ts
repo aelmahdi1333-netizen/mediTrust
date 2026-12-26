@@ -22,6 +22,7 @@ import { ReminderDispatcher } from './reminders.js';
 import { AccountController } from './account.controller.js';
 import { V2FeaturesController } from './v2-features.controller.js';
 import { createUserNotification } from './v2-helpers.js';
+import { resolveEffectiveAiEntitlement, syncGoldTierOnMembershipChange } from './membership-tier.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 export const isGoogleEmail = (email: string) => /@(?:gmail|googlemail)\.com$/i.test(email.trim());
@@ -181,6 +182,7 @@ export class PortalController {
           where: { id: user.id },
           data: { activatedAt: user.activatedAt ?? new Date() },
         });
+        await syncGoldTierOnMembershipChange(tx, user.id);
         if (matched.kind === 'invitation') {
           await tx.invitation.update({ where: { id: matched.invitation.id }, data: { consumedAt: new Date() } });
           await tx.auditEvent.create({ data: { actorId: user.id, companyId: matched.company.id, resourceId: matched.invitation.id, action: 'invitation.accepted' } });
@@ -263,6 +265,7 @@ export class PortalController {
         where: { id: user.id },
         data: { activatedAt: user.activatedAt ?? new Date() },
       });
+      await syncGoldTierOnMembershipChange(tx, user.id);
       if (matched.kind === 'invitation') {
         await tx.invitation.update({ where: { id: matched.invitation.id }, data: { consumedAt: new Date() } });
         await tx.auditEvent.create({ data: { actorId: user.id, companyId: matched.company.id, resourceId: matched.invitation.id, action: 'invitation.accepted' } });
@@ -277,7 +280,8 @@ export class PortalController {
   async me(@CurrentIdentity() identity: Identity) {
     const user = await this.accounts.current(identity);
     const profile = await this.db.patientProfile.findUniqueOrThrow({ where: { userId: user.id }, select: { id: true } });
-    const [membership, doctorMemberships, callCenterMemberships] = await Promise.all([
+    const [entitlement, membership, doctorMemberships, callCenterMemberships] = await Promise.all([
+      resolveEffectiveAiEntitlement(this.db, user.id),
       this.db.membership.findFirst({
         where: { userId: user.id, role: 'MEMBER', endedAt: null, company: { status: 'ACTIVE' } },
         select: { id: true, companyId: true, joinedAt: true, company: { select: { name: true, type: true, portalLabel: true, supportEmail: true, accentColor: true } } },
@@ -299,6 +303,9 @@ export class PortalController {
       email: user.email,
       name: user.displayName ?? identity.name,
       platformRole: user.platformRole,
+      membershipTier: entitlement.storedTier,
+      effectiveTier: entitlement.effectiveTier,
+      aiEligible: entitlement.aiEligible,
       mfa: identity.mfa,
       patientId: profile.id,
       activatedAt: user.activatedAt,

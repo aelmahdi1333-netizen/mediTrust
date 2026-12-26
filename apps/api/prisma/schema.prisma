@@ -31,12 +31,19 @@ enum MembershipRole {
   CALL_CENTER
 }
 
+enum MembershipTier {
+  NORMAL
+  GOLD
+  DIAMOND
+}
+
 model User {
   isDemo Boolean @default(false) @map("is_demo") @ignore
   id             String         @id @default(uuid()) @db.Uuid
   subject        String         @unique
   email          String         @unique
   platformRole       PlatformRole   @default(USER)
+  membershipTier     MembershipTier @default(NORMAL)
   activatedAt        DateTime?      @db.Timestamptz(3)
   disabledAt         DateTime?
   displayName        String?
@@ -195,6 +202,9 @@ model AiModel {
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
   userConfigs   UserAiConfig[]
+  goldPolicies      PlatformPolicy[] @relation("GoldTierModel")
+  diamondPolicies   PlatformPolicy[] @relation("DiamondTierModel")
+  resolvedDocuments Document[]       @relation("DocumentResolvedModel")
 
   @@index([target, enabled])
 }
@@ -238,6 +248,10 @@ model Document {
   draft       Json?
   provider    String?
   requestedProvider OcrProvider?
+  resolvedModelId   String?        @db.Uuid
+  resolvedModel     AiModel?       @relation("DocumentResolvedModel", fields: [resolvedModelId], references: [id], onDelete: SetNull)
+  aiTier            MembershipTier?
+  failureReason     String?
   forcedDocumentType String?
   externalConsentAt DateTime?    @db.Timestamptz(3)
   version     Int            @default(0)
@@ -371,6 +385,12 @@ model PlatformPolicy {
   id                        Int      @id @default(1)
   defaultDailyDocumentLimit Int      @default(5)
   defaultDailyQuestionLimit Int      @default(5)
+  goldDailyDocumentLimit    Int      @default(10)
+  goldDailyQuestionLimit    Int      @default(10)
+  goldAiModelId             String?  @db.Uuid
+  goldAiModel               AiModel? @relation("GoldTierModel", fields: [goldAiModelId], references: [id], onDelete: SetNull)
+  diamondAiModelId          String?  @db.Uuid
+  diamondAiModel            AiModel? @relation("DiamondTierModel", fields: [diamondAiModelId], references: [id], onDelete: SetNull)
   updatedAt                 DateTime @updatedAt
 }
 

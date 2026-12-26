@@ -118,18 +118,20 @@ enum DocumentProcessing {
   local('موديل محلي على خادم البوابة'),
   openai('OpenAI'),
   claude('Claude'),
-  gemini('Google Gemini');
+  gemini('Google Gemini'),
+  ai('الذكاء الاصطناعي');
 
   const DocumentProcessing(this.label);
 
   final String label;
 
-  bool get external => this == openai || this == claude || this == gemini;
+  bool get external => this == openai || this == claude || this == gemini || this == ai;
 }
 
 Set<DocumentProcessing> documentProcessingOptions(Object? data) {
   final providers = data is Map ? data['providers'] : null;
-  if (providers is! List || !providers.contains('manual')) return const {};
+  if (providers is! List) return const {};
+  if (!providers.contains('manual') && !providers.contains('ai')) return const {};
   return {
     for (final mode in DocumentProcessing.values)
       if (providers.contains(mode.name)) mode,
@@ -147,6 +149,7 @@ DocumentProcessing defaultDocumentProcessing(
     }
   }
   for (final candidate in const [
+    DocumentProcessing.ai,
     DocumentProcessing.gemini,
     DocumentProcessing.openai,
     DocumentProcessing.claude,
@@ -170,7 +173,7 @@ String? documentUploadPath({
     path: '/me/documents',
     queryParameters: {
       'kind': kind,
-      'provider': mode.name,
+      if (mode != DocumentProcessing.ai) 'provider': mode.name,
       if (mode.external) 'consent': '1',
     },
   ).toString();
@@ -1839,16 +1842,29 @@ class _HomeState extends State<Home> {
                     busy ||
                         pendingImage == null ||
                         currentUploadPath == null ||
-                        ((documentQuota?['remainingToday'] as int?) ?? 1) <= 0
+                        (documentQuota?['aiEligible'] == false) ||
+                        (documentQuota?['unlimited'] != true &&
+                            ((documentQuota?['remainingToday'] as int?) ?? 1) <= 0)
                     ? null
                     : () => run(upload),
                 child: const Text('رفع المستند'),
               ),
             ],
           ),
-          if (documentQuota != null)
+          if (documentQuota?['aiEligible'] == false)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                'حسابك على العضوية الأساسية (Normal). تحليل التقارير بالذكاء الاصطناعي متاح لعضويات Gold و Diamond فقط.',
+              ),
+            )
+          else if (documentQuota?['unlimited'] == true)
+            const Text('عضوية Diamond · تحليل غير محدود بالذكاء الاصطناعي')
+          else if (documentQuota != null)
             Text(
-              'المتبقي اليوم للرفع: ${documentQuota!['remainingToday']} من ${documentQuota!['dailyLimit']} ملفات',
+              ((documentQuota!['remainingToday'] as int?) ?? 0) <= 0
+                  ? 'عضوية Gold · وصلت للحد اليومي (${documentQuota!['dailyLimit']} ملفات بتوقيت القاهرة). يتجدد رصيدك غداً.'
+                  : 'عضوية Gold · المتبقي اليوم: ${documentQuota!['remainingToday']} من ${documentQuota!['dailyLimit']} ملفات',
             ),
           if (pendingImage != null)
             pendingMimeType == 'application/pdf'
@@ -1879,6 +1895,11 @@ class _HomeState extends State<Home> {
                     final docMap = Map<String, dynamic>.from(item as Map);
                     if (action == 'review') {
                       run(() => review(docMap));
+                    } else if (action == 'retry_ai') {
+                      run(() async {
+                        await api.json('/me/documents/${docMap['id']}/reprocess', body: {'consent': true});
+                        await refresh();
+                      });
                     } else if (action == 'reprocess') {
                       openReprocessDialog(docMap);
                     } else if (action == 'image') {
@@ -1900,12 +1921,24 @@ class _HomeState extends State<Home> {
                     }
                   },
                   itemBuilder: (_) => [
-                    if (item['status'] == 'REVIEW' || item['status'] == 'FAILED')
+                    if (item['status'] == 'REVIEW' ||
+                        item['status'] == 'NEEDS_TYPE_CONFIRMATION' ||
+                        item['status'] == 'NEEDS_INFO' ||
+                        item['status'] == 'FAILED')
                       PopupMenuItem(
                         value: 'review',
                         child: Text(
-                          item['status'] == 'FAILED' ? 'إدخال يدوي' : 'مراجعة واعتماد',
+                          item['status'] == 'FAILED'
+                              ? 'إدخال يدوي'
+                              : item['status'] == 'NEEDS_TYPE_CONFIRMATION'
+                                  ? 'عرض وتأكيد النتيجة'
+                                  : 'عرض النتيجة والمراجعة',
                         ),
+                      ),
+                    if (item['status'] == 'FAILED')
+                      const PopupMenuItem(
+                        value: 'retry_ai',
+                        child: Text('إعادة التحليل بالذكاء الاصطناعي'),
                       ),
                     if (canManageModels &&
                         item['status'] != 'APPROVED' &&

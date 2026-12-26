@@ -2484,9 +2484,11 @@ function ReportAiAssistant({ documents, saving, canManageModels = false }) {
     return () => { active = false; };
   }, [documents.length]);
 
-  const remaining = quota?.remainingToday ?? 5;
-  const usingPersonalActive = Boolean(usePersonalKey && savedConfig?.hasPersonalKey && savedConfig?.personalProvider);
-  const canAsk = !saving && !asking && documents.length > 0 && (usingPersonalActive || remaining > 0);
+  const aiEligible = quota?.aiEligible !== false;
+  const isUnlimited = Boolean(quota?.unlimited);
+  const remaining = quota?.remainingToday ?? 0;
+  const usingPersonalActive = Boolean(canManageModels && usePersonalKey && savedConfig?.hasPersonalKey && savedConfig?.personalProvider);
+  const canAsk = !saving && !asking && documents.length > 0 && aiEligible && (isUnlimited || usingPersonalActive || remaining > 0);
 
   async function savePersonalModel(event) {
     event.preventDefault();
@@ -2560,11 +2562,18 @@ function ReportAiAssistant({ documents, saving, canManageModels = false }) {
   return (
     <section className="panel">
       <h2>اسأل الذكاء الاصطناعي عن تقاريرك</h2>
-      {quota && (
+      {!aiEligible && (
+        <p className="notice" role="status">
+          خدمة أسئلة الذكاء الاصطناعي متاحة لعضويات Gold و Diamond فقط.
+        </p>
+      )}
+      {quota && aiEligible && (
         <small>
-          {canManageModels
-            ? `المتبقي اليوم مجانًا (الموديل الرئيسي للإدارة): ${number.format(quota.remainingToday)} من ${number.format(quota.dailyLimit)} أسئلة`
-            : `المتبقي اليوم: ${number.format(quota.remainingToday)} من ${number.format(quota.dailyLimit)} أسئلة`}
+          {isUnlimited
+            ? "عضوية Diamond · أسئلة ذكاء اصطناعي غير محدودة"
+            : canManageModels
+              ? `المتبقي اليوم (الإدارة): ${number.format(quota.remainingToday)} من ${number.format(quota.dailyLimit)} أسئلة`
+              : `عضوية Gold · المتبقي اليوم: ${number.format(quota.remainingToday)} من ${number.format(quota.dailyLimit)} أسئلة`}
         </small>
       )}
       <div className="actions" style={{ marginTop: "0.5rem", marginBottom: "0.75rem" }}>
@@ -2902,28 +2911,43 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
   const [available, setAvailable] = useState([]);
   const [defaultProvider, setDefaultProvider] = useState("manual");
   const [quota, setQuota] = useState(null);
+  const [tierInfo, setTierInfo] = useState({ tier: null, aiEligible: true, unlimited: false });
   const [provider, setProvider] = useState("manual");
   const [showPicker, setShowPicker] = useState(false);
   const [userSelectedProvider, setUserSelectedProvider] = useState(false);
-  const [consent, setConsent] = useState(false);
+  const [consent, setConsent] = useState(true);
   const [optionsError, setOptionsError] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const [selectedFileName, setSelectedFileName] = useState("");
-  const external = isExternalProvider(provider);
+  const external = canChooseModel ? isExternalProvider(provider) : provider === "ai";
 
   useEffect(() => {
     let active = true;
     api("/me/documents/processing-options")
-      .then(({ providers, defaultProvider: serverDefault, quota: nextQuota }) => {
-        if (!Array.isArray(providers) || !providers.includes("manual")) {
+      .then(({ providers, defaultProvider: serverDefault, quota: nextQuota, tier, aiEligible, unlimited }) => {
+        if (!Array.isArray(providers)) {
           throw new Error("تعذّر تحميل طرق قراءة المستند.");
         }
         if (active) {
+          setTierInfo({
+            tier: tier ?? nextQuota?.tier ?? null,
+            aiEligible: aiEligible ?? nextQuota?.aiEligible ?? true,
+            unlimited: unlimited ?? nextQuota?.unlimited ?? false,
+          });
+          setQuota(nextQuota ?? null);
+          if (!canChooseModel) {
+            const canAi = Boolean(aiEligible ?? nextQuota?.aiEligible) && providers.includes("ai");
+            setAvailable(canAi ? ["ai"] : []);
+            setDefaultProvider(canAi ? "ai" : "manual");
+            setProvider(canAi ? "ai" : "manual");
+            setConsent(canAi);
+            onOptionsLoaded?.({ available: canAi ? ["ai"] : [], defaultProvider: canAi ? "ai" : "manual" });
+            return;
+          }
           const list = Object.keys(processingNames).filter((choice) => providers.includes(choice));
           const resolvedDefault = resolveDefaultProvider(list, serverDefault);
           setAvailable(list);
           setDefaultProvider(resolvedDefault);
-          setQuota(nextQuota ?? null);
           onOptionsLoaded?.({ available: list, defaultProvider: resolvedDefault });
           if (!userSelectedProvider) {
             setProvider(resolvedDefault);
@@ -2933,43 +2957,69 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
       })
       .catch((error) => { if (active) setOptionsError(error); });
     return () => { active = false; };
-  }, [attempt]);
+  }, [attempt, canChooseModel]);
 
-  const canUpload = activated && available.includes(provider) && (!external || consent) && (quota ? quota.remainingToday > 0 : true);
+  const goldLimitReached = !canChooseModel && tierInfo.aiEligible && !tierInfo.unlimited && quota && quota.remainingToday <= 0;
+  const isNormalBlocked = !canChooseModel && !tierInfo.aiEligible;
+  const canUpload = activated && !isNormalBlocked && !goldLimitReached && available.includes(provider) && (!external || consent);
   return (
     <section className="panel">
-      <h2>رفع مستند</h2>
+      <h2>رفع مستند للتحليل بالذكاء الاصطناعي</h2>
       {!activated && (
         <p className="notice" role="status">
           حسابك بانتظار التفعيل. لا يمكن رفع المستندات أو تعديل السجل الطبي قبل تفعيل الحساب.
         </p>
       )}
-      {quota && <small>المتبقي اليوم: {number.format(quota.remainingToday)} من {number.format(quota.dailyLimit)} ملفات</small>}
+      {isNormalBlocked && (
+        <p className="notice" role="status">
+          حسابك حالياً على العضوية الأساسية (Normal). تحليل التقارير بالذكاء الاصطناعي متاح لعضويات Gold (أعضاء الشركات بحد 10 ملفات يومياً) و Diamond (تحليل غير محدود). تواصل مع شركتك أو الإدارة للترقية.
+        </p>
+      )}
+      {!canChooseModel && tierInfo.aiEligible && tierInfo.unlimited && (
+        <small>عضوية Diamond · تحليل غير محدود بالذكاء الاصطناعي</small>
+      )}
+      {!canChooseModel && tierInfo.aiEligible && !tierInfo.unlimited && quota && (
+        goldLimitReached ? (
+          <p className="notice" role="status">
+            عضوية Gold · وصلت للحد اليومي ({number.format(quota.dailyLimit)} ملفات يومياً بتوقيت القاهرة). يتجدد رصيدك غداً، والملفات التي تفشل لا تستهلك من حصتك.
+          </p>
+        ) : (
+          <small>عضوية Gold · المتبقي اليوم: {number.format(quota.remainingToday)} من {number.format(quota.dailyLimit)} ملفات (بتوقيت القاهرة)</small>
+        )
+      )}
+      {canChooseModel && quota && !quota.unlimited && (
+        <small>المتبقي اليوم: {number.format(quota.remainingToday)} من {number.format(quota.dailyLimit)} ملفات</small>
+      )}
       <form className="form" onSubmit={(event) => {
         event.preventDefault();
         if (!canUpload) return;
         const form = event.currentTarget;
         const values = new FormData(form);
         const file = values.get("image");
-        const query = new URLSearchParams({ kind: values.get("kind"), provider });
+        const query = new URLSearchParams({ kind: values.get("kind") });
+        if (canChooseModel) query.set("provider", provider);
         if (dependentId) query.set("dependentId", dependentId);
         if (external) query.set("consent", "1");
         run(async () => {
           try {
             await api(`/me/documents?${query}`, { body: file, type: file.type });
           } catch (error) {
+            if (error.status === 403) {
+              throw new Error(error.message || "تحليل التقارير بالذكاء الاصطناعي متاح لعضويات Gold و Diamond فقط.");
+            }
             if (error.status === 409) {
-              throw new Error("الصورة دي مرفوعة بالفعل بطريقة قراءة تانية. يمكنك تغيير طريقة مراجعتها من زر (تغيير المراجعة) في قائمة المستندات.");
+              throw new Error("الصورة دي مرفوعة بالفعل.");
             }
             if (error.status === 429) {
-              throw new Error("وصلت للحد اليومي المسموح لرفع المستندات.");
+              throw new Error(error.message || "وصلت للحد اليومي المسموح لرفع المستندات (10 ملفات يومياً لعضوية Gold).");
             }
             throw error;
           }
           setAttempt((n) => n + 1);
           form.reset();
+          setSelectedFileName("");
           setProvider(defaultProvider);
-          setConsent(isExternalProvider(defaultProvider));
+          setConsent(canChooseModel ? isExternalProvider(defaultProvider) : defaultProvider === "ai");
           setUserSelectedProvider(false);
           setShowPicker(false);
         });
@@ -4065,16 +4115,40 @@ function Portal() {
                         </div>
                         <div className="actions">
                           <span
-                            className={`badge ${doc.status === "REVIEW" ? "active" : ""}`}
+                            className={`badge ${doc.status === "REVIEW" || doc.status === "NEEDS_TYPE_CONFIRMATION" ? "active" : ""}`}
                           >
-                            {label[doc.status]}
+                            {doc.status === "QUEUED" || doc.status === "PROCESSING"
+                              ? "جاري التحليل..."
+                              : doc.status === "REVIEW"
+                                ? "نجحت النتيجة · جاهز للمراجعة"
+                                : doc.status === "NEEDS_TYPE_CONFIRMATION"
+                                  ? "نجحت النتيجة · تأكيد النوع"
+                                  : doc.status === "FAILED"
+                                    ? "فشل التحليل · قابل لإعادة المحاولة"
+                                    : label[doc.status]}
                           </span>
-                          {(doc.status === "REVIEW" || doc.status === "FAILED") && (
+                          {(doc.status === "REVIEW" || doc.status === "NEEDS_TYPE_CONFIRMATION" || doc.status === "NEEDS_INFO" || doc.status === "FAILED") && (
                             <button
                               className="secondary"
                               onClick={() => setReview(doc)}
                             >
-                              {doc.status === "FAILED" ? "إدخال يدوي" : "مراجعة"}
+                              {doc.status === "FAILED"
+                                ? "إدخال يدوي"
+                                : doc.status === "NEEDS_TYPE_CONFIRMATION"
+                                  ? "عرض وتأكيد النتيجة"
+                                  : "عرض النتيجة والمراجعة"}
+                            </button>
+                          )}
+                          {doc.status === "FAILED" && (
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled={saving}
+                              onClick={() => run(async () => {
+                                await api(`/me/documents/${doc.id}/reprocess`, { body: { consent: true } });
+                              })}
+                            >
+                              إعادة التحليل
                             </button>
                           )}
                           {canManageModels && doc.status !== "APPROVED" && doc.status !== "PROCESSING" && (

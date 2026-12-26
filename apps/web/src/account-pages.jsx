@@ -281,11 +281,13 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
   const [rows, setRows, error] = useRows(api, `/operations/accounts?${new URLSearchParams({ q: query })}`);
   const [companies] = useRows(api, '/operations/companies');
   const [policy, setPolicy] = useRows(api, '/operations/policy');
+  const [serverModels] = useRows(api, '/operations/models');
   const [opNotifs, setOpNotifs] = useRows(api, '/operations/notifications');
   const [activateCompany, setActivateCompany] = useState({});
   const [activateRole, setActivateRole] = useState({});
   const [confirmAction, setConfirmAction] = useState(null);
   const activeCompanies = (companies ?? []).filter((c) => c.status === 'ACTIVE');
+  const enabledServerModels = (serverModels ?? []).filter((m) => m.target === 'SERVER_OCR' && m.enabled);
   const guestRows = (rows ?? []).filter((r) => r.isGuest);
   return <>
     <SectionTitle title="إدارة الحسابات والأفراد" detail="أضف أفرادًا جددًا وتحكم في حالة وصلاحية وحد الرفع اليومي لكل الحسابات." />
@@ -342,23 +344,63 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
       </section>
     )}
     <section className="panel">
-      <h2>الحدود اليومية الافتراضية</h2>
+      <h2>إعدادات مستويات العضوية وموديلات الذكاء الاصطناعي</h2>
+      <p className="muted">
+        <strong>Normal</strong>: بدون تحليل ذكاء اصطناعي · <strong>Gold</strong>: أعضاء الشركات بحد يومي بتوقيت القاهرة (افتراضي 10 ملفات) وموديل اقتصادي · <strong>Diamond</strong>: مفتوح بلا حد يومي بأعلى موديل. العميل لا يرى اسم الموديل أو اختياره إطلاقاً.
+      </p>
       <form className="filter-form" onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
         const docLimit = Number(data.get('defaultDailyDocumentLimit'));
         const qLimit = Number(data.get('defaultDailyQuestionLimit'));
+        const goldDocLimit = Number(data.get('goldDailyDocumentLimit'));
+        const goldQLimit = Number(data.get('goldDailyQuestionLimit'));
+        const goldAiModelId = String(data.get('goldAiModelId') || '').trim() || null;
+        const diamondAiModelId = String(data.get('diamondAiModelId') || '').trim() || null;
         if (!Number.isInteger(docLimit) || docLimit < 0 || docLimit > 1000) return;
         if (!Number.isInteger(qLimit) || qLimit < 0 || qLimit > 1000) return;
-        run(async () => setPolicy(await api('/operations/policy', { body: { defaultDailyDocumentLimit: docLimit, defaultDailyQuestionLimit: qLimit } })));
+        if (!Number.isInteger(goldDocLimit) || goldDocLimit < 1 || goldDocLimit > 1000) return;
+        if (!Number.isInteger(goldQLimit) || goldQLimit < 1 || goldQLimit > 1000) return;
+        run(async () => setPolicy(await api('/operations/policy', {
+          body: {
+            defaultDailyDocumentLimit: docLimit,
+            defaultDailyQuestionLimit: qLimit,
+            goldDailyDocumentLimit: goldDocLimit,
+            goldDailyQuestionLimit: goldQLimit,
+            goldAiModelId,
+            diamondAiModelId,
+          },
+        })));
       }}>
-        <label>عدد الملفات يوميًا لكل فرد
+        <label>حد ملفات Gold يوميًا (بتوقيت القاهرة)
+          <input name="goldDailyDocumentLimit" type="number" min={1} max={1000} required key={`gd-${policy?.goldDailyDocumentLimit}`} defaultValue={policy?.goldDailyDocumentLimit ?? 10} />
+        </label>
+        <label>حد أسئلة Gold يوميًا (بتوقيت القاهرة)
+          <input name="goldDailyQuestionLimit" type="number" min={1} max={1000} required key={`gq-${policy?.goldDailyQuestionLimit}`} defaultValue={policy?.goldDailyQuestionLimit ?? 10} />
+        </label>
+        <label>موديل الذكاء الاصطناعي لعضوية Gold
+          <select name="goldAiModelId" key={`gm-${policy?.goldAiModelId ?? ''}`} defaultValue={policy?.goldAiModelId ?? ''}>
+            <option value="">الافتراضي المتاح (Fallback آمن)</option>
+            {enabledServerModels.map((m) => (
+              <option key={m.id} value={m.id}>{m.name} ({m.provider}:{m.modelId})</option>
+            ))}
+          </select>
+        </label>
+        <label>موديل الذكاء الاصطناعي لعضوية Diamond
+          <select name="diamondAiModelId" key={`dm-${policy?.diamondAiModelId ?? ''}`} defaultValue={policy?.diamondAiModelId ?? ''}>
+            <option value="">الافتراضي المتاح (Fallback آمن)</option>
+            {enabledServerModels.map((m) => (
+              <option key={m.id} value={m.id}>{m.name} ({m.provider}:{m.modelId})</option>
+            ))}
+          </select>
+        </label>
+        <label>عدد الملفات الافتراضي (عام)
           <input name="defaultDailyDocumentLimit" type="number" min={0} max={1000} required key={`d-${policy?.defaultDailyDocumentLimit}`} defaultValue={policy?.defaultDailyDocumentLimit ?? 5} />
         </label>
-        <label>عدد أسئلة Gemini يوميًا لكل فرد
+        <label>عدد الأسئلة الافتراضي (عام)
           <input name="defaultDailyQuestionLimit" type="number" min={0} max={1000} required key={`q-${policy?.defaultDailyQuestionLimit}`} defaultValue={policy?.defaultDailyQuestionLimit ?? 5} />
         </label>
-        <button disabled={saving || !policy}>حفظ الحدود الافتراضية</button>
+        <button disabled={saving || !policy}>حفظ إعدادات المستويات والموديلات</button>
       </form>
     </section>
     {guestRows.length > 0 && (
@@ -468,13 +510,32 @@ export function PlatformAccounts({ api, run, saving, currentUserId }) {
       <RowStatus rows={rows} error={error} empty="لا توجد حسابات مطابقة." />
       {rows?.map((row) => <div className="record" key={row.id}>
         <div>
-          <strong><bdi>{row.displayName || row.email}</bdi></strong>
+          <strong><bdi>{row.displayName || row.email}</bdi></strong>{' '}
+          <span className="badge">{row.platformRole === 'OPERATOR' ? 'OPERATOR' : (row.membershipTier || 'NORMAL')}</span>
           <small>
-            <bdi>{row.email}</bdi> · {row.platformRole === 'OPERATOR' ? 'أدمن المنصة' : row.pending ? 'بانتظار إنشاء الحساب' : row.isGuest ? 'ضيف · بانتظار التفعيل' : 'مشترك مفعّل'} · {row.disabledAt ? 'موقوف' : row.pending ? 'بانتظار قبول الدعوة' : 'نشط'} · ملفات: {row.dailyDocumentLimit !== null && row.dailyDocumentLimit !== undefined ? `${row.dailyDocumentLimit}/يوم (مخصص)` : `${policy?.defaultDailyDocumentLimit ?? 5}/يوم (افتراضي)`} · أسئلة: {row.dailyQuestionLimit !== null && row.dailyQuestionLimit !== undefined ? `${row.dailyQuestionLimit}/يوم (مخصص)` : `${policy?.defaultDailyQuestionLimit ?? 5}/يوم (افتراضي)`}
+            <bdi>{row.email}</bdi> · {row.platformRole === 'OPERATOR' ? 'أدمن المنصة' : row.pending ? 'بانتظار إنشاء الحساب' : row.isGuest ? 'ضيف · بانتظار التفعيل' : 'مشترك مفعّل'} · {row.disabledAt ? 'موقوف' : row.pending ? 'بانتظار قبول الدعوة' : 'نشط'} · ملفات: {row.dailyDocumentLimit !== null && row.dailyDocumentLimit !== undefined ? `${row.dailyDocumentLimit}/يوم (مخصص)` : `${policy?.goldDailyDocumentLimit ?? 10}/يوم (Gold)`} · أسئلة: {row.dailyQuestionLimit !== null && row.dailyQuestionLimit !== undefined ? `${row.dailyQuestionLimit}/يوم (مخصص)` : `${policy?.goldDailyQuestionLimit ?? 10}/يوم (Gold)`}
             {row.memberships?.length ? ` · ${row.memberships.map((m) => `${m.companyName} (${m.role === 'ADMIN' ? 'مسؤول' : m.role === 'CALL_CENTER' ? 'كول سنتر' : m.role === 'DOCTOR' ? 'طبيب' : 'عضو'})`).join('، ')}` : ''}
           </small>
         </div>
         <div className="actions">
+          {row.platformRole !== 'OPERATOR' && (
+            <select
+              aria-label={`مستوى عضوية ${row.email}`}
+              value={row.membershipTier || 'NORMAL'}
+              disabled={saving}
+              onChange={(event) => {
+                const nextTier = event.target.value;
+                run(async () => {
+                  const updated = await api(`/operations/accounts/${row.id}/tier`, { body: { membershipTier: nextTier } });
+                  setRows((previous) => previous?.map((item) => item.id === row.id ? updated : item));
+                });
+              }}
+            >
+              <option value="NORMAL">Normal (بدون AI)</option>
+              <option value="GOLD">Gold (10/يوم)</option>
+              <option value="DIAMOND">Diamond (مفتوح)</option>
+            </select>
+          )}
           <button className="secondary" disabled={saving} onClick={() => {
             const input = window.prompt('أدخل الحد اليومي للملفات (0 إلى 1000) أو اتركه فارغًا للافتراضي:', row.dailyDocumentLimit ?? '');
             if (input === null) return;

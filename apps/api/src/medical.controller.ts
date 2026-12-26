@@ -10,8 +10,14 @@ import {
 import { Accounts, CurrentIdentity, OidcGuard, requireActivated, requireMfa, type Identity } from './auth.js';
 import { Db } from './db.js';
 import { Emergency } from './emergency.js';
-import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from './ocr-policy.js';
-import { currentMonthWindow, enforceMonthlyQuota, resolveEffectivePlan } from './plans.js';
+import { availableOcrProviders, defaultOcrProvider, needsExternalConsent, selectOcrProvider } from './ocr-policy.js';
+import { currentMonthWindow, resolveEffectivePlan } from './plans.js';
+import {
+  assertAiTierEligible,
+  resolveEffectiveAiEntitlement,
+  resolveTierServerModel,
+  sanitizeDocumentForClient,
+} from './membership-tier.js';
 import { PatientData, type EntryInput } from './patient-data.js';
 import type { DocumentKind, TaskKind } from './generated/prisma/client.js';
 
@@ -82,7 +88,7 @@ class DocumentUploadQuery {
 }
 
 class ReprocessDocumentDto {
-  @IsIn(['manual', 'local', 'openai', 'claude', 'gemini']) provider!: 'manual' | 'local' | 'openai' | 'claude' | 'gemini';
+  @IsOptional() @IsIn(['manual', 'local', 'openai', 'claude', 'gemini', 'ai']) provider?: 'manual' | 'local' | 'openai' | 'claude' | 'gemini' | 'ai';
   @IsOptional() @IsBoolean() consent?: boolean;
 }
 
@@ -202,7 +208,10 @@ export class MedicalController {
 
   @Get('documents')
   async documents(@CurrentIdentity() identity: Identity,@Query() query:DocumentListQuery={}) {
-    return this.patients.listDocuments((await this.accounts.current(identity)).id,query);
+    const user = await this.accounts.current(identity);
+    const rows = await this.patients.listDocuments(user.id,query);
+    const isOperator = user.platformRole === 'OPERATOR';
+    return rows.map((row) => sanitizeDocumentForClient(row, isOperator));
   }
 
   private async enabledServerModels() {
@@ -228,11 +237,32 @@ export class MedicalController {
   async processingOptions(@CurrentIdentity() identity: Identity) {
     const user = await this.accounts.current(identity);
     const [models, quota] = await Promise.all([this.enabledServerModels(), this.patients.documentQuota(user.id)]);
+    const isOperator = user.platformRole === 'OPERATOR';
+    if (!isOperator) {
+      const hasAiModel = models.length > 0 || availableOcrProviders().some((p) => p !== 'manual');
+      const canUseAi = quota.aiEligible && hasAiModel;
+      return {
+        tier: quota.tier,
+        aiEligible: quota.aiEligible,
+        unlimited: quota.unlimited,
+        providers: canUseAi ? ['ai'] : [],
+        defaultProvider: canUseAi ? 'ai' : 'manual',
+        models: [],
+        quota,
+      };
+    }
     const providers = availableOcrProviders(models.map((item) => item.provider!).filter(Boolean));
     const eligibleModels = models.filter((item) => item.provider && (providers as readonly string[]).includes(item.provider));
     const defaultProvider = defaultOcrProvider(providers, eligibleModels.find((item) => item.isDefault)?.provider);
-    const isOperator = user.platformRole === 'OPERATOR';
-    return { providers, defaultProvider, models: isOperator ? eligibleModels : [], quota };
+    return {
+      tier: quota.tier,
+      aiEligible: quota.aiEligible,
+      unlimited: quota.unlimited,
+      providers,
+      defaultProvider,
+      models: eligibleModels,
+      quota,
+    };
   }
 
   @Get('mobile-models')
@@ -268,7 +298,12 @@ export class MedicalController {
     const user = await this.accounts.current(identity);
     const result = await this.patients.listAiQuestions(user.id);
     if (user.platformRole === 'OPERATOR') return result;
-    return { ...result, items: result.items.map((row) => ({ ...row, model: null })), availableModels: [], savedConfig: null };
+    return {
+      ...result,
+      items: result.items.map((row) => ({ ...row, model: null, usedPersonalKey: false })),
+      availableModels: [],
+      savedConfig: null,
+    };
   }
 
   @Get('quota')
@@ -305,12 +340,8 @@ export class MedicalController {
   async askAi(@CurrentIdentity() identity: Identity, @Body() dto: AiQuestionDto) {
     const user = await this.accounts.current(identity);
     requireActivated(user);
-    const plan = await resolveEffectivePlan(this.db, user.id);
-    const { start, end } = currentMonthWindow();
-    const aiUsed = await this.patients.scoped(user.id, (tx, patientId) =>
-      tx.aiQuestion.count({ where: { patientId, createdAt: { gte: start, lt: end } } }),
-    );
-    await enforceMonthlyQuota('ai_question', aiUsed, plan);
+    const entitlement = await resolveEffectiveAiEntitlement(this.db, user.id);
+    assertAiTierEligible(entitlement);
     const isOperator = user.platformRole === 'OPERATOR';
     const answer = await this.patients.askAiAboutReports(
       user.id,
@@ -320,7 +351,9 @@ export class MedicalController {
       isOperator ? dto.usePersonalKey : false,
       dto.dependentId,
     );
-    return isOperator ? answer : { ...answer, model: null };
+    return isOperator
+      ? answer
+      : { ...answer, item: { ...answer.item, model: null, usedPersonalKey: false } };
   }
 
   @Post('documents')
@@ -329,16 +362,55 @@ export class MedicalController {
     const user = await this.accounts.current(identity);
     requireActivated(user);
     if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
-    const plan = await resolveEffectivePlan(this.db, user.id);
-    const { start, end } = currentMonthWindow();
-    const docsUsed = await this.patients.scoped(user.id, async (tx, patientId) => {
-      if (query.dependentId && !await tx.familyDependent.findFirst({ where: { id: query.dependentId, patientId }, select: { id: true } })) throw new NotFoundException();
-      return tx.document.count({ where: { patientId, createdAt: { gte: start, lt: end } } });
-    });
-    await enforceMonthlyQuota('document', docsUsed, plan);
+    const isOperator = user.platformRole === 'OPERATOR';
+    const entitlement = await resolveEffectiveAiEntitlement(this.db, user.id);
+    if (!isOperator) {
+      assertAiTierEligible(entitlement);
+      const tierModel = await resolveTierServerModel(this.db, entitlement.effectiveTier, entitlement);
+      if (!tierModel) {
+        throw new BadRequestException('خدمة تحليل الذكاء الاصطناعي غير متاحة حالياً. يرجى المحاولة لاحقاً.');
+      }
+      const external = needsExternalConsent(tierModel.provider);
+      if (external && query.consent !== '1') {
+        throw new BadRequestException('يرجى الموافقة على المعالجة التلقائية للمستند قبل الرفع.');
+      }
+      const created = await this.patients.upload(
+        user.id,
+        query.kind,
+        body,
+        type.split(';', 1)[0],
+        { provider: tierModel.provider, explicit: false, externalConsentAt: external ? new Date() : null },
+        query.dependentId,
+        { resolvedModelId: tierModel.id, aiTier: entitlement.effectiveTier },
+      );
+      return sanitizeDocumentForClient(created, false);
+    }
     const models = await this.enabledServerModels();
-    return this.patients.upload(user.id, query.kind, body, type.split(';', 1)[0],
-      selectOcrProvider(query.provider, query.consent, models.map((item) => item.provider!).filter(Boolean)), query.dependentId);
+    const providerArg = query.provider === 'ai' ? undefined : query.provider;
+    if (!providerArg) {
+      const tierModel = await resolveTierServerModel(this.db, entitlement.effectiveTier, entitlement);
+      if (tierModel) {
+        const external = needsExternalConsent(tierModel.provider);
+        return this.patients.upload(
+          user.id,
+          query.kind,
+          body,
+          type.split(';', 1)[0],
+          { provider: tierModel.provider, explicit: false, externalConsentAt: external ? new Date() : null },
+          query.dependentId,
+          { resolvedModelId: tierModel.id, aiTier: entitlement.effectiveTier },
+        );
+      }
+    }
+    return this.patients.upload(
+      user.id,
+      query.kind,
+      body,
+      type.split(';', 1)[0],
+      selectOcrProvider(providerArg, query.consent, models.map((item) => item.provider!).filter(Boolean)),
+      query.dependentId,
+      { aiTier: entitlement.effectiveTier },
+    );
   }
 
   @Get('documents/:id/image')
@@ -362,13 +434,43 @@ export class MedicalController {
   ) {
     const user = await this.accounts.current(identity);
     requireActivated(user);
+    const isOperator = user.platformRole === 'OPERATOR';
+    const entitlement = await resolveEffectiveAiEntitlement(this.db, user.id);
+    if (!isOperator) {
+      assertAiTierEligible(entitlement);
+      const tierModel = await resolveTierServerModel(this.db, entitlement.effectiveTier, entitlement);
+      if (!tierModel) {
+        throw new BadRequestException('خدمة تحليل الذكاء الاصطناعي غير متاحة حالياً. يرجى المحاولة لاحقاً.');
+      }
+      const external = needsExternalConsent(tierModel.provider);
+      const updated = await this.patients.reprocessDocument(
+        user.id,
+        id,
+        { provider: tierModel.provider, explicit: false, externalConsentAt: external ? new Date() : null },
+        { resolvedModelId: tierModel.id, aiTier: entitlement.effectiveTier },
+      );
+      return sanitizeDocumentForClient(updated, false);
+    }
     const models = await this.enabledServerModels();
+    const providerArg = !dto.provider || dto.provider === 'ai' ? undefined : dto.provider;
+    if (!providerArg) {
+      const tierModel = await resolveTierServerModel(this.db, entitlement.effectiveTier, entitlement);
+      if (tierModel) {
+        const external = needsExternalConsent(tierModel.provider);
+        return this.patients.reprocessDocument(
+          user.id,
+          id,
+          { provider: tierModel.provider, explicit: false, externalConsentAt: external ? new Date() : null },
+          { resolvedModelId: tierModel.id, aiTier: entitlement.effectiveTier },
+        );
+      }
+    }
     const selection = selectOcrProvider(
-      dto.provider,
+      providerArg,
       dto.consent ? '1' : undefined,
       models.map((item) => item.provider!).filter(Boolean),
     );
-    return this.patients.reprocessDocument(user.id, id, selection);
+    return this.patients.reprocessDocument(user.id, id, selection, { aiTier: entitlement.effectiveTier });
   }
 
   @Post('documents/:id/confirm-type')
@@ -379,13 +481,14 @@ export class MedicalController {
   ) {
     const user = await this.accounts.current(identity);
     requireActivated(user);
-    return this.patients.confirmDocumentType(
+    const updated = await this.patients.confirmDocumentType(
       user.id,
       id,
       dto.version,
       dto.detectedType,
       dto.reprocess === true,
     );
+    return sanitizeDocumentForClient(updated, user.platformRole === 'OPERATOR');
   }
 
   @Post('documents/:id/share')
