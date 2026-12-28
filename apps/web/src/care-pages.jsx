@@ -164,6 +164,11 @@ export function CareHomePage({ api, navigate, onOpenProvider, onOpenSpecialty, d
         label={CARE_COPY.homeProvidersSection}
         onViewAll={() => navigate('providers')}
       />
+      {providers.length > 0 && (
+        <p className="mt-eyebrow" style={{ margin: '-8px 0 8px' }}>
+          {`معاينة لأول ${careNumber.format(providers.length)} مرافق — اضغط «عرض الكل» لتصفح جميع المرافق`}
+        </p>
+      )}
       {providers.length ? (
         <div className="mt-directory-grid">
           {providers.map((p) => (
