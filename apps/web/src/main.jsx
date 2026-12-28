@@ -2917,12 +2917,14 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
   const [userSelectedProvider, setUserSelectedProvider] = useState(false);
   const [consent, setConsent] = useState(true);
   const [optionsError, setOptionsError] = useState(null);
+  const [optionsLoaded, setOptionsLoaded] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selectedFileName, setSelectedFileName] = useState("");
   const external = canChooseModel ? isExternalProvider(provider) : provider === "ai";
 
   useEffect(() => {
     let active = true;
+    setOptionsLoaded(false);
     api("/me/documents/processing-options")
       .then(({ providers, defaultProvider: serverDefault, quota: nextQuota, tier, aiEligible, unlimited }) => {
         if (!Array.isArray(providers)) {
@@ -2936,11 +2938,13 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
           });
           setQuota(nextQuota ?? null);
           if (!canChooseModel) {
-            const canAi = Boolean(aiEligible ?? nextQuota?.aiEligible) && providers.includes("ai");
+            const hasAiProvider = providers.includes("ai") || providers.some((choice) => choice !== "manual");
+            const canAi = Boolean(aiEligible ?? nextQuota?.aiEligible) && hasAiProvider;
             setAvailable(canAi ? ["ai"] : []);
             setDefaultProvider(canAi ? "ai" : "manual");
             setProvider(canAi ? "ai" : "manual");
             setConsent(canAi);
+            setOptionsLoaded(true);
             onOptionsLoaded?.({ available: canAi ? ["ai"] : [], defaultProvider: canAi ? "ai" : "manual" });
             return;
           }
@@ -2948,6 +2952,7 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
           const resolvedDefault = resolveDefaultProvider(list, serverDefault);
           setAvailable(list);
           setDefaultProvider(resolvedDefault);
+          setOptionsLoaded(true);
           onOptionsLoaded?.({ available: list, defaultProvider: resolvedDefault });
           if (!userSelectedProvider) {
             setProvider(resolvedDefault);
@@ -2955,12 +2960,18 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
           }
         }
       })
-      .catch((error) => { if (active) setOptionsError(error); });
+      .catch((error) => {
+        if (active) {
+          setOptionsError(error);
+          setOptionsLoaded(true);
+        }
+      });
     return () => { active = false; };
   }, [attempt, canChooseModel]);
 
   const goldLimitReached = !canChooseModel && tierInfo.aiEligible && !tierInfo.unlimited && quota && quota.remainingToday <= 0;
   const isNormalBlocked = !canChooseModel && !tierInfo.aiEligible;
+  const aiUnavailable = optionsLoaded && !optionsError && activated && !isNormalBlocked && !goldLimitReached && !available.includes(provider);
   const canUpload = activated && !isNormalBlocked && !goldLimitReached && available.includes(provider) && (!external || consent);
   return (
     <section className="panel">
@@ -2973,6 +2984,11 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
       {isNormalBlocked && (
         <p className="notice" role="status">
           حسابك حالياً على العضوية الأساسية (Normal). تحليل التقارير بالذكاء الاصطناعي متاح لعضويات Gold (أعضاء الشركات بحد 10 ملفات يومياً) و Diamond (تحليل غير محدود). تواصل مع شركتك أو الإدارة للترقية.
+        </p>
+      )}
+      {aiUnavailable && (
+        <p className="notice" role="status">
+          خدمة تحليل المستندات بالذكاء الاصطناعي غير متاحة حالياً. يرجى المحاولة لاحقاً.
         </p>
       )}
       {!canChooseModel && tierInfo.aiEligible && tierInfo.unlimited && (
@@ -3099,6 +3115,9 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
               ? `أوافق على المراجعة الافتراضية للمستند بواسطة ${processingNames[provider]} (ويمكنني التغيير في أي وقت).`
               : "أوافق على المعالجة التلقائية للمستند واستخراج البيانات."}
           </label>
+        )}
+        {external && !consent && (
+          <small role="status">يرجى الموافقة على المعالجة التلقائية للمستند لتفعيل زر الرفع.</small>
         )}
         {optionsError && (
           <>
