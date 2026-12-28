@@ -2939,7 +2939,7 @@ function ReprocessDocumentPanel({
         ? defaultProvider
         : "manual";
   const [provider, setProvider] = useState(suggestedProvider);
-  const [consent, setConsent] = useState(isExternalProvider(suggestedProvider));
+  const [consent, setConsent] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(!(initialAvailable?.length));
 
   useEffect(() => {
@@ -2954,7 +2954,7 @@ function ReprocessDocumentPanel({
             ? nextDefault
             : "manual";
       setProvider(nextChoice);
-      setConsent(isExternalProvider(nextChoice));
+      setConsent(false);
       setLoadingOptions(false);
       return;
     }
@@ -2973,7 +2973,7 @@ function ReprocessDocumentPanel({
         setAvailable(list);
         setDefaultProvider(nextDefault);
         setProvider(nextChoice);
-        setConsent(isExternalProvider(nextChoice));
+        setConsent(false);
       })
       .finally(() => {
         if (active) setLoadingOptions(false);
@@ -3021,7 +3021,7 @@ function ReprocessDocumentPanel({
             onChange={(event) => {
               const next = event.target.value;
               setProvider(next);
-              setConsent(isExternalProvider(next));
+              setConsent(false);
             }}
           >
             {Object.entries(processingNames).map(([choice, name]) => (
@@ -3079,7 +3079,7 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
   const [provider, setProvider] = useState("manual");
   const [showPicker, setShowPicker] = useState(false);
   const [userSelectedProvider, setUserSelectedProvider] = useState(false);
-  const [consent, setConsent] = useState(true);
+  const [consent, setConsent] = useState(false);
   const [optionsError, setOptionsError] = useState(null);
   const [optionsLoaded, setOptionsLoaded] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -3107,7 +3107,7 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
             setAvailable(canAi ? ["ai"] : []);
             setDefaultProvider(canAi ? "ai" : "manual");
             setProvider(canAi ? "ai" : "manual");
-            setConsent(canAi);
+            setConsent(false);
             setOptionsLoaded(true);
             onOptionsLoaded?.({ available: canAi ? ["ai"] : [], defaultProvider: canAi ? "ai" : "manual" });
             return;
@@ -3120,7 +3120,7 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
           onOptionsLoaded?.({ available: list, defaultProvider: resolvedDefault });
           if (!userSelectedProvider) {
             setProvider(resolvedDefault);
-            setConsent(isExternalProvider(resolvedDefault));
+            setConsent(false);
           }
         }
       })
@@ -3199,7 +3199,7 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
           form.reset();
           setSelectedFileName("");
           setProvider(defaultProvider);
-          setConsent(canChooseModel ? isExternalProvider(defaultProvider) : defaultProvider === "ai");
+          setConsent(false);
           setUserSelectedProvider(false);
           setShowPicker(false);
         });
@@ -3256,7 +3256,7 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
                     const next = event.target.value;
                     setProvider(next);
                     setUserSelectedProvider(true);
-                    setConsent(isExternalProvider(next));
+                    setConsent(false);
                   }}
                 >
                   {Object.entries(processingNames).map(([choice, name]) => (

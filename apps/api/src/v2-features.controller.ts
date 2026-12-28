@@ -944,11 +944,13 @@ export class V2FeaturesController {
 
     if (targetStatus === 'APPROVED' && doc.status !== 'APPROVED') {
       const draftObj = doc.draft && typeof doc.draft === 'object' ? (doc.draft as Record<string, unknown>) : null;
-      const rawItems = Array.isArray(draftObj?.items)
-        ? draftObj.items
-        : Array.isArray(draftObj?.entries)
-          ? draftObj.entries
-          : [];
+      const rawItems = Array.isArray(draftObj?.rows)
+        ? draftObj.rows
+        : Array.isArray(draftObj?.items)
+          ? draftObj.items
+          : Array.isArray(draftObj?.entries)
+            ? draftObj.entries
+            : [];
       const fallbackKind: EntryKind =
         doc.kind === 'LAB_REPORT' ? 'LAB_RESULT' : doc.kind === 'PRESCRIPTION' ? 'MEDICATION' : 'CONDITION';
       const allowedKinds = new Set<EntryKind>(['ALLERGY', 'CONDITION', 'MEDICATION', 'LAB_RESULT']);

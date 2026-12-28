@@ -391,6 +391,9 @@ export class MedicalController {
       const tierModel = await resolveTierServerModel(this.db, entitlement.effectiveTier, entitlement);
       if (tierModel) {
         const external = needsExternalConsent(tierModel.provider);
+        if (external && query.consent !== '1') {
+          throw new BadRequestException('يرجى الموافقة على المعالجة التلقائية للمستند قبل الرفع.');
+        }
         return this.patients.upload(
           user.id,
           query.kind,
@@ -443,6 +446,9 @@ export class MedicalController {
         throw new BadRequestException('خدمة تحليل الذكاء الاصطناعي غير متاحة حالياً. يرجى المحاولة لاحقاً.');
       }
       const external = needsExternalConsent(tierModel.provider);
+      if (external && dto.consent !== true) {
+        throw new BadRequestException('يرجى الموافقة على المعالجة التلقائية للمستند قبل إعادة التحليل.');
+      }
       const updated = await this.patients.reprocessDocument(
         user.id,
         id,
@@ -457,6 +463,9 @@ export class MedicalController {
       const tierModel = await resolveTierServerModel(this.db, entitlement.effectiveTier, entitlement);
       if (tierModel) {
         const external = needsExternalConsent(tierModel.provider);
+        if (external && dto.consent !== true) {
+          throw new BadRequestException('يرجى الموافقة على المعالجة التلقائية للمستند قبل إعادة التحليل.');
+        }
         return this.patients.reprocessDocument(
           user.id,
           id,

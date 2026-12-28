@@ -343,7 +343,7 @@ export function DoctorWorkspace({ api, run, saving }) {
             ? data.defaultProvider
             : (data.providers.find((p) => p !== "manual") ?? "manual");
         setProvider(nextDefault);
-        setConsent(nextDefault === "openai" || nextDefault === "claude" || nextDefault === "gemini");
+        setConsent(false);
         setProviderInitialized(true);
       }
     } catch (err) {
@@ -642,7 +642,7 @@ export function DoctorWorkspace({ api, run, saving }) {
                   onChange={(e) => {
                     const next = e.target.value;
                     setProvider(next);
-                    setConsent(next === "openai" || next === "claude" || next === "gemini");
+                    setConsent(false);
                   }}
                 >
                   {providers.map((p) => (
