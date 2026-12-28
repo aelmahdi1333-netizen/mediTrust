@@ -413,11 +413,11 @@
 }
 
 .mt-avatar-square {
-  flex: 0 0 64px !important;
-  width: 64px !important;
-  height: 64px !important;
+  flex: 0 0 56px !important;
+  width: 56px !important;
+  height: 56px !important;
   border-radius: 12px !important;
-  font-size: 1.15rem !important;
+  font-size: 1.05rem !important;
 }
 
 .mt-doctor-book-cta {
@@ -623,11 +623,11 @@ button.mt-list-row:hover {
 }
 
 .mt-avatar-lg {
-  flex: 0 0 72px;
-  width: 72px;
-  height: 72px;
-  border-radius: var(--mt-radius-card);
-  font-size: 1.35rem;
+  flex: 0 0 56px;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--mt-radius-control);
+  font-size: 1.15rem;
 }
 
 .mt-dir-icon {

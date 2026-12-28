@@ -87,20 +87,20 @@ const notifKindLabels = {
 
 const severityStyles = {
   HIGH: {
-    bg: "#fef2f2",
-    border: "#dc2626",
-    color: "#991b1b",
+    bg: "#f0f7ff",
+    border: "#163569",
+    color: "#0b1f3a",
     label: "تحذير مرتفع",
   },
   MEDIUM: {
-    bg: "#fffbeb",
-    border: "#d97706",
-    color: "#92400e",
+    bg: "#e0f2fe",
+    border: "#0369a1",
+    color: "#0c4a6e",
     label: "تنبيه متوسط",
   },
   LOW: {
-    bg: "#eff6ff",
-    border: "#163569",
+    bg: "#f4f8fc",
+    border: "#38bdf8",
     color: "#163569",
     label: "ملاحظة",
   },
@@ -539,9 +539,9 @@ function LabTrendChart({ series }) {
           const cy = yOf(p.value);
           const fill =
             p.status === "HIGH"
-              ? "#dc2626"
+              ? "#0b1f3a"
               : p.status === "LOW"
-                ? "#d97706"
+                ? "#0284c7"
                 : "#163569";
           return (
             <g key={p.id || idx}>

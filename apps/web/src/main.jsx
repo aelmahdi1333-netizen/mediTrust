@@ -101,9 +101,9 @@ const reviewTitleByType = {
   OTHER: "الوصف",
 };
 const confidenceMeta = {
-  high: { text: "ثقة عالية", bg: "#e6f4ea", color: "#137333" },
-  medium: { text: "ثقة متوسطة", bg: "#fef7e0", color: "#8a5a00" },
-  low: { text: "تحتاج مراجعة", bg: "#fce8e6", color: "#a50e0e" },
+  high: { text: "ثقة عالية", bg: "#e0f2fe", color: "#163569" },
+  medium: { text: "ثقة متوسطة", bg: "#f0f7ff", color: "#0c4a6e" },
+  low: { text: "تحتاج مراجعة", bg: "#fef2f2", color: "#b91c1c" },
 };
 const number = new Intl.NumberFormat("ar-EG-u-nu-latn");
 const day = (value) => {
@@ -1294,7 +1294,7 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
           ) : (
             <>
               {needsTypeConfirmation && (
-                <div className="panel" role="alert" style={{ borderColor: "var(--warn, #d97706)", marginBottom: "1rem" }}>
+                <div className="panel" role="alert" style={{ borderColor: "var(--sky, #0369a1)", marginBottom: "1rem" }}>
                   <p>
                     <strong>تنبيه عدم تطابق نوع المستند:</strong> تم رفع المستند كـ ({label[doc.kind] || doc.kind})، بينما تشير القراءة إلى أنه ({label[initialDetected] || initialDetected}).
                   </p>

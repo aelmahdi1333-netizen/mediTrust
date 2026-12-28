@@ -811,8 +811,8 @@ export function DoctorWorkspace({ api, run, saving }) {
                 <div
                   key={idx}
                   style={{
-                    background: w.severity === "HIGH" ? "#fef2f2" : "#fffbeb",
-                    borderRight: `4px solid ${w.severity === "HIGH" ? "#dc2626" : "#d97706"}`,
+                    background: w.severity === "HIGH" ? "#f0f7ff" : "#e0f2fe",
+                    borderRight: `4px solid ${w.severity === "HIGH" ? "#163569" : "#0369a1"}`,
                     borderRadius: "8px",
                     padding: "0.6rem 0.8rem",
                     marginBottom: "0.45rem",
