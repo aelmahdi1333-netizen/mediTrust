@@ -146,12 +146,18 @@ export class ClinicDirectory {
   return {items,nextCursor:rows.length>limit&&last?cursor([last.name,last.id]):null};
  }
  async specialties(providerId?:string,tx:Q=this.db,limit?:number) {
-  const rows=await tx.$queryRaw<Specialty[]>`SELECT sp.id,sp."nameAr",sp."nameEn",
-   (SELECT count(DISTINCT d.id)::int FROM "DoctorProfile" d JOIN "User" u ON u.id=d."userId"
+  const rows=await tx.$queryRaw<Specialty[]>`WITH counts AS (
+    SELECT d."specialtyId", count(DISTINCT d.id)::int AS "doctorCount"
+    FROM "DoctorProfile" d JOIN "User" u ON u.id=d."userId"
     CROSS JOIN "Provider" p JOIN "Company" c ON c.id=p."companyId"
-    WHERE ${visibleDoctor} AND d."specialtyId"=sp.id ${providerId?Prisma.sql`AND p.id=${providerId}::uuid`:Prisma.empty}) AS "doctorCount"
-   FROM "Specialty" sp WHERE sp.active
-   ORDER BY sp."sortOrder",sp."nameAr",sp.id ${limit?Prisma.sql`LIMIT ${limit}`:Prisma.empty}`;
+    WHERE ${visibleDoctor} ${providerId?Prisma.sql`AND p.id=${providerId}::uuid`:Prisma.empty}
+    GROUP BY d."specialtyId"
+   )
+   SELECT sp.id, sp."nameAr", sp."nameEn", COALESCE(cnt."doctorCount", 0)::int AS "doctorCount"
+   FROM "Specialty" sp
+   LEFT JOIN counts cnt ON cnt."specialtyId" = sp.id
+   WHERE sp.active
+   ORDER BY sp."sortOrder", sp."nameAr", sp.id ${limit?Prisma.sql`LIMIT ${limit}`:Prisma.empty}`;
   return {items:providerId?rows.filter(row=>row.doctorCount>0):rows,nextCursor:null};
  }
  async doctors(q:DoctorQuery={},tx:Q=this.db) {

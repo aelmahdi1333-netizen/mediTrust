@@ -670,15 +670,28 @@ export class PatientData {
 
   async deleteDocument(userId: string, id: string) {
     const removed = await this.scoped(userId, async (tx, patientId) => {
-      const doc = await tx.document.findFirst({ where: { id, patientId }, select: { id: true, objectKey: true } });
+      const doc = await tx.document.findFirst({
+        where: { id, patientId },
+        select: { id: true, objectKey: true, sha256: true, kind: true },
+      });
       if (!doc) throw new NotFoundException();
-      await tx.medicalEntry.updateMany({ where: { patientId, documentId: id }, data: { documentId: null } });
-      await tx.aiQuestion.updateMany({ where: { patientId, documentId: id }, data: { documentId: null } });
+      const shares = await tx.documentShare.findMany({
+        where: { senderUserId: userId, sha256: doc.sha256, kind: doc.kind },
+        select: { id: true, objectKey: true },
+      });
+      const shareKeys = shares.map((s) => s.objectKey).filter(Boolean);
+      if (shares.length > 0) {
+        await tx.documentShare.deleteMany({ where: { id: { in: shares.map((s) => s.id) } } });
+      }
+      await tx.prescriptionReviewRequest.deleteMany({ where: { patientId, documentId: id } });
+      await tx.aiQuestion.deleteMany({ where: { patientId, documentId: id } });
+      await tx.medicalEntry.deleteMany({ where: { patientId, documentId: id } });
       await tx.document.delete({ where: { id } });
       await patientAudit(tx, userId, id, 'medical.document.deleted');
-      return doc;
+      return { id: doc.id, objectKey: doc.objectKey, shareKeys };
     });
-    await this.storage.remove(removed.objectKey);
+    const keysToRemove = [...new Set([removed.objectKey, ...removed.shareKeys])];
+    await Promise.all(keysToRemove.map((key) => this.storage.remove(key)));
     return { deleted: true, id: removed.id };
   }
 
