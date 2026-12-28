@@ -1374,6 +1374,7 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
                   <input
                     name={`title-${i}`}
                     required
+                    dir="auto"
                     maxLength={180}
                     defaultValue={row.title ?? ""}
                   />
@@ -1387,6 +1388,7 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
                       </span>
                       <input
                         name={`${key}-${i}`}
+                        dir="auto"
                         maxLength={500}
                         defaultValue={row.details?.[key] ?? ""}
                       />
@@ -2104,7 +2106,35 @@ function Company({
       </>
     );
 
-  if (page === "membership" || !base)
+  const companyTabTitles = {
+    overview: "لوحة الشركة",
+    members: "دليل الأعضاء",
+    invitations: "إدارة الدعوات",
+    settings: "إعدادات بوابة الشركة",
+    membership: "طلبات تسجيل الشركات",
+  };
+
+  if (page !== "membership" && !base)
+    return (
+      <>
+        <SectionTitle
+          title={companyTabTitles[page] || "مساحة الشركة"}
+          detail="الوصول لهذه الصفحة يتطلب عضوية مسؤول نشطة في شركة مفعّلة."
+        />
+        <section className="panel">
+          <p className="notice" role="status">
+            حسابك غير مرتبط حالياً بأي شركة مفعّلة بصلاحية مسؤول، لذلك لا يمكن عرض «{companyTabTitles[page] || "هذه الصفحة"}». يمكنك تقديم طلب تسجيل شركة أو قبول دعوة إدارة.
+          </p>
+          <div className="actions">
+            <button type="button" onClick={() => navigate("membership")}>
+              الانتقال إلى طلبات تسجيل الشركات
+            </button>
+          </div>
+        </section>
+      </>
+    );
+
+  if (page === "membership")
     return (
       <>
         <SectionTitle
@@ -3750,7 +3780,21 @@ function Portal() {
           </div>
         </section>
       )}
-      {page === "account" ? (
+      {deepLink.invalidWorkspace ? (
+        <section className="panel" role="alert">
+          <h2>مساحة العمل غير مدعومة</h2>
+          <p className="error">
+            مساحة العمل المطلوبة (<bdi dir="ltr">{deepLink.invalidWorkspace}</bdi>) غير متاحة أو غير مدعومة. اختر إحدى المساحات المصرّح بها لحسابك.
+          </p>
+          <div className="actions">
+            <a className="button" href="/?workspace=individual">مساحة الأفراد</a>
+            <a className="button secondary" href="/?workspace=company">مساحة الشركة</a>
+            {user.platformRole === "OPERATOR" && (
+              <a className="button secondary" href="/?workspace=operations">لوحة الأدمن</a>
+            )}
+          </div>
+        </section>
+      ) : page === "account" ? (
         <AccountPage user={user} mode={mode} api={api} run={run} saving={saving} onName={(name) => setUser((previous) => ({ ...previous, name }))} />
       ) : page === "support" ? (
         <SupportPage api={api} run={run} saving={saving} companyEmail={user.membership?.company?.supportEmail} />

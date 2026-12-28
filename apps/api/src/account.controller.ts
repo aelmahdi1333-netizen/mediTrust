@@ -47,6 +47,9 @@ const platformActions = [
   'platform.model.created', 'platform.model.updated', 'platform.model.deleted', 'support.status.changed',
   'doctor.document.added', 'doctor.entry.added', 'doctor.clinic_qr.opened',
   'review.submitted', 'review.call_center.updated', 'review.doctor.responded',
+  'medical.document.created', 'medical.document.approved', 'medical.document.reprocessed',
+  'medical.appointment.created', 'medical.appointment.rescheduled', 'medical.appointment.cancelled',
+  'medical.task.completed',
 ];
 
 function serializeAccount(row: Prisma.UserGetPayload<{ select: typeof accountSelect }>) {

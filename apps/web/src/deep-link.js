@@ -54,9 +54,16 @@ export function resolveDeepLink(pathname = '/', search = '') {
   const requestedWorkspace = query.get('workspace');
   const requestedPage = query.get('page');
 
+  const invalidWorkspace =
+    requestedWorkspace && !VALID_WORKSPACES.has(requestedWorkspace)
+      ? requestedWorkspace
+      : null;
+
   const workspace = VALID_WORKSPACES.has(requestedWorkspace)
     ? requestedWorkspace
-    : (preset?.workspace ?? null);
+    : invalidWorkspace
+      ? null
+      : (preset?.workspace ?? null);
 
   const effectiveWorkspace = workspace || 'individual';
   const validPage = (candidate) =>
@@ -78,6 +85,7 @@ export function resolveDeepLink(pathname = '/', search = '') {
   return {
     pathname: normalizedPath,
     workspace,
+    invalidWorkspace,
     page,
     slideIndex: preset?.slideIndex ?? 0,
     label: preset?.label ?? null,

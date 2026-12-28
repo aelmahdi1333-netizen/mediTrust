@@ -1386,20 +1386,20 @@ export class V2FeaturesController {
     startOfToday.setUTCHours(0, 0, 0, 0);
     const sevenDaysAgo = new Date(startOfToday.getTime() - 6 * 86_400_000);
 
-    // Demo markers are intentionally ignored by Prisma; keep all analytics filters in SQL.
+    // Include all active records (including seeded directory hospitals/users) so KPIs match the admin lists.
     const [{ users, activeCompanies, hospitals, doctors, callCenterAgents },
       { reviewsPendingRequests, reviewsCompletedToday }, openSupport,
       { totalDocuments, failedDocuments, aiQuestionsTotal, aiQuestionsToday, docsByStatus, aiByModel, recentDocs, recentAi },
     ] = await Promise.all([
       this.db.$queryRaw<Array<{ users:number; activeCompanies:number; hospitals:number; doctors:number; callCenterAgents:number }>>`
         SELECT
-          (SELECT count(*)::int FROM "User" WHERE NOT is_demo) AS users,
-          (SELECT count(*)::int FROM "Company" WHERE NOT is_demo AND status='ACTIVE' AND type='COMPANY') AS "activeCompanies",
-          (SELECT count(*)::int FROM "Company" WHERE NOT is_demo AND status='ACTIVE' AND type='HOSPITAL') AS hospitals,
+          (SELECT count(*)::int FROM "User") AS users,
+          (SELECT count(*)::int FROM "Company" WHERE status='ACTIVE' AND type='COMPANY') AS "activeCompanies",
+          (SELECT count(*)::int FROM "Company" WHERE status='ACTIVE' AND type='HOSPITAL') AS hospitals,
           (SELECT count(*)::int FROM "Membership" m JOIN "User" u ON u.id=m."userId" JOIN "Company" c ON c.id=m."companyId"
-           WHERE NOT m.is_demo AND NOT u.is_demo AND NOT c.is_demo AND m.role='DOCTOR' AND m."endedAt" IS NULL) AS doctors,
+           WHERE m.role='DOCTOR' AND m."endedAt" IS NULL) AS doctors,
           (SELECT count(*)::int FROM "Membership" m JOIN "User" u ON u.id=m."userId" JOIN "Company" c ON c.id=m."companyId"
-           WHERE NOT m.is_demo AND NOT u.is_demo AND NOT c.is_demo AND m.role='CALL_CENTER' AND m."endedAt" IS NULL) AS "callCenterAgents"`.then(rows=>rows[0]),
+           WHERE m.role='CALL_CENTER' AND m."endedAt" IS NULL) AS "callCenterAgents"`.then(rows=>rows[0]),
       this.db.$queryRaw<Array<{ reviewsPendingRequests:number; reviewsCompletedToday:number }>>`
         SELECT count(*) FILTER(WHERE r.status IN ('SUBMITTED','IN_REVIEW','REFERRED_TO_DOCTOR'))::int AS "reviewsPendingRequests",
                count(*) FILTER(WHERE r.status='VERIFIED' AND r."reviewedAt">=${startOfToday})::int AS "reviewsCompletedToday"
