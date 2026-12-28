@@ -1144,6 +1144,67 @@ function DocumentSourcePreview({ docId, mimeType }) {
   );
 }
 
+function normalizeArabicDigits(value) {
+  return String(value ?? "").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+}
+
+function explainFrequencyAr(raw) {
+  if (!raw) return "";
+  const cleaned = normalizeArabicDigits(raw).replace(/\s+/g, " ").trim();
+  const timesMap = { "1": "مرة واحدة يومياً", "2": "مرتين يومياً", "3": "3 مرات يومياً", "4": "4 مرات يومياً" };
+  const spoonMatch = /^1\s*م\s*[×xX*]\s*([1-4])$/.exec(cleaned);
+  if (spoonMatch) return `ملعقة واحدة ${timesMap[spoonMatch[1]]}`;
+  const qtyTimesMatch = /^([1-4]|1\/2|½)\s*[×xX*]\s*([1-4])$/.exec(cleaned);
+  if (qtyTimesMatch) {
+    const qty = qtyTimesMatch[1] === "1" ? "جرعة/قرص واحد" : qtyTimesMatch[1] === "1/2" || qtyTimesMatch[1] === "½" ? "نصف جرعة/قرص" : `${qtyTimesMatch[1]} جرعات/أقراص`;
+    return `${qty} ${timesMap[qtyTimesMatch[2]]}`;
+  }
+  const justTimesMatch = /^[×xX*]\s*([1-4])$/.exec(cleaned);
+  if (justTimesMatch) return timesMap[justTimesMatch[1]];
+  const abbr = cleaned.toUpperCase();
+  if (abbr === "OD" || abbr === "QD") return "مرة واحدة يومياً";
+  if (abbr === "BID") return "مرتين يومياً";
+  if (abbr === "TID") return "3 مرات يومياً";
+  if (abbr === "QID") return "4 مرات يومياً";
+  if (abbr === "PRN") return "عند اللزوم";
+  if (cleaned.includes("مساء")) return "مساءً (مرة يومياً عند المساء — يُفضّل التأكد من الصيدلي)";
+  if (cleaned.includes("صباح")) return "صباحاً";
+  return cleaned;
+}
+
+function explainRowForPatient(detectedType, row) {
+  if (row?.plainExplanationAr) return row.plainExplanationAr;
+  const d = row?.details || {};
+  const title = row?.title || "بند غير واضح";
+  if (detectedType === "PRESCRIPTION") {
+    const parts = [title];
+    if (d.strength) parts.push(`بتركيز ${d.strength}`);
+    if (d.form) parts.push(`(${d.form})`);
+    if (d.dose) parts.push(`— الجرعة: ${d.dose}`);
+    if (d.frequency) parts.push(`— ${explainFrequencyAr(d.frequency)}`);
+    if (d.duration) parts.push(`— المدة: ${d.duration}`);
+    const missing = [];
+    if (!d.form) missing.push("الشكل");
+    if (!d.dose && !/×|x|X/.test(d.frequency || "")) missing.push("الجرعة");
+    if (!d.duration) missing.push("المدة");
+    if (missing.length) parts.push(`· غير واضح في المستند (${missing.join(" / ")}) — يحتاج مراجعة`);
+    return parts.join(" ");
+  }
+  if (detectedType === "LAB_REPORT") {
+    const val = [d.value, d.unit].filter(Boolean).join(" ");
+    const flagText = (d.flag || "").toLowerCase();
+    const outOfRange = /high|low|abnormal|elevated|critical|مرتفع|منخفض|غير طبيعي/.test(flagText);
+    const inRange = /normal|within|طبيعي/.test(flagText);
+    const statusText = outOfRange
+      ? "خارج المعدل المرجعي — يُنصح بمراجعة طبيبك"
+      : inRange
+        ? "ضمن المعدل الطبيعي"
+        : d.flag || "غير واضح — يحتاج مراجعة";
+    return `${title}: ${val || "غير واضح"} — ${statusText}`;
+  }
+  return `${title}${d.impression ? ` — ${d.impression}` : d.note ? ` — ${d.note}` : ""}`;
+}
+
 function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
   const initialDetected = reviewTypes.includes(doc.draft?.detectedType)
     ? doc.draft.detectedType
@@ -1234,6 +1295,38 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
           <p className="muted">
             راجع كل قيمة ووحدة على المستند الأصلي قبل الاعتماد. يمكنك تغيير نوع المستند المكتشف لإظهار الحقول المناسبة فقط.
           </p>
+          {!readFailed && rows.length > 0 && (
+            <div
+              className="panel"
+              style={{
+                marginBottom: "1rem",
+                background: "var(--surface-soft, #eef4fc)",
+                border: "1px solid var(--line, #bcd4fa)",
+                display: "grid",
+                gap: "0.5rem",
+              }}
+            >
+              <strong>ملخص مبسّط للقراءة</strong>
+              <p style={{ margin: 0 }}>
+                {doc.draft?.patientSummaryAr ||
+                  (detectedType === "PRESCRIPTION"
+                    ? `هذه روشتة تحتوي على ${rows.length} بند/أدوية. الحقول غير الواضحة معلّمة للمراجعة مع الطبيب أو الصيدلي.`
+                    : detectedType === "LAB_REPORT"
+                      ? `هذا تقرير تحليل يحتوي على ${rows.length} نتيجة/نتائج. راجع طبيبك لتفسير القيم طبياً.`
+                      : `يحتوي المستند على ${rows.length} بند مستخرج. يرجى مراجعته مع طبيبك.`)}
+              </p>
+              <ul style={{ margin: 0, paddingInlineStart: "1.2rem", display: "grid", gap: "0.3rem" }}>
+                {rows.map((row, idx) => (
+                  <li key={`sum-${idx}`} dir="auto" style={{ unicodeBidi: "plaintext" }}>
+                    {explainRowForPatient(detectedType, row)}
+                  </li>
+                ))}
+              </ul>
+              <small className="muted">
+                هذا الشرح استرشادي فقط لتسهيل القراءة وليس تشخيصاً طبياً؛ البنود غير الواضحة تحتاج مراجعة مع طبيبك أو الصيدلي.
+              </small>
+            </div>
+          )}
           {reviewError && (
             <p className="error" role="alert">
               {reviewError}
