@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { explainRowForPatient } from "./ocr-explain.js";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
 import { AccountPage, PlatformAccounts, PlatformActivity, PlatformCompanies, PlatformModels, PublicInformation, SupportPage } from "./account-pages.jsx";
@@ -1142,67 +1143,6 @@ function DocumentSourcePreview({ docId, mimeType }) {
       </a>
     </div>
   );
-}
-
-function normalizeArabicDigits(value) {
-  return String(value ?? "").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
-}
-
-function explainFrequencyAr(raw) {
-  if (!raw) return "";
-  const cleaned = normalizeArabicDigits(raw).replace(/\s+/g, " ").trim();
-  const timesMap = { "1": "مرة واحدة يومياً", "2": "مرتين يومياً", "3": "3 مرات يومياً", "4": "4 مرات يومياً" };
-  const spoonMatch = /^1\s*م\s*[×xX*]\s*([1-4])$/.exec(cleaned);
-  if (spoonMatch) return `ملعقة واحدة ${timesMap[spoonMatch[1]]}`;
-  const qtyTimesMatch = /^([1-4]|1\/2|½)\s*[×xX*]\s*([1-4])$/.exec(cleaned);
-  if (qtyTimesMatch) {
-    const qty = qtyTimesMatch[1] === "1" ? "جرعة/قرص واحد" : qtyTimesMatch[1] === "1/2" || qtyTimesMatch[1] === "½" ? "نصف جرعة/قرص" : `${qtyTimesMatch[1]} جرعات/أقراص`;
-    return `${qty} ${timesMap[qtyTimesMatch[2]]}`;
-  }
-  const justTimesMatch = /^[×xX*]\s*([1-4])$/.exec(cleaned);
-  if (justTimesMatch) return timesMap[justTimesMatch[1]];
-  const abbr = cleaned.toUpperCase();
-  if (abbr === "OD" || abbr === "QD") return "مرة واحدة يومياً";
-  if (abbr === "BID") return "مرتين يومياً";
-  if (abbr === "TID") return "3 مرات يومياً";
-  if (abbr === "QID") return "4 مرات يومياً";
-  if (abbr === "PRN") return "عند اللزوم";
-  if (cleaned.includes("مساء")) return "مساءً (مرة يومياً عند المساء — يُفضّل التأكد من الصيدلي)";
-  if (cleaned.includes("صباح")) return "صباحاً";
-  return cleaned;
-}
-
-function explainRowForPatient(detectedType, row) {
-  if (row?.plainExplanationAr) return row.plainExplanationAr;
-  const d = row?.details || {};
-  const title = row?.title || "بند غير واضح";
-  if (detectedType === "PRESCRIPTION") {
-    const parts = [title];
-    if (d.strength) parts.push(`بتركيز ${d.strength}`);
-    if (d.form) parts.push(`(${d.form})`);
-    if (d.dose) parts.push(`— الجرعة: ${d.dose}`);
-    if (d.frequency) parts.push(`— ${explainFrequencyAr(d.frequency)}`);
-    if (d.duration) parts.push(`— المدة: ${d.duration}`);
-    const missing = [];
-    if (!d.form) missing.push("الشكل");
-    if (!d.dose && !/×|x|X/.test(d.frequency || "")) missing.push("الجرعة");
-    if (!d.duration) missing.push("المدة");
-    if (missing.length) parts.push(`· غير واضح في المستند (${missing.join(" / ")}) — يحتاج مراجعة`);
-    return parts.join(" ");
-  }
-  if (detectedType === "LAB_REPORT") {
-    const val = [d.value, d.unit].filter(Boolean).join(" ");
-    const flagText = (d.flag || "").toLowerCase();
-    const outOfRange = /high|low|abnormal|elevated|critical|مرتفع|منخفض|غير طبيعي/.test(flagText);
-    const inRange = /normal|within|طبيعي/.test(flagText);
-    const statusText = outOfRange
-      ? "خارج المعدل المرجعي — يُنصح بمراجعة طبيبك"
-      : inRange
-        ? "ضمن المعدل الطبيعي"
-        : d.flag || "غير واضح — يحتاج مراجعة";
-    return `${title}: ${val || "غير واضح"} — ${statusText}`;
-  }
-  return `${title}${d.impression ? ` — ${d.impression}` : d.note ? ` — ${d.note}` : ""}`;
 }
 
 function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {

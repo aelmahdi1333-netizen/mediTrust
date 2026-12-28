@@ -149,6 +149,7 @@ export class ClinicDirectory {
   const rows=await tx.$queryRaw<Specialty[]>`WITH counts AS (
     SELECT d."specialtyId", count(DISTINCT d.id)::int AS "doctorCount"
     FROM "DoctorProfile" d JOIN "User" u ON u.id=d."userId"
+    LEFT JOIN "Specialty" sp ON sp.id=d."specialtyId"
     CROSS JOIN "Provider" p JOIN "Company" c ON c.id=p."companyId"
     WHERE ${visibleDoctor} ${providerId?Prisma.sql`AND p.id=${providerId}::uuid`:Prisma.empty}
     GROUP BY d."specialtyId"
@@ -158,7 +159,10 @@ export class ClinicDirectory {
    LEFT JOIN counts cnt ON cnt."specialtyId" = sp.id
    WHERE sp.active
    ORDER BY sp."sortOrder", sp."nameAr", sp.id ${limit?Prisma.sql`LIMIT ${limit}`:Prisma.empty}`;
-  return {items:providerId?rows.filter(row=>row.doctorCount>0):rows,nextCursor:null};
+  if (providerId) return {items:rows.filter(row=>row.doctorCount>0),nextCursor:null};
+  const populatedNames=new Set(rows.filter(row=>row.doctorCount>0).map(row=>row.nameAr.trim().toLowerCase()));
+  const items=rows.filter(row=>row.doctorCount>0||!populatedNames.has(row.nameAr.trim().toLowerCase()));
+  return {items,nextCursor:null};
  }
  async doctors(q:DoctorQuery={},tx:Q=this.db) {
   const limit=q.limit??20,after=decodeCursor(q.cursor,3),window=bookableWindow();

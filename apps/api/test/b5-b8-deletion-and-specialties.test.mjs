@@ -60,9 +60,10 @@ test('B5: deleteDocument removes linked shares, review requests, AI questions, m
   assert.deepEqual(removedKeys.sort(), [DOC_KEY, SHARE_KEY].sort());
 });
 
-test('B8: specialties() uses a single aggregated GROUP BY CTE query instead of correlated subqueries', async () => {
+test('B8: specialties() uses a single aggregated GROUP BY CTE query with Specialty join and deduplicates empty dupes', async () => {
   const queries = [];
   const fakeRows = [
+    { id: 'sp-1-empty', nameAr: 'باطنة', nameEn: 'Internal Medicine', doctorCount: 0 },
     { id: 'sp-1', nameAr: 'باطنة', nameEn: 'Internal Medicine', doctorCount: 4 },
     { id: 'sp-2', nameAr: 'أطفال', nameEn: 'Pediatrics', doctorCount: 0 },
   ];
@@ -77,11 +78,11 @@ test('B8: specialties() uses a single aggregated GROUP BY CTE query instead of c
   const all = await dir.specialties(undefined, tx);
   assert.equal(queries.length, 1);
   assert.ok(queries[0].includes('GROUP BY d."specialtyId"'));
+  assert.ok(queries[0].includes('LEFT JOIN "Specialty" sp ON sp.id=d."specialtyId"'));
   assert.ok(queries[0].includes('LEFT JOIN counts'));
-  assert.equal(all.items.length, 2);
+  assert.deepEqual(all.items.map((x) => x.id), ['sp-1', 'sp-2']);
 
   const filtered = await dir.specialties('prov-1', tx);
   assert.equal(queries.length, 2);
-  assert.equal(filtered.items.length, 1);
-  assert.equal(filtered.items[0].id, 'sp-1');
+  assert.deepEqual(filtered.items.map((x) => x.id), ['sp-1']);
 });
