@@ -116,41 +116,61 @@ export class Accounts {
             where: { id: pending.id, subject: pending.subject, email: identity.email },
             data: { subject: identity.subject, ...(pending.displayName ? {} : identity.name ? { displayName: identity.name } : {}) },
           });
-          if (!claimed.count) throw new ForbiddenException();
+          if (!claimed.count) {
+            const winner = await tx.user.findUnique({ where: { subject: identity.subject } });
+            if (winner && winner.email === identity.email) {
+              await tx.patientProfile.createMany({ data: [{ userId: winner.id }], skipDuplicates: true });
+              return winner;
+            }
+            throw new ForbiddenException();
+          }
           await tx.patientProfile.createMany({ data: [{ userId: pending.id }], skipDuplicates: true });
           return tx.user.findUniqueOrThrow({ where: { id: pending.id } });
         });
       } else if (!pending) {
         // D13: Create a pending guest account on first authenticated sign-in so operators can see & activate it.
-        user = await this.db.$transaction(async (tx) => {
-          const created = await tx.user.create({
-            data: {
-              subject: identity.subject,
-              email: identity.email,
-              displayName: identity.name,
-              activatedAt: null,
-            },
-          });
-          await tx.patientProfile.createMany({ data: [{ userId: created.id }], skipDuplicates: true });
-          await tx.auditEvent.create({ data: { actorId: created.id, resourceId: created.id, action: 'guest.registered' } });
-          const operators = await tx.user.findMany({
-            where: { platformRole: 'OPERATOR', disabledAt: null },
-            select: { id: true },
-            take: 20,
-          });
-          for (const op of operators) {
-            await tx.notification.create({
+        // M1: Handle concurrent first-login races (unique violation on subject/email) by re-reading the winner.
+        try {
+          user = await this.db.$transaction(async (tx) => {
+            const created = await tx.user.create({
               data: {
-                userId: op.id,
-                audience: 'OPERATOR',
-                kind: 'SYSTEM',
-                title: 'حساب ضيف جديد بانتظار التفعيل',
-                body: `سجّل المستخدم ${created.displayName || created.email} (${created.email}) وبانتظار التفعيل.`,
+                subject: identity.subject,
+                email: identity.email,
+                displayName: identity.name,
+                activatedAt: null,
               },
             });
+            await tx.patientProfile.createMany({ data: [{ userId: created.id }], skipDuplicates: true });
+            await tx.auditEvent.create({ data: { actorId: created.id, resourceId: created.id, action: 'guest.registered' } });
+            const operators = await tx.user.findMany({
+              where: { platformRole: 'OPERATOR', disabledAt: null },
+              select: { id: true },
+              take: 20,
+            });
+            for (const op of operators) {
+              await tx.notification.create({
+                data: {
+                  userId: op.id,
+                  audience: 'OPERATOR',
+                  kind: 'SYSTEM',
+                  title: 'حساب ضيف جديد بانتظار التفعيل',
+                  body: `سجّل المستخدم ${created.displayName || created.email} (${created.email}) وبانتظار التفعيل.`,
+                },
+              });
+            }
+            return created;
+          });
+        } catch (err) {
+          const code = err && typeof err === 'object' ? (err as { code?: string; meta?: { driverAdapterError?: { cause?: { originalCode?: string } } } }) : null;
+          const isUniqueViolation = code?.code === 'P2002' || code?.meta?.driverAdapterError?.cause?.originalCode === '23505';
+          if (!isUniqueViolation) throw err;
+          user = await this.db.user.findUnique({ where: { subject: identity.subject } });
+          if (user && user.email === identity.email) {
+            await this.db.patientProfile.createMany({ data: [{ userId: user.id }], skipDuplicates: true });
+          } else {
+            throw err;
           }
-          return created;
-        });
+        }
       }
     }
     if (!user || user.email !== identity.email) throw new ForbiddenException();

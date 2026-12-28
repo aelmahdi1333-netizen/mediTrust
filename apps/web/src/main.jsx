@@ -3080,7 +3080,7 @@ function ReprocessDocumentPanel({
               required
               onChange={(event) => setConsent(event.target.checked)}
             />
-            أوافق على إعادة مراجعة المستند بواسطة {processingNames[provider]}.
+            أوافق على إرسال المستند للمعالجة الخارجية التلقائية لاستخراج البيانات.
           </label>
         )}
         <div className="actions">
@@ -3310,7 +3310,7 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
           <label className="check">
             <input type="checkbox" checked={consent} required onChange={(event) => setConsent(event.target.checked)} />
             {canChooseModel
-              ? `أوافق على إرسال المستند للمعالجة الخارجية بواسطة ${processingNames[provider]} (ويمكنني التغيير في أي وقت).`
+              ? `أوافق على إرسال المستند للمعالجة الخارجية التلقائية لاستخراج البيانات (${processingNames[provider]}).`
               : "أوافق على إرسال المستند للمعالجة الخارجية التلقائية لاستخراج البيانات."}
           </label>
         )}

@@ -585,7 +585,7 @@ export function DoctorWorkspace({ api, run, saving }) {
                   return;
                 }
                 if (external && !consent) {
-                  setUploadError("يجب الموافقة على إرسال الصورة لمزوّد القراءة الذكية المختار قبل الإرسال.");
+                  setUploadError("يجب الموافقة على إرسال المستند للمعالجة الخارجية التلقائية لاستخراج البيانات قبل الإرسال.");
                   return;
                 }
                 const params = new URLSearchParams({
@@ -662,7 +662,7 @@ export function DoctorWorkspace({ api, run, saving }) {
                       if (e.target.checked) setUploadError("");
                     }}
                   />{" "}
-                  أوافق على إرسال الصورة لمزوّد القراءة الذكية المختار
+                  أوافق على إرسال المستند للمعالجة الخارجية التلقائية لاستخراج البيانات.
                 </label>
               )}
               <label>

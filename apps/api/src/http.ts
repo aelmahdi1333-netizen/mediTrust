@@ -19,7 +19,13 @@ class HttpErrors implements ExceptionFilter {
       return response.status(status).json(typeof body === 'string' ? { statusCode: status, message: body } : body);
     }
     const code = error && typeof error === 'object' && 'status' in error && error.status;
-    if (code === 400 || code === 413 || code === 415) {
+    if (code === 413) {
+      return response.status(413).json({
+        statusCode: 413,
+        message: 'حجم الملف أكبر من الحد المسموح به (10 ميجابايت لملفات PDF و6 ميجابايت للصور).',
+      });
+    }
+    if (code === 400 || code === 415) {
       return response.status(code).json({ statusCode: code, message: 'Invalid request body' });
     }
     console.error('Unexpected API failure', error instanceof Error ? error.name : 'UnknownError');
