@@ -14,7 +14,7 @@ import { ReminderDispatcher } from './reminders.js';
 import type { DependentRelation, EntryKind, NotificationKind, Prisma, ReviewRequestStatus, ReviewTarget } from './generated/prisma/client.js';
 import { decryptModelApiKey, encryptModelApiKey } from './model-secrets.js';
 import { geminiDrugInteractionCheck } from './ocr-adapters.js';
-import { PatientData, patientAudit, lockBookingPatient } from './patient-data.js';
+import { PatientData, patientAudit, lockBookingPatient, maskEmail } from './patient-data.js';
 import { PrivateImages, sha256 } from './storage.js';
 import { buildLabTrends, createUserNotification, deterministicDrugWarnings } from './v2-helpers.js';
 
@@ -248,11 +248,30 @@ export class V2FeaturesController {
     @Body() dto: DrugInteractionDto,
   ) {
     const doctor = await this.accounts.current(identity);
-    const hasDoctorRole = await this.db.membership.findFirst({
-      where: { userId: doctor.id, role: 'DOCTOR', endedAt: null, company: { status: 'ACTIVE' } },
-      select: { id: true },
+    requireActivated(doctor);
+    const companyIds = await this.resolveDoctorCompanyIds(doctor.id);
+    const patient = await this.db.user.findUnique({
+      where: { id: patientUserId },
+      select: { id: true, disabledAt: true, patientProfile: { select: { id: true } } },
     });
-    if (!hasDoctorRole) throw new ForbiddenException('Doctor role required');
+    if (!patient || patient.disabledAt || !patient.patientProfile?.id) {
+      throw new ForbiddenException('Patient is not associated with this hospital');
+    }
+    const patientId = patient.patientProfile.id;
+    const allowed = await this.db.$transaction(async (tx) => {
+      await lockBookingPatient(tx, patientId);
+      await tx.$queryRaw`SELECT set_config('medical.patient_id', ${patientId}, true)`;
+      for (const companyId of companyIds) {
+        const [access] = await tx.$queryRaw<{ allowed: boolean }[]>`
+          SELECT public.medical_lock_doctor_patient_access(${doctor.id}::uuid, ${patientUserId}::uuid, ${companyId}::uuid) AS allowed
+        `;
+        if (access?.allowed) return true;
+      }
+      return false;
+    });
+    if (!allowed) {
+      throw new ForbiddenException('Patient is not associated with this hospital');
+    }
     return this.runInteractionCheck(patientUserId, dto.candidateDrug, dto.candidateDose);
   }
 
@@ -726,6 +745,8 @@ export class V2FeaturesController {
         });
         if (!hosp) throw new NotFoundException('Selected hospital is not active');
         companyId = hosp.id;
+      } else {
+        throw new BadRequestException('يرجى تحديد الطبيب أو المستشفى المطلوب للمراجعة.');
       }
     }
 
@@ -1081,7 +1102,6 @@ export class V2FeaturesController {
         OR: [
           { assignedDoctorId: doctor.id },
           { target: 'DOCTOR', assignedDoctorId: null, companyId: { in: companyIds } },
-          { target: 'DOCTOR', assignedDoctorId: null, companyId: null },
         ],
       },
       select: {
@@ -1093,7 +1113,18 @@ export class V2FeaturesController {
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
       take: 60,
     });
-    return this.attachDocumentsToReviews(rows);
+    const maskedRows = rows.map((r) => ({
+      ...r,
+      patient: {
+        ...r.patient,
+        user: {
+          ...r.patient.user,
+          displayName: r.patient.user.displayName || maskEmail(r.patient.user.email),
+          email: maskEmail(r.patient.user.email),
+        },
+      },
+    }));
+    return this.attachDocumentsToReviews(maskedRows);
   }
 
   @Get('doctor/review-requests/:id/document')
@@ -1107,7 +1138,6 @@ export class V2FeaturesController {
         OR: [
           { assignedDoctorId: doctor.id },
           { target: 'DOCTOR', assignedDoctorId: null, companyId: { in: companyIds } },
-          { target: 'DOCTOR', assignedDoctorId: null, companyId: null },
         ],
       },
       select: { patientId: true, documentId: true },
@@ -1132,7 +1162,6 @@ export class V2FeaturesController {
           OR: [
             { assignedDoctorId: doctor.id },
             { target: 'DOCTOR', assignedDoctorId: null, companyId: { in: companyIds } },
-            { target: 'DOCTOR', assignedDoctorId: null, companyId: null },
           ],
         },
         include: { patient: { select: { userId: true } } },

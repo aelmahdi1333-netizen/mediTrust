@@ -49,7 +49,7 @@ const activityActions = ['medical.entry.created', 'medical.entry.edited', 'medic
   'medical.emergency.scanned', 'medical.clinic_qr.created', 'medical.clinic_qr.rotated', 'medical.task.created', 'medical.task.completed', 'medical.task.reopened',
   'medical.ai.question', 'doctor.document.added', 'doctor.entry.added'];
 
-function maskEmail(email: string): string {
+export function maskEmail(email: string): string {
   const [local, domain] = email.split('@');
   if (!local || !domain) return '***';
   const visible = local.length <= 2 ? local[0] : local.slice(0, 2);
@@ -682,14 +682,47 @@ export class PatientData {
   }
 
   async searchUsersByName(currentUserId: string, query: string) {
-    const literal = query.trim().replace(/[\\%_]/g, '\\$&');
-    if (literal.length < 2) return [];
+    const trimmed = query.trim();
+    if (trimmed.length < 2) return [];
+    const exactEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const isExactEmail = exactEmailPattern.test(trimmed);
+    const literal = trimmed.replace(/[\\%_]/g, '\\$&');
     const search = { contains: literal, mode: 'insensitive' as const };
+
+    const myMemberships = await this.db.membership.findMany({
+      where: { userId: currentUserId, endedAt: null, company: { status: 'ACTIVE' } },
+      select: { companyId: true },
+      take: 50,
+    });
+    const companyIds = myMemberships.map((m) => m.companyId);
+
+    const orClauses: Prisma.UserWhereInput[] = [];
+    if (isExactEmail) {
+      orClauses.push({ email: { equals: trimmed, mode: 'insensitive' as const } });
+    }
+    if (companyIds.length > 0) {
+      orClauses.push({
+        AND: [
+          {
+            memberships: {
+              some: {
+                companyId: { in: companyIds },
+                endedAt: null,
+                company: { status: 'ACTIVE' },
+              },
+            },
+          },
+          { OR: [{ displayName: search }, { email: search }] },
+        ],
+      });
+    }
+    if (!orClauses.length) return [];
+
     const rows = await this.db.user.findMany({
       where: {
         id: { not: currentUserId },
         disabledAt: null,
-        OR: [{ displayName: search }, { email: search }],
+        OR: orClauses,
       },
       select: {
         id: true,

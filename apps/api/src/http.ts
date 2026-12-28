@@ -67,7 +67,8 @@ export async function createApp(quiet = false) {
       directives: {
         connectSrc: ["'self'"],
         frameAncestors: ["'none'"],
-        frameSrc: ["'none'"],
+        frameSrc: ["'self'", "blob:"],
+        imgSrc: ["'self'", "data:", "blob:"],
         styleSrc: ["'self'", "'unsafe-inline'"],
       },
     },

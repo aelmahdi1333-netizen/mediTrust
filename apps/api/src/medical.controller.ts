@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, ForbiddenException, Get, Header, Headers, NotFoundException, Param, ParseUUIDPipe, Post,
+  BadRequestException, Body, Controller, ForbiddenException, Get, Header, Headers, HttpException, HttpStatus, NotFoundException, Param, ParseUUIDPipe, Post,
   Query, StreamableFile, UseGuards,
 } from '@nestjs/common';
 import { Transform, Type } from 'class-transformer';
@@ -498,9 +498,33 @@ export class MedicalController {
     return this.patients.shareDocument(user.id, id, dto.recipientUserId, dto.note);
   }
 
+  private readonly userSearchRate = new Map<string, { count: number; resetAt: number }>();
+
+  private checkUserSearchRateLimit(userId: string) {
+    const now = Date.now();
+    const windowMs = 60_000;
+    const maxPerWindow = 20;
+    const existing = this.userSearchRate.get(userId);
+    if (!existing || existing.resetAt <= now) {
+      if (this.userSearchRate.size > 10_000) {
+        const oldestKey = this.userSearchRate.keys().next().value;
+        if (oldestKey) this.userSearchRate.delete(oldestKey);
+      }
+      this.userSearchRate.set(userId, { count: 1, resetAt: now + windowMs });
+      return;
+    }
+    if (existing.count >= maxPerWindow) {
+      throw new HttpException('تجاوزت الحد المسموح للبحث. يرجى المحاولة بعد دقيقة.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    existing.count += 1;
+  }
+
   @Get('users/search')
   async searchUsers(@CurrentIdentity() identity: Identity, @Query() query: UserSearchQuery) {
-    return this.patients.searchUsersByName((await this.accounts.current(identity)).id, query.q);
+    const user = await this.accounts.current(identity);
+    requireActivated(user);
+    this.checkUserSearchRateLimit(user.id);
+    return this.patients.searchUsersByName(user.id, query.q);
   }
 
   @Get('shared-documents')

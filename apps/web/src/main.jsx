@@ -988,6 +988,162 @@ function ConfidenceBadge({ level }) {
   );
 }
 
+function DocumentSourcePreview({ docId, mimeType }) {
+  const [blobUrl, setBlobUrl] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = "";
+    const controller = new AbortController();
+
+    async function load() {
+      setLoading(true);
+      setError("");
+      try {
+        const url = `/v1/me/documents/${docId}/image`;
+        let response = await fetch(url, {
+          credentials: "same-origin",
+          headers: { "X-Portal-Request": "1" },
+          signal: controller.signal,
+        });
+        if (response.status === 401) {
+          const refreshed = await refreshSession();
+          if (refreshed) {
+            response = await fetch(url, {
+              credentials: "same-origin",
+              headers: { "X-Portal-Request": "1" },
+              signal: controller.signal,
+            });
+          }
+        }
+        if (!response.ok) {
+          throw new Error(
+            response.status === 401
+              ? "انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى لعرض الصورة."
+              : "تعذّر تحميل صورة المستند الأصلية.",
+          );
+        }
+        const blob = await response.blob();
+        objectUrl = URL.createObjectURL(blob);
+        if (active) {
+          setBlobUrl(objectUrl);
+          setLoading(false);
+        } else {
+          URL.revokeObjectURL(objectUrl);
+        }
+      } catch (err) {
+        if (active && err?.name !== "AbortError") {
+          setError(err?.message || "تعذّر تحميل صورة المستند الأصلية.");
+          setLoading(false);
+        }
+      }
+    }
+
+    load();
+    return () => {
+      active = false;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [docId, attempt]);
+
+  if (loading) {
+    return (
+      <div
+        className="source"
+        style={{
+          display: "grid",
+          placeItems: "center",
+          minHeight: "280px",
+          padding: "1.5rem",
+          color: "var(--muted)",
+        }}
+      >
+        جاري تحميل صورة المستند الأصلية...
+      </div>
+    );
+  }
+
+  if (error || !blobUrl) {
+    return (
+      <div
+        className="source"
+        style={{
+          display: "grid",
+          placeItems: "center",
+          gap: "0.75rem",
+          minHeight: "240px",
+          padding: "1.5rem",
+          textAlign: "center",
+        }}
+      >
+        <p className="error" role="alert" style={{ margin: 0 }}>
+          {error || "تعذّر تحميل صورة المستند الأصلية."}
+        </p>
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            إعادة تحميل الصورة
+          </button>
+          <a
+            className="quiet"
+            href={`/v1/me/documents/${docId}/image`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            فتح في نافذة جديدة ↗
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (mimeType === "application/pdf") {
+    return (
+      <div className="source" style={{ display: "grid", gap: "0.5rem" }}>
+        <iframe
+          title="معاينة ملف PDF"
+          src={blobUrl}
+          style={{ width: "100%", minHeight: "480px", border: "1px solid var(--line)", borderRadius: "10px" }}
+        />
+        <a
+          className="quiet"
+          href={blobUrl}
+          target="_blank"
+          rel="noreferrer"
+        >
+          فتح ملف PDF في نافذة جديدة ↗
+        </a>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "grid", gap: "0.5rem" }}>
+      <img
+        className="source"
+        src={blobUrl}
+        alt="صورة المستند المرفوع"
+        onError={() => setError("تعذّر عرض صورة المستند الأصلية.")}
+      />
+      <a
+        className="quiet"
+        href={`/v1/me/documents/${docId}/image`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        فتح الصورة الأصلية في نافذة جديدة ↗
+      </a>
+    </div>
+  );
+}
+
 function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
   const initialDetected = reviewTypes.includes(doc.draft?.detectedType)
     ? doc.draft.detectedType
@@ -1073,29 +1229,7 @@ function Review({ doc, run, onClose, onChangeMethod, onRequestHumanReview }) {
         </div>
       </header>
       <div className="review-grid">
-        {doc.mimeType === "application/pdf" ? (
-          <div className="source" style={{ display: "grid", gap: "0.5rem" }}>
-            <iframe
-              title="معاينة ملف PDF"
-              src={`/v1/me/documents/${doc.id}/image`}
-              style={{ width: "100%", minHeight: "480px", border: "1px solid var(--line)", borderRadius: "10px" }}
-            />
-            <a
-              className="quiet"
-              href={`/v1/me/documents/${doc.id}/image`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              فتح ملف PDF في نافذة جديدة ↗
-            </a>
-          </div>
-        ) : (
-          <img
-            className="source"
-            src={`/v1/me/documents/${doc.id}/image`}
-            alt="صورة المستند المرفوع"
-          />
-        )}
+        <DocumentSourcePreview docId={doc.id} mimeType={doc.mimeType} />
         <div>
           <p className="muted">
             راجع كل قيمة ووحدة على المستند الأصلي قبل الاعتماد. يمكنك تغيير نوع المستند المكتشف لإظهار الحقول المناسبة فقط.

@@ -11,7 +11,7 @@ import { Accounts, CurrentIdentity, OidcGuard, requireActivated, type Identity }
 import { Db } from './db.js';
 import type { Prisma, DocumentKind, EntryKind } from './generated/prisma/client.js';
 import { availableOcrProviders, defaultOcrProvider, selectOcrProvider } from './ocr-policy.js';
-import { validatedDetails, lockBookingPatient } from './patient-data.js';
+import { validatedDetails, lockBookingPatient, maskEmail } from './patient-data.js';
 import { PrivateImages, safeDocument, sha256 } from './storage.js';
 import { createUserNotification } from './v2-helpers.js';
 
@@ -133,18 +133,45 @@ export class DoctorController {
 
   @Get('patients/search')
   async searchPatients(@CurrentIdentity() identity: Identity, @Query() query: PatientSearchQuery) {
-    await this.doctorContext(identity);
+    const { doctor, memberships } = await this.doctorContext(identity);
+    requireActivated(doctor);
+    const companyIds = memberships.map((m) => m.companyId);
     const literal = query.q.replace(/[\\%_]/g, '\\$&');
     const search = { contains: literal, mode: 'insensitive' as const };
-    return this.db.user.findMany({
+    const rows = await this.db.user.findMany({
       where: {
         disabledAt: null,
-        OR: [{ displayName: search }, { email: search }],
+        AND: [
+          {
+            OR: [
+              { memberships: { some: { companyId: { in: companyIds }, role: 'MEMBER', endedAt: null } } },
+              {
+                patientProfile: {
+                  is: {
+                    appointments: {
+                      some: {
+                        doctorProfile: { userId: doctor.id },
+                        provider: { companyId: { in: companyIds } },
+                      },
+                    },
+                  },
+                },
+              },
+              { receivedDoctorSubmissions: { some: { doctorUserId: doctor.id, companyId: { in: companyIds } } } },
+            ],
+          },
+          { OR: [{ displayName: search }, { email: search }] },
+        ],
       },
       select: { id: true, displayName: true, email: true },
       orderBy: [{ displayName: 'asc' }, { email: 'asc' }],
       take: 15,
     });
+    return rows.map((u) => ({
+      id: u.id,
+      displayName: u.displayName || maskEmail(u.email),
+      email: maskEmail(u.email),
+    }));
   }
 
   @Post('patients/:patientUserId/documents')
