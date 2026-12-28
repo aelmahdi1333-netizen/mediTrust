@@ -3136,7 +3136,8 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
   const goldLimitReached = !canChooseModel && tierInfo.aiEligible && !tierInfo.unlimited && quota && quota.remainingToday <= 0;
   const isNormalBlocked = !canChooseModel && !tierInfo.aiEligible;
   const aiUnavailable = optionsLoaded && !optionsError && activated && !isNormalBlocked && !goldLimitReached && !available.includes(provider);
-  const canUpload = activated && !isNormalBlocked && !goldLimitReached && available.includes(provider) && (!external || consent);
+  const hasFile = Boolean(selectedFileName);
+  const canUpload = activated && !isNormalBlocked && !goldLimitReached && available.includes(provider) && (!external || consent) && hasFile;
   return (
     <section className="panel">
       <h2>رفع مستند للتحليل بالذكاء الاصطناعي</h2>
@@ -3170,9 +3171,9 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
       {canChooseModel && quota && !quota.unlimited && (
         <small>المتبقي اليوم: {number.format(quota.remainingToday)} من {number.format(quota.dailyLimit)} ملفات</small>
       )}
-      <form className="form" onSubmit={(event) => {
+      <form className="form" noValidate onSubmit={(event) => {
         event.preventDefault();
-        if (!canUpload) return;
+        if (!hasFile || !canUpload) return;
         const form = event.currentTarget;
         const values = new FormData(form);
         const file = values.get("image");
@@ -3276,12 +3277,12 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
           <label className="check">
             <input type="checkbox" checked={consent} required onChange={(event) => setConsent(event.target.checked)} />
             {canChooseModel
-              ? `أوافق على المراجعة الافتراضية للمستند بواسطة ${processingNames[provider]} (ويمكنني التغيير في أي وقت).`
-              : "أوافق على المعالجة التلقائية للمستند واستخراج البيانات."}
+              ? `أوافق على إرسال المستند للمعالجة الخارجية بواسطة ${processingNames[provider]} (ويمكنني التغيير في أي وقت).`
+              : "أوافق على إرسال المستند للمعالجة الخارجية التلقائية لاستخراج البيانات."}
           </label>
         )}
         {external && !consent && (
-          <small role="status">يرجى الموافقة على المعالجة التلقائية للمستند لتفعيل زر الرفع.</small>
+          <small role="status">يرجى الموافقة على المعالجة الخارجية التلقائية للمستند لتفعيل زر الرفع.</small>
         )}
         {optionsError && (
           <>
@@ -3310,6 +3311,9 @@ function DocumentUpload({ run, saving, onOptionsLoaded, canChooseModel = false, 
             <small className="muted">JPG أو PNG أو PDF · حتى 10 ميجابايت</small>
           </div>
         </div>
+        {activated && !isNormalBlocked && !goldLimitReached && available.includes(provider) && !hasFile && (
+          <small role="status">يرجى اختيار ملف أولاً لتفعيل زر رفع المستند.</small>
+        )}
         <button disabled={saving || !canUpload}>رفع المستند</button>
       </form>
     </section>
