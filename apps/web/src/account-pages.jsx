@@ -857,6 +857,30 @@ export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated,
     }
   };
 
+  const refreshLists = async () => {
+    const [nextCompanies] = await Promise.all([
+      api('/operations/companies'),
+      onCompanyActivated?.(),
+    ]);
+    setCompanies(nextCompanies);
+  };
+
+  const pendingQueue = (queue ?? []).filter((item) => item.status === 'PENDING');
+  const activeAwaitingAdmin = (queue ?? []).filter((item) => item.status === 'ACTIVE');
+
+  const activateOrIssue = async (item, delivery) => {
+    try {
+      const result = await api(`/operations/companies/${item.id}/activate`, { body: { delivery } });
+      setIssued(delivery === 'manual' && result?.token ? result : null);
+      await refreshLists();
+    } catch (err) {
+      if (err?.status === 409) {
+        await refreshLists().catch(() => {});
+      }
+      throw err;
+    }
+  };
+
   return <>
     <SectionTitle title="إدارة الشركات والمستشفيات" detail="أضف شركات أو مستشفيات، فعّل الطلبات، وأضف مسؤولين وأطباء وأفرادًا لأي جهة." />
     <section className="panel">
@@ -878,6 +902,7 @@ export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated,
           });
           setCompanies((previous) => [{ ...res.company, adminCount: data.delivery === 'direct' ? 1 : 0, doctorCount: 0, memberCount: 0 }, ...(previous ?? [])]);
           setIssued(res.invitation?.token ? res.invitation : null);
+          await onCompanyActivated?.();
           form.reset();
         });
       }}>
@@ -889,7 +914,7 @@ export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated,
           </select></label>
         </div>
         <div className="two-col">
-          <label>بريد المسؤول <input name="adminEmail" type="email" dir="ltr" required maxLength={254} placeholder="admin@hospital.com" /></label>
+          <label>بريد المسؤول <input name="adminEmail" type="email" dir="ltr" required maxLength={254} placeholder="مثال: admin@your-company.com" /></label>
           <label>اسم البوابة (اختياري) <input name="portalLabel" maxLength={100} /></label>
         </div>
         <div className="two-col">
@@ -904,25 +929,36 @@ export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated,
       </form>
     </section>
 
-    {queue?.length > 0 && <section className="panel company-panel">
-      <h2>طلبات تسجيل الشركات المعلّقة</h2>
-      {queue.map((item) => <div className="record" key={item.id}>
-        <div><strong>{item.name}</strong><small>{date(item.createdAt)}</small></div>
+    {pendingQueue.length > 0 && <section className="panel company-panel">
+      <h2>طلبات تسجيل الشركات المعلّقة ({pendingQueue.length})</h2>
+      {pendingQueue.map((item) => <div className="record" key={item.id}>
+        <div>
+          <strong>{item.name}</strong>
+          <small>بانتظار التفعيل · {date(item.createdAt)}</small>
+        </div>
         <div className="actions">
-          <button disabled={saving} onClick={() => run(async () => {
-            setIssued(await api(`/operations/companies/${item.id}/activate`, { body: { delivery: 'manual' } }));
-            onCompanyActivated?.();
-          })}>{item.status === 'ACTIVE' ? 'تجديد كود المسؤول' : 'تفعيل وإنشاء كود'}</button>
-          <button className="secondary" disabled={saving} onClick={() => run(async () => {
-            await api(`/operations/companies/${item.id}/activate`, { body: { delivery: 'email' } });
-            setIssued(null);
-            onCompanyActivated?.();
-          })}>إرسال بالبريد</button>
+          <button disabled={saving} onClick={() => run(() => activateOrIssue(item, 'manual'))}>تفعيل وإنشاء كود</button>
+          <button className="secondary" disabled={saving} onClick={() => run(() => activateOrIssue(item, 'email'))}>إرسال بالبريد</button>
         </div>
       </div>)}
     </section>}
 
     {issued?.token && InvitationCode && <InvitationCode key={issued.id} invitation={issued} onClose={() => setIssued(null)} />}
+
+    {activeAwaitingAdmin.length > 0 && <section className="panel company-panel">
+      <h2>جهات مفعّلة بانتظار ربط مسؤول ({activeAwaitingAdmin.length})</h2>
+      <p className="muted">هذه الجهات مفعّلة بالفعل ولا تحتاج تفعيلًا جديدًا. يمكنك إصدار أو تجديد كود دعوة المسؤول فقط.</p>
+      {activeAwaitingAdmin.map((item) => <div className="record" key={item.id}>
+        <div>
+          <strong>{item.name}</strong>
+          <small>مفعّلة · بدون مسؤول نشط · {date(item.createdAt)}</small>
+        </div>
+        <div className="actions">
+          <button className="secondary" disabled={saving} onClick={() => run(() => activateOrIssue(item, 'manual'))}>إصدار كود مسؤول</button>
+          <button className="ghost" disabled={saving} onClick={() => run(() => activateOrIssue(item, 'email'))}>إرسال بالبريد</button>
+        </div>
+      </div>)}
+    </section>}
 
     <section className="panel">
       <h2>جميع الشركات</h2>

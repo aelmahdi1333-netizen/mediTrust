@@ -158,6 +158,12 @@ function translateApiMessage(raw, status) {
   if (/identity provider unavailable/i.test(joined)) {
     return "خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.";
   }
+  if (/company already has an active administrator/i.test(joined)) {
+    return "هذه الجهة مفعّلة ولديها مسؤول نشط بالفعل. تم تحديث القائمة.";
+  }
+  if (/requester is disabled/i.test(joined)) {
+    return "حساب مقدم الطلب موقوف حاليًا. لا يمكن التفعيل.";
+  }
   if (/recent mfa required|mfa required/i.test(joined) || (status === 403 && /^forbidden$/i.test(joined))) {
     return "تحتاج هذه العملية إعادة التحقق من جلسة الأدمن (MFA). اضغط زر إعادة التحقق بالأسفل.";
   }
@@ -2003,20 +2009,37 @@ function EmergencySettings({ card, run, userName }) {
 
 function InvitationCode({ invitation, onClose }) {
   const [status, setStatus] = useState("");
+  const [revealed, setRevealed] = useState(false);
   return (
-    <section className="panel" aria-label="كود الدعوة">
-      <h3>كود الدعوة</h3>
-      <p>الكود صالح لمرة واحدة لحد {day(invitation.expiresAt)}. شاركه مع <bdi>{invitation.email}</bdi>.</p>
-      <input aria-label="كود الدعوة" value={invitation.token} readOnly dir="ltr" onFocus={(event) => event.currentTarget.select()} />
+    <section
+      className="panel"
+      aria-label="كود دعوة المسؤول"
+      style={{ borderInlineStart: "4px solid #163569", background: "#f0f7ff" }}
+    >
+      <h3>كود دعوة المسؤول (صالح لمرة واحدة)</h3>
+      <p>الكود صالح حتى {day(invitation.expiresAt)}. شاركه فقط مع <bdi>{invitation.email}</bdi> — يختفي عند إغلاق البطاقة أو تحديث الصفحة.</p>
+      <input
+        aria-label="كود الدعوة"
+        type={revealed ? "text" : "password"}
+        value={invitation.token}
+        readOnly
+        autoComplete="off"
+        dir="ltr"
+        onFocus={(event) => revealed && event.currentTarget.select()}
+      />
       <div className="actions">
-        <button type="button" className="secondary" onClick={async () => {
+        <button type="button" onClick={async () => {
           try {
             await navigator.clipboard.writeText(invitation.token);
             setStatus("تم نسخ الكود.");
           } catch {
-            setStatus("حدد الكود وانسخه من الحقل.");
+            setRevealed(true);
+            setStatus("اضغط على الحقل لنسخ الكود يدويًا.");
           }
         }}>نسخ الكود</button>
+        <button type="button" className="secondary" onClick={() => setRevealed((v) => !v)}>
+          {revealed ? "إخفاء الكود" : "إظهار الكود"}
+        </button>
         <button type="button" className="ghost" onClick={onClose}>إغلاق</button>
       </div>
       {status && <small role="status">{status}</small>}
@@ -2033,6 +2056,7 @@ function Company({
   page,
   navigate,
   saving,
+  onCompanyActivated,
 }) {
   const [selected, setSelected] = useState("");
   const [data, setData] = useState(null);
@@ -2079,50 +2103,74 @@ function Company({
     setIssued(null);
   }, [page]);
 
-  if (mode === "operations")
+  if (mode === "operations") {
+    const pendingQueue = queue.filter((item) => item.status === "PENDING");
+    const activeAwaitingAdmin = queue.filter((item) => item.status === "ACTIVE");
+    const handleActivate = async (item, delivery) => {
+      try {
+        const res = await api(`/operations/companies/${item.id}/activate`, { body: { delivery } });
+        setIssued(delivery === "manual" && res?.token ? res : null);
+        await onCompanyActivated?.();
+      } catch (err) {
+        if (err?.status === 409) await onCompanyActivated?.().catch(() => {});
+        throw err;
+      }
+    };
     return (
       <>
         <SectionTitle
           title="طلبات الشركات"
-          detail="فعّل الشركة وجهّز دعوة أول مسؤول."
+          detail="فعّل الشركة المعلّقة أو جهّز كود دعوة أول مسؤول."
         />
         <div className="stat-grid company-stats">
           <Stat
             icon="▣"
             label="طلبات تفعيل"
-            value={queue.filter((item) => item.status === "PENDING").length}
+            value={pendingQueue.length}
           />
           <Stat
             icon="✉"
-            tone="amber"
-            label="بانتظار مسؤول"
-            value={queue.filter((item) => item.status === "ACTIVE").length}
+            label="مفعّلة بانتظار مسؤول"
+            value={activeAwaitingAdmin.length}
           />
         </div>
         <section className="panel company-panel">
-          <h2>قائمة الطلبات</h2>
-          {!queue.length && <Empty>لا توجد طلبات معلّقة.</Empty>}
-          {queue.map((item) => (
+          <h2>طلبات تسجيل معلّقة</h2>
+          {!pendingQueue.length && <Empty>لا توجد طلبات معلّقة بانتظار التفعيل.</Empty>}
+          {pendingQueue.map((item) => (
             <div className="record" key={item.id}>
               <div>
                 <strong>{item.name}</strong>
-                <small>{day(item.createdAt)}</small>
+                <small>بانتظار التفعيل · {day(item.createdAt)}</small>
               </div>
               <div className="actions">
-                <button disabled={saving} onClick={() => run(async () => {
-                  setIssued(await api(`/operations/companies/${item.id}/activate`, { body: { delivery: "manual" } }));
-                })}>{item.status === "ACTIVE" ? "تجديد كود المسؤول" : "تفعيل وإنشاء كود"}</button>
-                <button className="secondary" disabled={saving} onClick={() => run(async () => {
-                  await api(`/operations/companies/${item.id}/activate`, { body: { delivery: "email" } });
-                  setIssued(null);
-                })}>إرسال بالبريد</button>
+                <button disabled={saving} onClick={() => run(() => handleActivate(item, "manual"))}>تفعيل وإنشاء كود</button>
+                <button className="secondary" disabled={saving} onClick={() => run(() => handleActivate(item, "email"))}>إرسال بالبريد</button>
               </div>
             </div>
           ))}
         </section>
         {issued?.token && <InvitationCode key={issued.id} invitation={issued} onClose={() => setIssued(null)} />}
+        {activeAwaitingAdmin.length > 0 && (
+          <section className="panel company-panel">
+            <h2>جهات مفعّلة بانتظار ربط مسؤول</h2>
+            {activeAwaitingAdmin.map((item) => (
+              <div className="record" key={item.id}>
+                <div>
+                  <strong>{item.name}</strong>
+                  <small>مفعّلة · بدون مسؤول نشط · {day(item.createdAt)}</small>
+                </div>
+                <div className="actions">
+                  <button className="secondary" disabled={saving} onClick={() => run(() => handleActivate(item, "manual"))}>إصدار كود مسؤول</button>
+                  <button className="ghost" disabled={saving} onClick={() => run(() => handleActivate(item, "email"))}>إرسال بالبريد</button>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
       </>
     );
+  }
 
   if (page === "call-center" && !base)
     return (
@@ -3867,6 +3915,7 @@ function Portal() {
           requests={requests}
           companies={companies}
           queue={queue}
+          onCompanyActivated={async () => setQueue(await api("/operations/company-requests"))}
           page={page}
           navigate={navigate}
           saving={saving}
