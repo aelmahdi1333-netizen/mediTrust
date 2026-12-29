@@ -80,8 +80,13 @@ export async function createApp(quiet = false) {
     },
     xFrameOptions: { action: 'deny' },
   }));
-  app.use((_request: unknown, response: { setHeader(name: string, value: string): void }, next: () => void) => {
-    response.setHeader('Cache-Control', 'no-store');
+  app.use((request: { path?: string }, response: { setHeader(name: string, value: string): void }, next: () => void) => {
+    const reqPath = request.path ?? '';
+    if (/^\/assets\/[^/]+-[A-Za-z0-9_-]{6,}\.(?:js|css|woff2?|svg|png|jpe?g|webp)$/.test(reqPath)) {
+      response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else {
+      response.setHeader('Cache-Control', 'no-store');
+    }
     next();
   });
   app.use((request: WebRequest, response: ErrorResponse, next: () => void) => {
