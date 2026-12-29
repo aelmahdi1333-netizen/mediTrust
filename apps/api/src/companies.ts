@@ -292,7 +292,7 @@ export class Companies {
       await lockCompany(tx, companyId);
       await requireAdmin(tx, user, companyId);
       return tx.invitation.findMany({
-        where: { companyId, role: { in: ['MEMBER', 'DOCTOR'] } }, select: { ...inviteSummary, email: true },
+        where: { companyId, role: { in: ['MEMBER', 'DOCTOR', 'CALL_CENTER'] } }, select: { ...inviteSummary, email: true },
         orderBy: { createdAt: 'desc' }, take: 100,
       });
     });
@@ -304,7 +304,8 @@ export class Companies {
       await lockCompany(tx, companyId);
       await requireAdmin(tx, user, companyId);
       if (!manual) this.mail.configuration();
-      return this.createInvitation(tx, user, companyId, email, role === 'DOCTOR' ? 'DOCTOR' : 'MEMBER');
+      const inviteRole: MembershipRole = role === 'DOCTOR' || role === 'CALL_CENTER' ? role : 'MEMBER';
+      return this.createInvitation(tx, user, companyId, email, inviteRole);
     });
     return this.deliver(delivery, manual);
   }
@@ -320,13 +321,13 @@ export class Companies {
     return this.db.$transaction(async (tx) => {
       await lockCompany(tx, companyId);
       await requireAdmin(tx, user, companyId);
-      const where = { id: invitationId, companyId, role: 'MEMBER' as const };
+      const where = { id: invitationId, companyId, role: { in: ['MEMBER', 'DOCTOR', 'CALL_CENTER'] as MembershipRole[] } };
       const invitation = await tx.invitation.findFirst({ where, select: inviteSummary });
-      if (!invitation) throw new NotFoundException();
+      if (!invitation) throw new NotFoundException('الدعوة غير موجودة ضمن هذه الشركة.');
       if (invitation.revokedAt) return invitation;
       const now = new Date();
-      if (invitation.consumedAt || invitation.expiresAt <= now) throw new ConflictException('Only pending invitations can be revoked');
-      const revoked = await tx.invitation.update({ where, data: { revokedAt: now }, select: inviteSummary });
+      if (invitation.consumedAt || invitation.expiresAt <= now) throw new ConflictException('يمكن إلغاء الدعوات المعلّقة فقط.');
+      const revoked = await tx.invitation.update({ where: { id: invitationId }, data: { revokedAt: now }, select: inviteSummary });
       await audit(tx, user.id, companyId, invitationId, 'invitation.revoked');
       return revoked;
     });
@@ -382,8 +383,9 @@ export class Companies {
     return this.db.$transaction(async (tx) => {
       await lockCompany(tx, companyId);
       await requireAdmin(tx, user, companyId);
-      const current = await tx.membership.findFirst({ where: { id: membershipId, companyId, role: 'MEMBER' } });
-      if (!current) throw new NotFoundException();
+      const current = await tx.membership.findFirst({ where: { id: membershipId, companyId } });
+      if (!current) throw new NotFoundException('العضوية غير موجودة ضمن هذه الشركة.');
+      if (current.role === 'ADMIN') throw new ForbiddenException('لا يمكن إنهاء عضوية مسؤول الشركة من هنا.');
       if (current.endedAt) return tx.membership.findUniqueOrThrow({ where: { id: membershipId }, select: membershipSummary });
       const ended = await tx.membership.update({ where: { id: membershipId }, data: { endedAt: new Date() }, select: membershipSummary });
       await audit(tx, user.id, companyId, membershipId, 'membership.ended');
