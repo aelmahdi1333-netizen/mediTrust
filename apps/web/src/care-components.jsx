@@ -97,7 +97,7 @@ export function MtAvatar({ src, name, large = false, square = false }) {
   return (
     <div className={cls} aria-hidden={!showImg}>
       {showImg ? (
-        <img src={src} alt={name || ''} onError={() => setFailed(true)} />
+        <img src={src} alt={name || ''} loading="lazy" decoding="async" onError={() => setFailed(true)} />
       ) : (
         <span>{getInitials(name)}</span>
       )}

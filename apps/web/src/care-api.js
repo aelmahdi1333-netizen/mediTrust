@@ -43,21 +43,39 @@ export function createCareApi(api) {
         reason: reason?.trim() ? reason.trim() : null,
       };
       if (specialtyId) payloadBody.specialtyId = specialtyId;
-      const res = await fetch('/v1/me/appointments', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'content-type': 'application/json',
-          'X-Portal-Request': '1',
-          'Idempotency-Key': key,
-        },
-        body: JSON.stringify(payloadBody),
-      });
+      const sendBooking = () =>
+        fetch('/v1/me/appointments', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'content-type': 'application/json',
+            'X-Portal-Request': '1',
+            'Idempotency-Key': key,
+          },
+          body: JSON.stringify(payloadBody),
+        });
+      let res = await sendBooking();
+      if (res.status === 401) {
+        const refreshRes = await fetch('/v1/auth/refresh', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'X-Portal-Request': '1' },
+        });
+        if (refreshRes.ok) {
+          res = await sendBooking();
+        }
+      }
       const text = await res.text();
       let payload = null;
       try { payload = text ? JSON.parse(text) : null; } catch { payload = null; }
       if (!res.ok) {
-        const err = new Error(payload?.message || payload?.error || 'Request failed');
+        if (res.status === 401) {
+          const err = new Error('انتهت جلستك مؤقتاً. تم حفظ اختيارك — أعد تسجيل الدخول ثم أكمل الحجز.');
+          err.status = 401;
+          err.code = 'SESSION_EXPIRED';
+          throw err;
+        }
+        const err = new Error(payload?.message || payload?.error || 'تعذّر إتمام الحجز. يرجى المحاولة مرة أخرى.');
         err.status = res.status;
         err.code = payload?.message || payload?.error;
         throw err;
