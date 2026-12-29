@@ -214,6 +214,7 @@ export async function resolveTierServerModel(
 export async function syncGoldTierOnMembershipChange(
   tx: Pick<Prisma.TransactionClient, 'user' | 'membership'>,
   userId: string,
+  now = new Date(),
 ): Promise<void> {
   const user = await tx.user.findUnique({
     where: { id: userId },
@@ -222,7 +223,14 @@ export async function syncGoldTierOnMembershipChange(
   if (!user || user.platformRole === 'OPERATOR' || user.membershipTier === 'DIAMOND') return;
 
   const activeCompanyMembership = await tx.membership.findFirst({
-    where: { userId, endedAt: null, company: { status: 'ACTIVE' } },
+    where: {
+      userId,
+      endedAt: null,
+      company: {
+        status: 'ACTIVE',
+        OR: [{ billingPeriodEnd: null }, { billingPeriodEnd: { gt: now } }],
+      },
+    },
     select: { id: true },
   });
   const nextTier: MembershipTier = activeCompanyMembership ? 'GOLD' : 'NORMAL';

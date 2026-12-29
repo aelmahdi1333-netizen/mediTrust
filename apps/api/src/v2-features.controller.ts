@@ -396,6 +396,7 @@ export class V2FeaturesController {
   @Post('doctor/clinic-qr/open')
   async openClinicQr(@CurrentIdentity() identity: Identity, @Body() dto: OpenClinicQrDto) {
     const doctor = await this.accounts.current(identity);
+    requireActivated(doctor);
     const membership = await this.db.membership.findFirst({
       where: { userId: doctor.id, role: 'DOCTOR', endedAt: null, company: { status: 'ACTIVE' } },
       select: { companyId: true, company: { select: { name: true } } },

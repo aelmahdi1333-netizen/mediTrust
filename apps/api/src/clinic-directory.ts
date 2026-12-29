@@ -262,7 +262,8 @@ export class DirectoryOperationsController {
  @Post('slots') async createSlot(@CurrentIdentity() identity:Identity,@Body() dto:SlotInput){
   const actor=await this.accounts.current(identity);requireActivated(actor);requireMfa(identity,true);
   const starts=new Date(dto.startsAt),ends=new Date(dto.endsAt),w=bookableWindow();
-  if(!Number.isFinite(starts.getTime())||!Number.isFinite(ends.getTime())||starts<w.from||starts>w.to||ends<=starts||(ends.getTime()-starts.getTime())%60000!==0)throw new BadRequestException('Invalid slot time or booking window');
+  const durationMs=ends.getTime()-starts.getTime();
+  if(!Number.isFinite(starts.getTime())||!Number.isFinite(ends.getTime())||starts<w.from||starts>w.to||durationMs<=0||durationMs%60000!==0||durationMs>8*60*60000)throw new BadRequestException('Invalid slot time or booking window');
   try {const [row]=await this.db.$queryRaw<{id:string}[]>`SELECT medical_create_availability_slot(${actor.id}::uuid,${randomUUID()}::uuid,${dto.doctorUserId}::uuid,${dto.providerId}::uuid,${starts},${ends}) AS id`;return {id:row.id};}
   catch(error){directoryDbError(error);}
  }
