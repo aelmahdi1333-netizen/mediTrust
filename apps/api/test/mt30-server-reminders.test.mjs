@@ -42,7 +42,12 @@ test('MT-30: server-side ReminderDispatcher delivers via Web Push when subscribe
   ];
 
   const db = {
-    $queryRaw: async () => dueTasks,
+    $queryRaw: async (strings) => {
+      const sql = Array.isArray(strings) ? strings.join(' ') : String(strings);
+      if (sql.includes('pg_try_advisory_lock')) return [{ locked: true }];
+      if (sql.includes('pg_advisory_unlock')) return [{ pg_advisory_unlock: true }];
+      return dueTasks;
+    },
     $transaction: async fn => fn({...db,$queryRaw:async()=>[]}),
     personalTask: {
       findUnique: async ({where}) => dueTasks.find(t=>t.id===where.id),
@@ -83,7 +88,12 @@ test('MT-30: 410 Gone push error deletes dead PushSubscription and falls back to
   const deletedSubs = [];
   const emails = [];
   const db = {
-    $queryRaw: async () => [{id:'t-dead',patientId:'p-dead'}],
+    $queryRaw: async (strings) => {
+      const sql = Array.isArray(strings) ? strings.join(' ') : String(strings);
+      if (sql.includes('pg_try_advisory_lock')) return [{ locked: true }];
+      if (sql.includes('pg_advisory_unlock')) return [{ pg_advisory_unlock: true }];
+      return [{id:'t-dead',patientId:'p-dead'}];
+    },
     $transaction: async fn => fn({...db,$queryRaw:async()=>[]}),
     personalTask: {
       findUnique: async () => ({

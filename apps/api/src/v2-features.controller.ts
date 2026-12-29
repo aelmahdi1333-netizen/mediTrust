@@ -1076,8 +1076,8 @@ export class V2FeaturesController {
       void this.mail
         .sendTransactionalEmail(
           result.patientEmail,
-          `mediTrust — تحديث حالة المستند: ${result.statusLabel}`,
-          `تم تحديث حالة المستند "${result.title}" إلى: ${result.statusLabel}.${dto.reviewerNote?.trim() ? `\n\nملاحظة المراجع: ${dto.reviewerNote.trim()}` : ''}\n\nmediTrust`,
+          'mediTrust — تحديث جديد في حسابك',
+          'مرحبًا،\n\nيوجد تحديث جديد على طلب مراجعة في حسابك. افتح تطبيق mediTrust للاطلاع على التفاصيل.\n\nmediTrust',
         )
         .catch(() => {});
     }

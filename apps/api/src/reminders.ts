@@ -4,6 +4,10 @@ import { Db } from './db.js';
 import { InvitationsMail } from './companies.js';
 import { createUserNotification } from './v2-helpers.js';
 
+export const REMINDER_EMAIL_SUBJECT = 'mediTrust — لديك تذكير جديد';
+export const REMINDER_EMAIL_BODY =
+  'مرحبًا،\n\nلديك تذكير جديد في حسابك الصحي. افتح تطبيق mediTrust للاطلاع على التفاصيل.\n\nmediTrust';
+
 export type PushDeliveryFn = (
   sub: { id?: string; endpoint: string; p256dh: string; auth: string },
   payload: { title: string; body: string; url: string },
@@ -91,7 +95,7 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
       });
       if (!result) continue;
       dispatched += 1;
-      const {task,user,title,body} = result;
+      const {task,user} = result;
 
       let deliveredByPush = false;
       const subs = user.pushSubscriptions ?? [];
@@ -119,13 +123,23 @@ export class ReminderDispatcher implements OnModuleInit, OnModuleDestroy {
       }
 
       // Always send email for medication/appointment reminders, or whenever push was unavailable/denied.
+      // Email subject and body stay strictly PHI-free to avoid exposing medical details over email.
       if (!deliveredByPush || task.kind === 'APPOINTMENT' || task.kind === 'FOLLOW_UP') {
-        const sent = await this.mail.sendTransactionalEmail(
-          user.email,
-          `mediTrust — ${title}`,
-          `مرحبًا ${user.displayName || ''}،\n\n${body}\n\nيمكنك فتح تطبيق ملفي لتسجيل إتمام الموعد أو الجرعة.\n\nmediTrust`,
-        );
+        let sent = false;
+        try {
+          sent = await this.mail.sendTransactionalEmail(
+            user.email,
+            REMINDER_EMAIL_SUBJECT,
+            REMINDER_EMAIL_BODY,
+          );
+        } catch (err) {
+          console.warn('Reminder email delivery error', {
+            kind: task.kind,
+            error: err instanceof Error ? err.name : 'UnknownError',
+          });
+        }
         if (sent) emailSent += 1;
+        else console.warn('Reminder email delivery not sent', { kind: task.kind, delivered: false });
       }
     }
 

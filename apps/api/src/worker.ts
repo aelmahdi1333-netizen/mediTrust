@@ -1,14 +1,15 @@
 import 'dotenv/config';
 import { setTimeout as pause } from 'node:timers/promises';
-import { ExtractionWorker, workerDatabase } from './extraction.js';
+import { ExtractionWorker, workerConcurrency, workerDatabase } from './extraction.js';
 
 const db = workerDatabase();
 const worker = new ExtractionWorker(db);
+const concurrency = workerConcurrency();
 let stopping = false;
 process.on('SIGINT', () => { stopping = true; });
 process.on('SIGTERM', () => { stopping = true; });
 
-try {
+async function runSlot() {
   while (!stopping) {
     try {
       if (!await worker.tick()) await pause(1500);
@@ -21,6 +22,10 @@ try {
       await pause(5000);
     }
   }
+}
+
+try {
+  await Promise.all(Array.from({ length: concurrency }, () => runSlot()));
 } finally {
   await db.$disconnect();
 }

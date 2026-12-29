@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { link, mkdir, unlink, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { link, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { dirname, relative, resolve } from 'node:path';
 import { addAbortSignal, Readable } from 'node:stream';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { BadRequestException } from '@nestjs/common';
@@ -18,8 +18,13 @@ const imageSignatures = {
   png: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
 };
 const pdfSignature = Buffer.from('%PDF-');
+const suspiciousPdfToken = /\/(?:JavaScript|JS|OpenAction|Launch|EmbeddedFile|RichMedia|XFA)(?=[\s/<>\[\](]|$)/;
 const directoryKeyPattern = /^directory\/[a-f0-9-]{36}\/[a-f0-9]{64}\.jpg$/;
 const keyPattern = /^[a-f0-9-]{36}\/(?:PRESCRIPTION|LAB_REPORT)\/[a-f0-9]{64}\.(?:jpg|pdf)$/;
+
+export function isSuspiciousPdf(bytes: Buffer): boolean {
+  return suspiciousPdfToken.test(bytes.toString('latin1'));
+}
 
 export function sha256(input: string | Buffer): string {
   return createHash('sha256').update(input).digest('hex');
@@ -60,6 +65,9 @@ export async function safeDocument(bytes: unknown, contentType: unknown): Promis
     }
     if (!bytes.subarray(0, pdfSignature.length).equals(pdfSignature)) {
       throw new BadRequestException('PDF file could not be verified');
+    }
+    if (isSuspiciousPdf(bytes)) {
+      throw new BadRequestException('PDF file contains unsupported active content');
     }
     return { bytes, mimeType: 'application/pdf', ext: 'pdf' };
   }
@@ -128,5 +136,60 @@ export class PrivateImages {
       return;
     }
     await unlink(resolve(this.root, key)).catch(() => undefined);
+  }
+
+  private async walkLocalFiles(dir: string): Promise<string[]> {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const files: string[] = [];
+    for (const entry of entries) {
+      const full = resolve(dir, entry.name);
+      if (entry.isDirectory()) {
+        files.push(...await this.walkLocalFiles(full));
+      } else if (entry.isFile()) {
+        files.push(full);
+      }
+    }
+    return files;
+  }
+
+  async cleanupStaleTempFiles(maxAgeMs = 60 * 60 * 1000, nowMs = Date.now()): Promise<{ scanned: number; removed: number }> {
+    if (this.client) return { scanned: 0, removed: 0 };
+    const files = await this.walkLocalFiles(this.root);
+    let scanned = 0;
+    let removed = 0;
+    for (const file of files) {
+      if (!file.endsWith('.tmp')) continue;
+      scanned += 1;
+      try {
+        const info = await stat(file);
+        if (nowMs - info.mtimeMs >= maxAgeMs) {
+          await unlink(file);
+          removed += 1;
+        }
+      } catch {
+        // File vanished concurrently; safe to ignore.
+      }
+    }
+    return { scanned, removed };
+  }
+
+  async findOrphanKeys(knownKeys: ReadonlySet<string>): Promise<{ scanned: number; orphanKeys: string[] }> {
+    if (this.client) return { scanned: 0, orphanKeys: [] };
+    const files = await this.walkLocalFiles(this.root);
+    let scanned = 0;
+    const orphanKeys: string[] = [];
+    for (const file of files) {
+      if (file.endsWith('.tmp')) continue;
+      const key = relative(this.root, file).replace(/\\/g, '/');
+      if (!keyPattern.test(key) && !directoryKeyPattern.test(key)) continue;
+      scanned += 1;
+      if (!knownKeys.has(key)) orphanKeys.push(key);
+    }
+    return { scanned, orphanKeys };
   }
 }

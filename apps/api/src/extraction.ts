@@ -15,6 +15,21 @@ import { PrivateImages } from './storage.js';
 
 const attemptLimit = 3;
 const leaseSeconds = 120;
+const leaseHeartbeatMs = 30_000;
+const maxRetryBackoffMs = 300_000;
+
+export function retryBackoffMs(attempt: number, random: () => number = Math.random): number {
+  const safeAttempt = Math.max(1, Math.floor(attempt));
+  const base = Math.min(maxRetryBackoffMs, 10_000 * (2 ** (safeAttempt - 1)));
+  const jitter = Math.floor(base * 0.2 * Math.max(0, Math.min(1, random())));
+  return base + jitter;
+}
+
+export function workerConcurrency(raw: string | undefined = process.env.WORKER_CONCURRENCY): number {
+  const parsed = Number.parseInt(String(raw ?? '1'), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.min(8, parsed);
+}
 type Job = { id: string; kind: DocumentKind; mimeType?: string | null; objectKey: string; sha256: string; attempts: number;
   requestedProvider: OcrProvider | null; resolvedModelId?: string | null; aiTier?: string | null;
   externalConsentAt: Date | null; forcedDocumentType?: DetectedDocumentType | null };
@@ -240,6 +255,14 @@ export class ExtractionWorker {
       return true;
     }
     const startedAt = Date.now();
+    const heartbeat = setInterval(() => {
+      void this.db.$executeRaw`
+        UPDATE "Document"
+        SET "leaseUntil" = now() + ${leaseSeconds} * interval '1 second'
+        WHERE id = ${job.id}::uuid AND status = 'PROCESSING' AND "leaseId" = ${lease}::uuid
+      `.catch(() => undefined);
+    }, leaseHeartbeatMs);
+    heartbeat.unref?.();
     try {
       const forcedType = job.forcedDocumentType ?? undefined;
       const result = await provider.extract(job, await this.files.read(job.objectKey, job.sha256), forcedType);
@@ -268,11 +291,13 @@ export class ExtractionWorker {
       });
     } catch (err) {
       const exhausted = job.attempts >= attemptLimit;
+      const backoffMs = retryBackoffMs(job.attempts);
       console.error('OCR extraction failed', {
         jobId: job.id,
         tier: job.aiTier ?? null,
         provider: provider.label,
         attempt: job.attempts,
+        backoffMs: exhausted ? 0 : backoffMs,
         durationMs: Date.now() - startedAt,
         error: err instanceof Error ? err.message : 'UnknownError',
       });
@@ -281,8 +306,10 @@ export class ExtractionWorker {
         failureReason: exhausted ? 'AI_PROCESSING_FAILED' : null,
         leaseId: null,
         leaseUntil: null,
-        availableAt: new Date(Date.now() + 10_000 * job.attempts),
+        availableAt: new Date(Date.now() + backoffMs),
       } });
+    } finally {
+      clearInterval(heartbeat);
     }
     return true;
   }
