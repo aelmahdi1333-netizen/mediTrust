@@ -89,8 +89,18 @@ export async function createApp(quiet = false) {
     }
     next();
   });
-  app.use((request: WebRequest, response: ErrorResponse, next: () => void) => {
-    if (!csrfAllowed(request)) return response.status(403).json({ statusCode: 403, message: 'Request origin is not allowed' });
+  app.use((request: WebRequest & { path?: string }, response: ErrorResponse, next: () => void) => {
+    if (!csrfAllowed(request)) {
+      const origin = request.headers.origin;
+      console.warn(JSON.stringify({
+        event: 'csrf_origin_rejected',
+        method: request.method,
+        path: request.path ?? '',
+        hasOrigin: Boolean(origin),
+        hasPortalHeader: request.headers['x-portal-request'] === '1',
+      }));
+      return response.status(403).json({ statusCode: 403, message: 'Request origin is not allowed' });
+    }
     next();
   });
   const webRoot = resolve('apps/web/dist');

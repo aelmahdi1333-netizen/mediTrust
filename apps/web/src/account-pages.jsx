@@ -929,8 +929,9 @@ export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated,
       </form>
     </section>
 
-    {pendingQueue.length > 0 && <section className="panel company-panel">
+    <section className="panel company-panel">
       <h2>طلبات تسجيل الشركات المعلّقة ({pendingQueue.length})</h2>
+      {pendingQueue.length === 0 && <p className="muted">لا توجد طلبات معلّقة.</p>}
       {pendingQueue.map((item) => <div className="record" key={item.id}>
         <div>
           <strong>{item.name}</strong>
@@ -941,7 +942,7 @@ export function PlatformCompanies({ api, run, saving, queue, onCompanyActivated,
           <button className="secondary" disabled={saving} onClick={() => run(() => activateOrIssue(item, 'email'))}>إرسال بالبريد</button>
         </div>
       </div>)}
-    </section>}
+    </section>
 
     {issued?.token && InvitationCode && <InvitationCode key={issued.id} invitation={issued} onClose={() => setIssued(null)} />}
 
